@@ -1,4 +1,7 @@
-# Traduzioni parziali (testi nuovi): il resto ricade sull'inglese.
+# Traduzioni dell'interfaccia di OxiPad in cinese, indicizzate per
+# testo italiano (ADR 0019). Stesse chiavi di `ui.en.yaml`; i segnaposto
+# `{...}` restano uguali. Ordine di ricerca: tabelle upstream della
+# lingua, poi questa, poi l'inglese.
 language: zh
 strings:
   "L'editor di testo e LaTeX ispirato all'editor di riferimento, interamente in Rust.": "受参考编辑器启发的文本与 LaTeX 编辑器，完全用 Rust 编写。"
@@ -2164,9 +2167,9 @@ strings:
   "Avvolge la selezione in \\sout{…}: barrato nel PDF (serve il pacchetto sout). Utile per mostrare cancellazioni in una bozza.": "将所选内容包含在 \\sout{…} 中：PDF 中的删除线（需要 sout 包）。用于显示草稿中的删除内容。"
   "Avvolge la selezione in \\textbf{…}: grassetto nel PDF. Utile per i termini chiave, senza cambiare riga.": "将所选内容包含在 PDF 中的 \\textbf{…}：粗体中。对于关键术语很有用，无需换行。"
   "Avvolge la selezione in \\textit{…}: corsivo nel PDF. Utile per titoli, forestierismi ed enfasi leggere.": "将所选内容包含在 \\textit{…} 中：PDF 中的斜体。对于标题、外来词和轻微强调很有用。"
-  "Avvolge la selezione in `<div align=\"center\">…</div>`, per centrarla nel rendering HTML. Utile per titoli, immagini e figure in evidenza.": "将所选内容包裹在 `<divalign=\"center\">...</div>` 中，使其在 HTML 渲染中居中。对于标题、图像和突出显示的数字很有用。"
-  "Avvolge la selezione in `<div align=\"left\">…</div>`, per allinearla a sinistra nel rendering HTML. Utile per normalizzare blocchi e immagini.": "将所选内容包装在 `<divalign=\"left\">...</div>` 中，以在 HTML 渲染中向左对齐。对于标准化块和图像很有用。"
-  "Avvolge la selezione in `<div align=\"right\">…</div>`, per allinearla a destra nel rendering HTML. Utile per note laterali e blocchi secondari.": "将所选内容包装在 `<divalign=\"right\">...</div>` 中，以使其在 HTML 渲染中右对齐。对于旁注和辅助块很有用。"
+  "Avvolge la selezione in `<div align=\"center\">…</div>`, per centrarla nel rendering HTML. Utile per titoli, immagini e figure in evidenza.": "将所选内容包裹在 `<div align=\"center\">...</div>` 中，使其在 HTML 渲染中居中。对于标题、图像和突出显示的数字很有用。"
+  "Avvolge la selezione in `<div align=\"left\">…</div>`, per allinearla a sinistra nel rendering HTML. Utile per normalizzare blocchi e immagini.": "将所选内容包装在 `<div align=\"left\">...</div>` 中，以在 HTML 渲染中向左对齐。对于标准化块和图像很有用。"
+  "Avvolge la selezione in `<div align=\"right\">…</div>`, per allinearla a destra nel rendering HTML. Utile per note laterali e blocchi secondari.": "将所选内容包装在 `<div align=\"right\">...</div>` 中，以使其在 HTML 渲染中右对齐。对于旁注和辅助块很有用。"
   "Avvolge la selezione negli ambienti \\begin{{{name}}} … \\end{{{name}}} (a selezione vuota li inserisce vuoti al cursore). Utile per il blocco «{name}» senza scrivere i comandi a mano.": "将所选内容包装在 \\begin{{{name}}} ... \\end{{{name}}} 环境中（使用空选择时，会将其插入到光标处为空）。对于“{name}”块很有用，无需手动输入命令。"
   "Avvolge la selezione nei backtick del codice inline (`` `…` ``). Utile per nomi di comandi, file o valori letterali dentro una frase.": "将选择内容包含在内联代码反引号中（````...```）。对于句子中的命令、文件或文字值名称很有用。"
   "Avvolge la selezione nei tag `<u>…</u>`, che il rendering HTML mostra sottolineata. Utile per marcare un passaggio da rivedere, senza usare il grassetto.": "将选择内容包含在“<u>…</u>”标记中，HTML 渲染会显示为带下划线。用于标记要审阅的文本，无需使用粗体。"
@@ -2249,8 +2252,8 @@ strings:
   "Inserisce `{command}` (livello «{name}») al cursore o attorno alla selezione, come titolo di questa parte del documento.": "在光标处或所选内容周围插入 `{command}`（级别“{name}”），作为文档此部分的标题。"
   "Inserisce il comando di sezione corrente (predefinito \\section{…}) al cursore o attorno alla selezione. La freccia ▾ cambia il livello: parte, capitolo, sezione, paragrafo; le varianti con `*` non compaiono in indice. Utile per strutturare il documento.": "在光标处或所选内容周围插入当前节命令（默认 \\section{…}）。 ▾ 箭头更改级别：部分、章节、节、段落；带星号的变体不会出现在索引中。对于构建文档很有用。"
   "Inserisce l'indice del documento nel punto del cursore, oppure aggiorna quello esistente con i titoli correnti. Utile dopo aver aggiunto o rinominato sezioni.": "在光标处插入文档索引，或使用当前标题更新现有文档索引。添加或重命名部分后很有用。"
-  "Inserisce un blocco Mermaid già impostato del tipo «{label}»: sostituisci nodi ed etichette di esempio con i contenuti reali, poi convalida la sintassi con «Valida diagrammi Mermaid» in questo menu.": "插入类型为“{label}”的现成美人鱼块：用实际内容替换示例节点和标签，然后使用此菜单中的“验证美人鱼图”来验证语法。"
-  "Inserisce un blocco ```mermaid già impostato con il modello corrente (predefinito: flowchart); basta sostituire nodi ed etichette di esempio. La freccia ▾ offre gli altri tipi di diagramma e la validazione della sintassi.": "使用当前模板插入现成的````美人鱼块（默认：流程图）；只需替换示例节点和标签即可。 ▾ 箭头提供其他图表类型和语法验证。"
+  "Inserisce un blocco Mermaid già impostato del tipo «{label}»: sostituisci nodi ed etichette di esempio con i contenuti reali, poi convalida la sintassi con «Valida diagrammi Mermaid» in questo menu.": "插入类型为“{label}”的现成 Mermaid 块：用实际内容替换示例节点和标签，然后使用此菜单中的“验证 Mermaid 图”来验证语法。"
+  "Inserisce un blocco ```mermaid già impostato con il modello corrente (predefinito: flowchart); basta sostituire nodi ed etichette di esempio. La freccia ▾ offre gli altri tipi di diagramma e la validazione della sintassi.": "使用当前模板插入现成的 ```mermaid 块（默认：流程图）；只需替换示例节点和标签即可。 ▾ 箭头提供其他图表类型和语法验证。"
   "Inserisce un blocco matematico \\[…\\] su righe proprie, con la selezione già dentro se presente. Utile per formule lunghe da mostrare in evidenza.": "在其自己的行上插入 \\[…\\] 数学块，并且选择内容已在内部（如果存在）。对于突出显示长公式很有用。"
   "Inserisce una colonna vuota a destra della colonna della tabella in cui si trova il cursore. Utile per aggiungere un campo in fondo alla tabella.": "在光标所在的表列的右侧插入一个空列。对于在表末尾添加字段很有用。"
   "Inserisce una colonna vuota a sinistra della colonna della tabella in cui si trova il cursore. Utile per aggiungere un campo senza rifare l'intestazione.": "在光标所在的表列的左侧插入一个空列。对于添加字段而不重做标题很有用。"
@@ -2823,7 +2826,7 @@ strings:
   "Struttura": "结构"
   "Suggerimenti": "建议"
   "Svuota l'elenco dei file recenti": "清除最近的文件列表"
-  "Tabella Markdown": "降价表"
+  "Tabella Markdown": "Markdown 表格"
   "Tabella rapida…": "快表…"
   "Tabulazioni → spazi": "制表符 → 空格"
   "Taglia la selezione negli appunti": "将所选内容剪切到剪贴板"

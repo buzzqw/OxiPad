@@ -61,8 +61,8 @@ strings:
   action.context_ai_ask_sel: Zapytaj o zaznaczenie
   action.context_help: Pomoc kontekstowa
   action.convert_table: Konwertuj na tabelę
-  "action.convert_table_md": "Obniżka cen"
-  "action.convert_table_tex": "Tabularx LaTeX-owy"
+  "action.convert_table_md": "Markdown"
+  "action.convert_table_tex": "LaTeX tabularx"
   action.copy: Kopiuj
   action.copy_filename: Kopiuj nazwę pliku
   action.copy_path: Kopiuj ścieżkę pliku
@@ -436,7 +436,7 @@ strings:
   character_panel.cat_currency: Symbole walut
   character_panel.cat_cyrillic: Cyrylica
   character_panel.cat_diacritics: Znaki diakrytyczne
-  "character_panel.cat_dingbats": "Dingbaty"
+  "character_panel.cat_dingbats": "Dingbats"
   character_panel.cat_emoji: Popularne emoji
   character_panel.cat_emoji_people: 'Emoji: Twarze i ludzie'
   character_panel.cat_greek: Grecki i koptyjski
@@ -961,9 +961,7 @@ strings:
   msg.enter_search_text: ⚠ Wprowadź tekst do wyszukania
   msg.error: 'Błąd: {error}'
   msg.export_done: 'Eksport zakończony: {path}'
-  msg.export_pdf_empty: 'Plik PDF wydaje się być pusty o non è stato creato:
-
-    {path}'
+  "msg.export_pdf_empty": "Plik PDF wydaje się być pusty lub nie został utworzony:\n{path}"
   msg.export_pdf_failed: Eksport PDF nie powiódł się.
   msg.export_pdf_ok: 'PDF wyeksportowano pomyślnie:
 
@@ -1105,24 +1103,24 @@ strings:
   number_converter.placeholder_oct: np. 377
   number_converter.title: Konwerter liczb
   "oxipad.label.0": "% !BIB program = biber"
-  "oxipad.label.1": "% !BIBprogram = bibtex"
+  "oxipad.label.1": "% !BIB program = bibtex"
   "oxipad.label.10": "% !arara: lualatex"
   "oxipad.label.100": "Wstaw wikilink Markdown…"
   "oxipad.label.101": "Zatrzymaj kompilację"
   "oxipad.label.102": "JSON"
-  "oxipad.label.103": "Jawa"
+  "oxipad.label.103": "Java"
   "oxipad.label.104": "JavaScript"
   "oxipad.label.105": "Julia"
   "oxipad.label.106": "KOI8-R"
-  "oxipad.label.107": "Kotlina"
+  "oxipad.label.107": "Kotlin"
   "oxipad.label.108": "LF (Unix)"
-  "oxipad.label.109": "LaTeX (artykuł)"
+  "oxipad.label.109": "LaTeX (article)"
   "oxipad.label.11": "% !arara: pdflatex"
-  "oxipad.label.110": "LaTeX (rzutnik)"
-  "oxipad.label.111": "LaTeX (raport)"
+  "oxipad.label.110": "LaTeX (beamer)"
+  "oxipad.label.111": "LaTeX (report)"
   "oxipad.label.112": "Szerokość wcięcia…"
   "oxipad.label.113": "Lua"
-  "oxipad.label.114": "Plik Makefile"
+  "oxipad.label.114": "Makefile"
   "oxipad.label.115": "Margines zwijania"
   "oxipad.label.116": "Tryb roboczy (bez PDF)"
   "oxipad.label.117": "Tryb maszyny do pisania"
@@ -1144,11 +1142,11 @@ strings:
   "oxipad.label.131": "Usuń pliki pomocnicze po kompilacji"
   "oxipad.label.132": "Usuń pliki pomocnicze teraz"
   "oxipad.label.133": "Usuń pliki pomocnicze przed kompilacją"
-  "oxipad.label.134": "Pyton"
+  "oxipad.label.134": "Python"
   oxipad.label.135: R
   "oxipad.label.136": "Przegląd pisowni…"
   "oxipad.label.137": "Przepisy kompilacji…"
-  "oxipad.label.138": "Riduci rientro"
+  "oxipad.label.138": "Zmniejsz wcięcie"
   "oxipad.label.139": "Pomniejsz"
   "oxipad.label.14": "@książka"
   "oxipad.label.140": "Automatyczne wcięcia"
@@ -1156,10 +1154,10 @@ strings:
   "oxipad.label.142": "Odwołania globalne"
   "oxipad.label.143": "Usuń co N-ty wiersz…"
   "oxipad.label.144": "Usuń wszystkie zakładki"
-  "oxipad.label.145": "Rubin"
+  "oxipad.label.145": "Ruby"
   "oxipad.label.146": "Obróć widok podzielony"
-  "oxipad.label.147": "Rdza"
-  "oxipad.label.148": "SQL-a"
+  "oxipad.label.147": "Rust"
+  "oxipad.label.148": "SQL"
   "oxipad.label.149": "Zapisz jako…"
   "oxipad.label.15": "@kolekcja"
   "oxipad.label.150": "Zapisz makro…"
@@ -1177,7 +1175,7 @@ strings:
   "oxipad.label.161": "Spacje → tabulatory (wcięcia)"
   "oxipad.label.162": "Drukuj…"
   "oxipad.label.163": "Statystyki kolumny"
-  "oxipad.label.164": "Szybki"
+  "oxipad.label.164": "Swift"
   "oxipad.label.165": "TOML"
   "oxipad.label.166": "Szerokość tabulatora (Tab)"
   "oxipad.label.167": "Szybka tabela…"
@@ -1188,11 +1186,11 @@ strings:
   "oxipad.label.171": "Zwykły tekst (bez składni)"
   "oxipad.label.172": "Znajdź odwołania"
   "oxipad.label.173": "Znajdź…"
-  "oxipad.label.174": "Maszynopis"
+  "oxipad.label.174": "TypeScript"
   "oxipad.label.175": "UTF-16 BE"
   "oxipad.label.176": "UTF-16 LE"
   "oxipad.label.177": "UTF-8"
-  "oxipad.label.178": "BOM UTF-8"
+  "oxipad.label.178": "UTF-8 BOM"
   "oxipad.label.179": "Używaj spacji zamiast tabulatorów"
   "oxipad.label.18": "@phdteza"
   "oxipad.label.180": "Przejdź do definicji"
@@ -1202,27 +1200,27 @@ strings:
   "oxipad.label.184": "Zmiany Git na marginesie"
   "oxipad.label.185": "Sprawdź łańcuch narzędzi…"
   "oxipad.label.186": "Windows-1252"
-  "oxipad.label.187": "XML-a"
+  "oxipad.label.187": "XML"
   "oxipad.label.188": "YAML"
   "oxipad.label.189": "\\ (wymuszona spacja)"
   "oxipad.label.19": "@techreport"
   "oxipad.label.190": "\\\"{} — umlaut (ä ë)"
-  "oxipad.label.191": "\\'{} — acuto (á é)"
+  "oxipad.label.191": "\\'{} — akcent ostry (á é)"
   "oxipad.label.192": "\\,  (wąska spacja)"
-  "oxipad.label.193": "\\.{} — punto (ḃ ċ)"
+  "oxipad.label.193": "\\.{} — kropka (ḃ ċ)"
   "oxipad.label.194": "\\:  (średnia spacja)"
   "oxipad.label.195": "\\;  (szeroka spacja)"
   "oxipad.label.196": "\\={} — makron (ā ē)"
   "oxipad.label.197": "\\Huge"
-  "oxipad.label.198": "\\H{} — doppio acuto (ő)"
+  "oxipad.label.198": "\\H{} — podwójny akcent ostry (ő)"
   "oxipad.label.199": "\\LARGE"
-  "oxipad.label.2": "% !Kodowanie TEX = UTF-8"
+  "oxipad.label.2": "% !TEX encoding = UTF-8"
   "oxipad.label.20": "@niepublikowane"
   "oxipad.label.200": "\\Large"
   "oxipad.label.201": "\\\\ (nowy wiersz)"
   "oxipad.label.202": "\\\\[] (nowy wiersz z odstępem)"
-  "oxipad.label.203": "\\^{} — circonflesso (â ê)"
-  "oxipad.label.204": "\\`{} — akcent słaby (à è)"
+  "oxipad.label.203": "\\^{} — cyrkumfleks (â ê)"
+  "oxipad.label.204": "\\`{} — grawis (à è)"
   "oxipad.label.205": "\\added{}"
   "oxipad.label.206": "\\author{}"
   "oxipad.label.207": "\\begin{abstract}"
@@ -1256,7 +1254,7 @@ strings:
   "oxipad.label.232": "\\bibliographystyle{}"
   "oxipad.label.233": "\\bibliography{}"
   "oxipad.label.234": "\\bigskip"
-  "oxipad.label.235": "\\b{} — barra sotto (ḇ)"
+  "oxipad.label.235": "\\b{} — linia pod literą (ḇ)"
   "oxipad.label.236": "\\chapter*{}"
   "oxipad.label.237": "\\chapter{}"
   "oxipad.label.238": "\\cite[]{}"
@@ -1265,12 +1263,12 @@ strings:
   "oxipad.label.240": "\\cleardoublepage"
   "oxipad.label.241": "\\clearpage"
   "oxipad.label.242": "\\comment{}"
-  "oxipad.label.243": "\\c{} — cediglia (ç)"
+  "oxipad.label.243": "\\c{} — cedyla (ç)"
   "oxipad.label.244": "\\date{}"
   "oxipad.label.245": "\\deleted{}"
   "oxipad.label.246": "\\documentclass"
   "oxipad.label.247": "\\dotfill"
-  "oxipad.label.248": "\\d{} — punto sotto (ạ)"
+  "oxipad.label.248": "\\d{} — kropka pod literą (ạ)"
   "oxipad.label.249": "\\emph{}"
   "oxipad.label.25": "Podgląd minimapy po najechaniu"
   "oxipad.label.250": "\\endnote{}"
@@ -1339,13 +1337,13 @@ strings:
   "oxipad.label.307": "\\textrm{}"
   "oxipad.label.308": "\\textsc{}"
   "oxipad.label.309": "\\textsf{}"
-  "oxipad.label.31": "Aumenta rientro"
+  "oxipad.label.31": "Zwiększ wcięcie"
   "oxipad.label.310": "\\textsl{}"
   "oxipad.label.311": "\\texttt{}"
   "oxipad.label.312": "\\tiny"
   "oxipad.label.313": "\\title{}"
   "oxipad.label.314": "\\underline{}"
-  "oxipad.label.315": "\\usepackage[końcowy]{changes}"
+  "oxipad.label.315": "\\usepackage[final]{changes}"
   "oxipad.label.316": "\\usepackage{}"
   "oxipad.label.317": "\\u{} — breve (ă ĕ)"
   "oxipad.label.318": "\\vfill"
@@ -1354,24 +1352,24 @@ strings:
   "oxipad.label.320": "\\vspace{}"
   "oxipad.label.321": "\\v{} — caron (č š)"
   "oxipad.label.322": "\\~{} — tylda (ã ñ)"
-  "oxipad.label.323": "wyrównywać"
-  "oxipad.label.324": "centrum"
-  "oxipad.label.325": "wyliczać"
-  "oxipad.label.326": "równanie"
-  "oxipad.label.327": "postać"
+  "oxipad.label.323": "align"
+  "oxipad.label.324": "center"
+  "oxipad.label.325": "enumerate"
+  "oxipad.label.326": "equation"
+  "oxipad.label.327": "figure"
   "oxipad.label.328": "ODWRÓĆ WIELKOŚĆ LITER"
-  "oxipad.label.329": "wyszczególniać"
+  "oxipad.label.329": "itemize"
   "oxipad.label.33": "Automatycznie usuń nieaktualne pliki pomocnicze i ponów"
-  "oxipad.label.330": "cytat"
-  "oxipad.label.331": "tabela"
-  "oxipad.label.332": "dosłownie"
+  "oxipad.label.330": "quote"
+  "oxipad.label.331": "table"
+  "oxipad.label.332": "verbatim"
   "oxipad.label.34": "Automatycznie"
   "oxipad.label.35": "Otocz środowiskiem…"
   "oxipad.label.36": "Pasek LaTeX/Markdown"
-  "oxipad.label.37": "Grzmotnąć"
+  "oxipad.label.37": "Bash"
   "oxipad.label.38": "Kreator BibTeX…"
-  "oxipad.label.39": "Wielka 5"
-  "oxipad.label.4": "% Program !TEX = pdflatex"
+  "oxipad.label.39": "Big5"
+  "oxipad.label.4": "% !TEX program = pdflatex"
   "oxipad.label.40": "C#"
   "oxipad.label.41": "C++"
   "oxipad.label.42": "C/C++"
@@ -1382,7 +1380,7 @@ strings:
   "oxipad.label.47": "Wczytaj makro…"
   "oxipad.label.48": "Szukaj w otwartych dokumentach…"
   "oxipad.label.49": "Zamknij wszystko"
-  "oxipad.label.5": "% !TEX program = tektoniczny"
+  "oxipad.label.5": "% !TEX program = tectonic"
   "oxipad.label.50": "Zamknij widok podzielony"
   "oxipad.label.51": "Automatyczne zamykanie nawiasów/cudzysłowów"
   "oxipad.label.52": "ChkTeX / lacheck / latexindent / tex-fmt…"
@@ -1393,21 +1391,21 @@ strings:
   "oxipad.label.57": "Porównaj pliki…"
   "oxipad.label.58": "Zachowaj .synctex.gz"
   "oxipad.label.59": "Sprawdź aktualizacje…"
-  "oxipad.label.6": "% Program !TEX = xelatex"
+  "oxipad.label.6": "% !TEX program = xelatex"
   "oxipad.label.60": "Sprawdzanie pisowni"
   "oxipad.label.61": "Konwerter liczb…"
   "oxipad.label.62": "Kopiuj nazwę pliku"
   "oxipad.label.63": "Kopiuj ścieżkę pliku"
-  "oxipad.label.64": "Strzałka"
+  "oxipad.label.64": "Dart"
   "oxipad.label.65": "Pulpit projektu…"
   "oxipad.label.66": "Obniż sekcję"
   "oxipad.label.67": "Odkomentuj wiersze"
   "oxipad.label.68": "Diagnostyka LSP"
   "oxipad.label.69": "Różnica"
-  "oxipad.label.7": "%!Korzeń TEX ="
+  "oxipad.label.7": "% !TEX root ="
   "oxipad.label.70": "Edytor kolumn…"
   "oxipad.label.71": "Edytor skrótów…"
-  "oxipad.label.72": "Eliksir"
+  "oxipad.label.72": "Elixir"
   "oxipad.label.73": "angielski"
   "oxipad.label.74": "Uruchom makro N razy…"
   "oxipad.label.75": "Uruchom makeglossaries"
@@ -1415,8 +1413,8 @@ strings:
   "oxipad.label.77": "Uruchom nomencl"
   "oxipad.label.78": "Uruchamiaj narzędzia pomocnicze automatycznie"
   "oxipad.label.79": "Zatrzymaj nagrywanie makra"
-  "oxipad.label.8": "% !TEX sprawdzanie pisowni = en_US"
-  "oxipad.label.80": "Plik najnowsze» jest dynamiczny"
+  "oxipad.label.8": "% !TEX spellcheck = en_US"
+  "oxipad.label.80": "Pliki najnowsze» są dynamiczne"
   "oxipad.label.81": "Częstość słów…"
   "oxipad.label.82": "GB2312"
   "oxipad.label.83": "GBK"
@@ -1425,8 +1423,8 @@ strings:
   "oxipad.label.86": "HTML"
   "oxipad.label.87": "Haskell"
   "oxipad.label.88": "INI"
-  "oxipad.label.89": "ISO-8859-1 (łac. 1)"
-  "oxipad.label.9": "% !TEX sprawdzanie pisowni = it_IT"
+  "oxipad.label.89": "ISO-8859-1 (Latin-1)"
+  "oxipad.label.9": "% !TEX spellcheck = it_IT"
   "oxipad.label.90": "ISO-8859-15"
   "oxipad.label.91": "Importuj plik BibTeX…"
   "oxipad.label.92": "Ustawienia strony…"
@@ -1778,7 +1776,7 @@ strings:
 
 
     Możesz otwierać pliki bezpośrednio z tej lokalizacji.'
-  "plugin.ftp_browser.smb_already_mounted_title": "MŚP"
+  "plugin.ftp_browser.smb_already_mounted_title": "SMB"
   plugin.ftp_browser.smb_cifs_missing: 'mount.cifs nie znaleziono.
 
     Zainstaluj: sudo apt install cifs-utils'
@@ -1990,8 +1988,8 @@ strings:
   plugin.search_results.section_search_files: 📂 Szukaj w plikach
   plugin.search_results.section_search_files_tooltip: Szukaj w wielu plikach w katalogu.
   "plugin.search_results.shortcut": "Ctrl+Alt+F"
-  plugin.search_results.summary: 🔍 "{query}" — {total} wystąpień w {n_files} plikach
-  plugin.search_results.summary_single: 🔍 "{query}" — {total} wystąpienie w {n_files} pliku
+  "plugin.search_results.summary": "🔍 \"{query}\" — {total} wystąpień{s} w {n_files} plik{fs}"
+  "plugin.search_results.summary_single": "🔍 \"{query}\" — 1 wystąpienie w 1 pliku"
   plugin.spreadsheet.menu: Arkusz kalkulacyjny
   plugin.spreadsheet.open: Otwórz arkusz...
   plugin.spreadsheet.open_dialog: Otwórz arkusz kalkulacyjny
@@ -2467,7 +2465,7 @@ strings:
   table_grid_picker.env_xltabular_desc: xltabular  —  wielostronny + stała szerokość
   table_grid_picker.label_hint: Przesuń mysz nad siatką
   table_grid_picker.label_label: 'Etykieta:'
-  table_grid_picker.label_latex: Tabela LaTeX
+  "table_grid_picker.label_latex": "LaTeX tabular"
   table_grid_picker.label_markdown: Tabela Markdown
   table_grid_picker.latex_dialog_title: Szybka tabela
   table_grid_picker.left_border: 'Lewa krawędź:'
@@ -2615,7 +2613,7 @@ strings:
   tooltip.build_clean_aux_before_toggle: Wyczyść pliki pomocnicze przed kompilacją
   tooltip.build_clean_aux_now: Usuwa pliki pomocnicze bieżącego projektu
   tooltip.build_clean_aux_toggle: Wyczyść pliki pomocnicze po udanej kompilacji
-  tooltip.build_draft_mode: 'Tryb roboczy: szybkie sprawdzanie składni bez pliku PDF.'
+  "tooltip.build_draft_mode": "Tryb roboczy: szybsza kompilacja LaTeX z wynikiem PDF. Wyłącza wystawanie/rozszerzanie microtype, używa niedbałych odstępów, tryb roboczy dla obrazów."
   tooltip.build_error_regex: 'Wyrażenie regularne do przechwytywania błędów kompilatora. Grupy: pierwsza () = ścieżka pliku, druga = numer linii. Np.: File "([^"]+)", line (\d+)'
   tooltip.build_keep_synctex_toggle: Zachowaj pliki .synctex.gz podczas czyszczenia
   tooltip.build_latex_auto_clean_retry: Automatycznie usuwa uszkodzone pliki .aux/.toc/.lot/.lof/.out i ponawia kompilację raz.
@@ -2887,15 +2885,15 @@ strings:
   "build_panel.regex_line_group": "Grupa wiersza:"
   "build_panel.task_input_placeholder": "Wpisz dane wejściowe dla procesu..."
   "button.send": "Wyślij"
-  "compare.btn_compare": "Porównywać"
+  "compare.btn_compare": "Porównaj"
   "compare.btn_next": "Następny"
-  "compare.btn_prev": "Poprzednia"
+  "compare.btn_prev": "Poprzedni"
   "compare.file_a_label": "Plik A (lewy / oryginał)"
   "compare.select_file_dialog": "Wybierz plik"
-  "compare.title": "Porównywać"
+  "compare.title": "Porównanie"
   "file_browser.choose_folder": "Wybierz folder"
-  "file_browser.delete_error": "Usuń błąd"
-  "file_browser.rename_error": "Zmień nazwę błędu"
+  "file_browser.delete_error": "Błąd usuwania"
+  "file_browser.rename_error": "Błąd zmiany nazwy"
   "file_browser.reveal_in_fm": "Pokaż w menedżerze plików"
   "git.branch_creating": "Tworzenie gałęzi {branch}…"
   "git.checkout": "Wymeldować się"

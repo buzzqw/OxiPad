@@ -61,8 +61,8 @@ strings:
   action.context_ai_ask_sel: Preguntar sobre la selección
   action.context_help: Ayuda contextual
   action.convert_table: Convertir en tabla
-  "action.convert_table_md": "Reducción"
-  "action.convert_table_tex": "tabularx de látex"
+  "action.convert_table_md": "Markdown"
+  "action.convert_table_tex": "LaTeX tabularx"
   action.copy: Copiar
   action.copy_filename: Copiar nombre del archivo
   action.copy_path: Copiar ruta del archivo
@@ -436,7 +436,7 @@ strings:
   character_panel.cat_currency: Símbolos de moneda
   "character_panel.cat_cyrillic": "Cirílico"
   "character_panel.cat_diacritics": "Diacríticos"
-  "character_panel.cat_dingbats": "Dinmurtas"
+  "character_panel.cat_dingbats": "Dingbats"
   "character_panel.cat_emoji": "Emoji comunes"
   "character_panel.cat_emoji_people": "Emoji de caras/personas"
   "character_panel.cat_greek": "Griego y copto"
@@ -504,12 +504,12 @@ strings:
   column_stats.title_copied: 📊 Column Statistics  (copiado)
   column_stats.whole_doc: Documento completo
   "command_palette.placeholder": "Buscar comando…"
-  compare.btn_apply: ✅ Apply changes and Close
+  "compare.btn_apply": "✅ Aplicar cambios y cerrar"
   compare.btn_close: Cerrar
-  compare.btn_copy_left: ⬅ Copy to Left
-  compare.btn_copy_right: Copy to Right ⮕
+  "compare.btn_copy_left": "⬅ Copiar a la izquierda"
+  "compare.btn_copy_right": "Copiar a la derecha ⮕"
   compare.diffs_found: 'Diferencias encontradas: {n}'
-  compare.grp_file_b: File B (Right / Modified)
+  "compare.grp_file_b": "Archivo B (Derecha / Modificado)"
   customize_toolbar.btn_down: Abajo
   customize_toolbar.btn_remove: Quitar
   customize_toolbar.btn_reset: Restaurar predeterminados
@@ -619,9 +619,7 @@ strings:
   file_browser.act_open: Abrir
   file_browser.act_rename: Renombrar…
   "file_browser.act_set_root": "Establecer como carpeta raíz"
-  file_browser.delete_confirm: 'Delete {kind} ''{name}''?
-
-    This operation cannot be undone.'
+  "file_browser.delete_confirm": "¿Eliminar {kind} '{name}'?\nEsta operación no se puede deshacer."
   "file_browser.delete_confirm_title": "Confirmar eliminación"
   file_browser.delete_file_confirm: ¿Mover el archivo '{name}' a la papelera?
   file_browser.delete_folder_confirm: ¿Mover la carpeta '{name}' y todo su contenido a la papelera?
@@ -1104,25 +1102,25 @@ strings:
   "number_converter.placeholder_hex": "p. ej. FF"
   "number_converter.placeholder_oct": "p. ej. 377"
   number_converter.title: Conversor de números
-  "oxipad.label.0": "% !Programa BIB = biber"
-  "oxipad.label.1": "% !Programa BIB = bibtex"
+  "oxipad.label.0": "% !BIB program = biber"
+  "oxipad.label.1": "% !BIB program = bibtex"
   "oxipad.label.10": "% !arara: lualatex"
   "oxipad.label.100": "Insertar wikilink Markdown…"
   "oxipad.label.101": "Detener compilación"
   "oxipad.label.102": "JSON"
   "oxipad.label.103": "Java"
-  "oxipad.label.104": "javascript"
+  "oxipad.label.104": "JavaScript"
   "oxipad.label.105": "Julia"
   "oxipad.label.106": "KOI8-R"
   "oxipad.label.107": "Kotlin"
   "oxipad.label.108": "LF (Unix)"
-  "oxipad.label.109": "Látex (artículo)"
-  "oxipad.label.11": "% !arara: pdflátex"
-  "oxipad.label.110": "Látex (proyector)"
-  "oxipad.label.111": "Látex (informe)"
+  "oxipad.label.109": "LaTeX (article)"
+  "oxipad.label.11": "% !arara: pdflatex"
+  "oxipad.label.110": "LaTeX (beamer)"
+  "oxipad.label.111": "LaTeX (report)"
   "oxipad.label.112": "Anchura de sangría…"
-  "oxipad.label.113": "lua"
-  "oxipad.label.114": "Archivo Make"
+  "oxipad.label.113": "Lua"
+  "oxipad.label.114": "Makefile"
   "oxipad.label.115": "Margen de plegado"
   "oxipad.label.116": "Modo borrador (sin PDF)"
   "oxipad.label.117": "Modo máquina de escribir"
@@ -1144,7 +1142,7 @@ strings:
   "oxipad.label.131": "Limpiar auxiliares tras la compilación"
   "oxipad.label.132": "Limpiar auxiliares ahora"
   "oxipad.label.133": "Limpiar auxiliares antes de la compilación"
-  "oxipad.label.134": "Pitón"
+  "oxipad.label.134": "Python"
   oxipad.label.135: R
   "oxipad.label.136": "Revisión ortográfica…"
   "oxipad.label.137": "Recetas de compilación…"
@@ -1156,14 +1154,14 @@ strings:
   "oxipad.label.142": "Referencias globales"
   "oxipad.label.143": "Eliminar cada N-ésima línea…"
   "oxipad.label.144": "Quitar todos los marcadores"
-  "oxipad.label.145": "Rubí"
-  "oxipad.label.146": "Ruota vista divisa"
-  "oxipad.label.147": "Óxido"
+  "oxipad.label.145": "Ruby"
+  "oxipad.label.146": "Rotar vista dividida"
+  "oxipad.label.147": "Rust"
   "oxipad.label.148": "SQL"
   "oxipad.label.149": "Guardar como…"
   "oxipad.label.15": "@incollection"
   "oxipad.label.150": "Guardar macro…"
-  "oxipad.label.151": "escala"
+  "oxipad.label.151": "Scala"
   "oxipad.label.152": "Elegir cita…"
   "oxipad.label.153": "Marcador anterior"
   "oxipad.label.154": "Marcador siguiente"
@@ -1177,7 +1175,7 @@ strings:
   "oxipad.label.161": "Espacios → tabulaciones (sangría)"
   "oxipad.label.162": "Imprimir…"
   "oxipad.label.163": "Estadísticas de la columna"
-  "oxipad.label.164": "Rápido"
+  "oxipad.label.164": "Swift"
   "oxipad.label.165": "TOML"
   "oxipad.label.166": "Tamaño de tabulación (Tab)"
   "oxipad.label.167": "Tabla rápida…"
@@ -1188,11 +1186,11 @@ strings:
   "oxipad.label.171": "Texto sin formato (sin sintaxis)"
   "oxipad.label.172": "Buscar referencias"
   "oxipad.label.173": "Buscar…"
-  "oxipad.label.174": "Mecanografiado"
-  "oxipad.label.175": "UTF-16 ser"
+  "oxipad.label.174": "TypeScript"
+  "oxipad.label.175": "UTF-16 BE"
   "oxipad.label.176": "UTF-16 LE"
   "oxipad.label.177": "UTF-8"
-  "oxipad.label.178": "Lista de materiales UTF-8"
+  "oxipad.label.178": "UTF-8 BOM"
   "oxipad.label.179": "Usar espacios en lugar de tabulaciones"
   "oxipad.label.18": "@tesis doctoral"
   "oxipad.label.180": "Ir a la definición"
@@ -1207,22 +1205,22 @@ strings:
   "oxipad.label.189": "\\ (espacio forzado)"
   "oxipad.label.19": "@informetecnico"
   "oxipad.label.190": "\\\"{}  — diéresis (ä ë)"
-  "oxipad.label.191": "\\'{} — acuto (á é)"
+  "oxipad.label.191": "\\'{} — acento agudo (á é)"
   "oxipad.label.192": "\\,  (espacio fino)"
   "oxipad.label.193": "\\.{} — punto (ḃ ċ)"
   "oxipad.label.194": "\\:  (espacio medio)"
   "oxipad.label.195": "\\;  (espacio grueso)"
   "oxipad.label.196": "\\={} — macron (ā ē)"
   "oxipad.label.197": "\\Huge"
-  "oxipad.label.198": "\\H{} — doppio acuto (ő)"
+  "oxipad.label.198": "\\H{} — doble acento agudo (ő)"
   "oxipad.label.199": "\\LARGE"
-  "oxipad.label.2": "% !Codificación TEX = UTF-8"
+  "oxipad.label.2": "% !TEX encoding = UTF-8"
   "oxipad.label.20": "@inédito"
   "oxipad.label.200": "\\Large"
   "oxipad.label.201": "\\\\ (salto de línea)"
   "oxipad.label.202": "\\\\[] (salto de línea con espacio)"
-  "oxipad.label.203": "\\^{} — circonflesso (â ê)"
-  "oxipad.label.204": "\\`{} - tumba (à è)"
+  "oxipad.label.203": "\\^{} — circunflejo (â ê)"
+  "oxipad.label.204": "\\`{} — acento grave (à è)"
   "oxipad.label.205": "\\added{}"
   "oxipad.label.206": "\\author{}"
   "oxipad.label.207": "\\begin{abstract}"
@@ -1265,7 +1263,7 @@ strings:
   "oxipad.label.240": "\\cleardoublepage"
   "oxipad.label.241": "\\clearpage"
   "oxipad.label.242": "\\comment{}"
-  "oxipad.label.243": "\\c{} — cediglia (ç)"
+  "oxipad.label.243": "\\c{} — cedilla (ç)"
   "oxipad.label.244": "\\date{}"
   "oxipad.label.245": "\\deleted{}"
   "oxipad.label.246": "\\documentclass"
@@ -1327,7 +1325,7 @@ strings:
   "oxipad.label.297": "\\smallskip"
   "oxipad.label.298": "\\subparagraph{}"
   "oxipad.label.299": "\\subsection*{}"
-  "oxipad.label.3": "% !Programa TEX = lualatex"
+  "oxipad.label.3": "% !TEX program = lualatex"
   "oxipad.label.30": "Tareas (Markdown)"
   "oxipad.label.300": "\\subsection{}"
   "oxipad.label.301": "\\subsubsection*{}"
@@ -1354,38 +1352,38 @@ strings:
   "oxipad.label.320": "\\vspace{}"
   "oxipad.label.321": "\\v{} — caron (č š)"
   "oxipad.label.322": "\\~{} — tilde (ã ñ)"
-  "oxipad.label.323": "alinear"
-  "oxipad.label.324": "centro"
-  "oxipad.label.325": "enumerar"
-  "oxipad.label.326": "ecuación"
-  "oxipad.label.327": "cifra"
+  "oxipad.label.323": "align"
+  "oxipad.label.324": "center"
+  "oxipad.label.325": "enumerate"
+  "oxipad.label.326": "equation"
+  "oxipad.label.327": "figure"
   "oxipad.label.328": "INVERTIR MAYÚSCULAS"
-  "oxipad.label.329": "detallar"
-  "oxipad.label.33": "Auto-pulisci ausiliari obsoleti e riprova"
-  "oxipad.label.330": "cita"
-  "oxipad.label.331": "mesa"
-  "oxipad.label.332": "literal"
+  "oxipad.label.329": "itemize"
+  "oxipad.label.33": "Limpiar automáticamente los auxiliares obsoletos y reintentar"
+  "oxipad.label.330": "quote"
+  "oxipad.label.331": "table"
+  "oxipad.label.332": "verbatim"
   "oxipad.label.34": "Automático"
   "oxipad.label.35": "Envolver en entorno…"
   "oxipad.label.36": "Barra LaTeX/Markdown"
-  "oxipad.label.37": "Intento"
+  "oxipad.label.37": "Bash"
   "oxipad.label.38": "Asistente BibTeX…"
-  "oxipad.label.39": "5 grandes"
-  "oxipad.label.4": "% !Programa TEX = pdflatex"
+  "oxipad.label.39": "Big5"
+  "oxipad.label.4": "% !TEX program = pdflatex"
   "oxipad.label.40": "DO#"
   "oxipad.label.41": "C++"
   "oxipad.label.42": "C/C++"
-  "oxipad.label.43": "Chacer"
-  "oxipad.label.44": "RC (Mac)"
+  "oxipad.label.43": "CMake"
+  "oxipad.label.44": "CR (Mac)"
   "oxipad.label.45": "CRLF (Windows)"
   "oxipad.label.46": "CSS"
   "oxipad.label.47": "Cargar macro…"
   "oxipad.label.48": "Buscar en los documentos abiertos…"
   "oxipad.label.49": "Cerrar todo"
-  "oxipad.label.5": "% !Programa TEX = tectónico"
+  "oxipad.label.5": "% !TEX program = tectonic"
   "oxipad.label.50": "Cerrar vista dividida"
   "oxipad.label.51": "Cerrar automáticamente paréntesis/comillas"
-  "oxipad.label.52": "ChkTeX / lacheck / latexident / tex-fmt…"
+  "oxipad.label.52": "ChkTeX / lacheck / latexindent / tex-fmt…"
   "oxipad.label.53": "Comentar líneas"
   "oxipad.label.54": "Comentar/descomentar"
   "oxipad.label.55": "Compilar cuando cambien los archivos del proyecto"
@@ -1393,18 +1391,18 @@ strings:
   "oxipad.label.57": "Comparar archivos…"
   "oxipad.label.58": "Conservar .synctex.gz"
   "oxipad.label.59": "Buscar actualizaciones…"
-  "oxipad.label.6": "% !Programa TEX = xelatex"
+  "oxipad.label.6": "% !TEX program = xelatex"
   "oxipad.label.60": "Revisión ortográfica"
   "oxipad.label.61": "Conversor de números…"
   "oxipad.label.62": "Copiar nombre del archivo"
   "oxipad.label.63": "Copiar ruta del archivo"
-  "oxipad.label.64": "Dardo"
+  "oxipad.label.64": "Dart"
   "oxipad.label.65": "Panel del proyecto…"
   "oxipad.label.66": "Bajar sección"
   "oxipad.label.67": "Descomentar líneas"
   "oxipad.label.68": "Diagnóstico LSP"
   "oxipad.label.69": "diferencia"
-  "oxipad.label.7": "% !TEX raíz ="
+  "oxipad.label.7": "% !TEX root ="
   "oxipad.label.70": "Editor de columnas…"
   "oxipad.label.71": "Editor de atajos…"
   "oxipad.label.72": "Elixir"
@@ -1415,8 +1413,8 @@ strings:
   "oxipad.label.77": "Ejecutar nomencl"
   "oxipad.label.78": "Ejecutar herramientas auxiliares automáticamente"
   "oxipad.label.79": "Detener la grabación de la macro"
-  "oxipad.label.8": "% !TEX corrector ortográfico = en_US"
-  "oxipad.label.80": "Archivo reciente» è dinamico"
+  "oxipad.label.8": "% !TEX spellcheck = en_US"
+  "oxipad.label.80": "Archivos recientes» son dinámicos"
   "oxipad.label.81": "Frecuencia de palabras…"
   "oxipad.label.82": "GB2312"
   "oxipad.label.83": "GBK"
@@ -1425,8 +1423,8 @@ strings:
   "oxipad.label.86": "HTML"
   "oxipad.label.87": "Haskell"
   "oxipad.label.88": "INI"
-  "oxipad.label.89": "ISO-8859-1 (Latín-1)"
-  "oxipad.label.9": "% !TEX corrector ortográfico = it_IT"
+  "oxipad.label.89": "ISO-8859-1 (Latin-1)"
+  "oxipad.label.9": "% !TEX spellcheck = it_IT"
   "oxipad.label.90": "ISO-8859-15"
   "oxipad.label.91": "Importar archivo BibTeX…"
   "oxipad.label.92": "Configurar página…"
@@ -1778,7 +1776,7 @@ strings:
 
 
     Puedes abrir archivos directamente desde esa ubicación.'
-  "plugin.ftp_browser.smb_already_mounted_title": "PYME"
+  "plugin.ftp_browser.smb_already_mounted_title": "SMB"
   plugin.ftp_browser.smb_cifs_missing: 'mount.cifs no encontrado.
 
     Instala: sudo apt install cifs-utils'
@@ -2368,37 +2366,19 @@ strings:
   spreadsheet.func_abs_desc: 'Absolute value
 
     Ex: =ABS(A1)'
-  spreadsheet.func_avg_desc: 'Arithmetic mean of values
-
-    Ex: =AVERAGE(B1:B5)'
+  "spreadsheet.func_avg_desc": "Media aritmética de valores\nEj: =AVERAGE(B1:B5)"
   spreadsheet.func_concat_desc: 'Join two or more strings
 
     Ex: =CONCAT(A1," ",B1)'
-  spreadsheet.func_count_desc: 'Count cells with numeric value
-
-    Ex: =COUNT(A1:A50)'
+  "spreadsheet.func_count_desc": "Contar celdas con valor numérico\nEj: =COUNT(A1:A50)"
   "spreadsheet.func_if_desc": "Si cond es verdadera devuelve true_val, si no false_val"
-  spreadsheet.func_left_desc: 'First n characters from left
-
-    Ex: =LEFT(A1,3)'
-  spreadsheet.func_len_desc: 'Number of characters in string
-
-    Ex: =LEN(A1)'
-  spreadsheet.func_max_desc: 'Maximum value in range
-
-    Ex: =MAX(C1:C100)'
-  spreadsheet.func_mid_desc: 'Substring: n chars from position start
-
-    Ex: =MID(A1,2,5)'
-  spreadsheet.func_min_desc: 'Minimum value in range
-
-    Ex: =MIN(C1:C100)'
-  spreadsheet.func_right_desc: 'Last n characters from right
-
-    Ex: =RIGHT(A1,4)'
-  spreadsheet.func_sum_desc: 'Sum all values in range
-
-    Ex: =SUM(A1:A10)'
+  "spreadsheet.func_left_desc": "Primeros n caracteres desde la izquierda\nEj: =LEFT(A1,3)"
+  "spreadsheet.func_len_desc": "Número de caracteres en la cadena\nEj: =LEN(A1)"
+  "spreadsheet.func_max_desc": "Valor máximo en el rango\nEj: =MAX(C1:C100)"
+  "spreadsheet.func_mid_desc": "Subcadena: n caracteres desde la posición inicial\nEj: =MID(A1,2,5)"
+  "spreadsheet.func_min_desc": "Valor mínimo en el rango\nEj: =MIN(C1:C100)"
+  "spreadsheet.func_right_desc": "Últimos n caracteres desde la derecha\nEj: =RIGHT(A1,4)"
+  "spreadsheet.func_sum_desc": "Sumar todos los valores en el rango\nEj: =SUM(A1:A10)"
   "spreadsheet.grp_delimiter": "Delimitador de columnas"
   "spreadsheet.grp_options": "Opciones adicionales"
   "spreadsheet.grp_raw_preview": "Vista previa del texto sin formato (primeras 15 filas)"
@@ -2467,7 +2447,7 @@ strings:
   table_grid_picker.env_xltabular_desc: xltabular  —  multipágina + ancho fijo
   table_grid_picker.label_hint: Mueve el ratón sobre la cuadrícula
   "table_grid_picker.label_label": "Etiqueta:"
-  "table_grid_picker.label_latex": "tabular de látex"
+  "table_grid_picker.label_latex": "LaTeX tabular"
   "table_grid_picker.label_markdown": "Tabla Markdown"
   table_grid_picker.latex_dialog_title: Tabla rápida
   table_grid_picker.left_border: 'Borde izquierdo:'
@@ -2615,7 +2595,7 @@ strings:
   tooltip.build_clean_aux_before_toggle: Limpiar archivos auxiliares antes de compilar
   tooltip.build_clean_aux_now: Elimina los archivos auxiliares del proyecto actual
   tooltip.build_clean_aux_toggle: Limpiar archivos auxiliares después de compilación exitosa
-  tooltip.build_draft_mode: 'Modo borrador: comprobación rápida de sintaxis sin salida PDF.'
+  "tooltip.build_draft_mode": "Modo borrador: compilación LaTeX más rápida con salida PDF. Desactiva protrusión/expansión de microtype, usa espaciado sloppy, modo borrador para imágenes."
   tooltip.build_error_regex: 'Expresión regular para capturar errores del compilador. Grupos de captura: primer grupo () = ruta del archivo, segundo = número de línea. Ej.: File "([^"]+)", line (\d+)'
   tooltip.build_keep_synctex_toggle: Conservar archivos .synctex.gz al limpiar
   tooltip.build_latex_auto_clean_retry: Elimina automáticamente los archivos .aux/.toc/.lot/.lof/.out dañados y reintenta la compilación una vez.
@@ -2893,9 +2873,9 @@ strings:
   "compare.file_a_label": "Archivo A (Izquierdo/Original)"
   "compare.select_file_dialog": "Seleccionar archivo"
   "compare.title": "Comparar"
-  "file_browser.choose_folder": "Elige carpeta"
-  "file_browser.delete_error": "Eliminar error"
-  "file_browser.rename_error": "error de cambio de nombre"
+  "file_browser.choose_folder": "Elegir carpeta"
+  "file_browser.delete_error": "Error al eliminar"
+  "file_browser.rename_error": "Error al cambiar el nombre"
   "file_browser.reveal_in_fm": "Mostrar en el administrador de archivos"
   "git.branch_creating": "Creando rama {branch}…"
   "git.checkout": "Verificar"
@@ -3068,16 +3048,16 @@ strings:
   "spreadsheet.export_pdf_empty": "El PDF parece vacío o no creado:\n{path}"
   "spreadsheet.export_pdf_ok": "PDF exportado:\n{path}"
   "spreadsheet.func_abs_desc": "valor absoluto\nEj: =ABS(A1)"
-  "spreadsheet.func_avg_desc": "Media aritmética de valores\nEj: =PROMEDIO(B1:B5)"
+  "spreadsheet.func_avg_desc": "Media aritmética de valores\nEj: =AVERAGE(B1:B5)"
   "spreadsheet.func_concat_desc": "Unir dos o más cadenas\nEj: =CONCAT(A1,\" \",B1)"
-  "spreadsheet.func_count_desc": "Contar celdas con valor numérico\nEj: =CONTAR(A1:A50)"
-  "spreadsheet.func_left_desc": "Primeros n caracteres desde la izquierda\nEj: =IZQUIERDA(A1,3)"
-  "spreadsheet.func_len_desc": "Número de caracteres en la cadena\nEj: =LARGO(A1)"
-  "spreadsheet.func_max_desc": "Valor máximo en el rango\nEj: =MÁX(C1:C100)"
-  "spreadsheet.func_mid_desc": "Subcadena: n caracteres desde la posición inicial\nEj: =MEDIO(A1,2,5)"
-  "spreadsheet.func_min_desc": "Valor mínimo en el rango\nEj: =MÍN(C1:C100)"
-  "spreadsheet.func_right_desc": "Últimos n caracteres desde la derecha\nEj: =DERECHA(A1,4)"
-  "spreadsheet.func_sum_desc": "Sumar todos los valores en el rango\nEj: =SUMA(A1:A10)"
+  "spreadsheet.func_count_desc": "Contar celdas con valor numérico\nEj: =COUNT(A1:A50)"
+  "spreadsheet.func_left_desc": "Primeros n caracteres desde la izquierda\nEj: =LEFT(A1,3)"
+  "spreadsheet.func_len_desc": "Número de caracteres en la cadena\nEj: =LEN(A1)"
+  "spreadsheet.func_max_desc": "Valor máximo en el rango\nEj: =MAX(C1:C100)"
+  "spreadsheet.func_mid_desc": "Subcadena: n caracteres desde la posición inicial\nEj: =MID(A1,2,5)"
+  "spreadsheet.func_min_desc": "Valor mínimo en el rango\nEj: =MIN(C1:C100)"
+  "spreadsheet.func_right_desc": "Últimos n caracteres desde la derecha\nEj: =RIGHT(A1,4)"
+  "spreadsheet.func_sum_desc": "Sumar todos los valores en el rango\nEj: =SUM(A1:A10)"
   "spreadsheet.multisheets_warning_xls": "Sólo se cargó la primera hoja: «{sheet}».\nLa compatibilidad con varias hojas aún no está disponible."
   "spreadsheet.multisheets_warning_xlsx": "Sólo se cargó la hoja activa: «{sheet}».\nLa compatibilidad con varias hojas aún no está disponible."
   "spreadsheet.tooltip_fx": "Insertar función…\nMuestra la lista de funciones disponibles."

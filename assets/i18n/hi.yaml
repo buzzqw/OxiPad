@@ -25,7 +25,7 @@ strings:
   "action.build_analyze_ai_send": "एआई को भेजें"
   "action.build_clean_aux_before_toggle": "संकलन करने से पहले LaTeX सहायक फ़ाइलों को साफ़ करें"
   "action.build_clean_aux_toggle": "संकलन के बाद LaTeX सहायक फ़ाइलों को साफ़ करें"
-  "action.build_draft_mode_toggle": "⚡ ड्राफ्ट मोड (कोई पीडीएफ नहीं)"
+  "action.build_draft_mode_toggle": "⚡ ड्राफ्ट मोड (कोई PDF नहीं)"
   "action.build_keep_synctex_toggle": ".synctex.gz फ़ाइल रखें"
   "action.build_latex_auto_clean_retry": "पुरानी LaTeX सहायक फ़ाइलों को स्वतः साफ़ करें और पुनः प्रयास करें"
   "action.build_latex_auxiliary_auto": "LaTeX सहायक उपकरण स्वचालित रूप से चलाएँ"
@@ -61,8 +61,8 @@ strings:
   "action.context_ai_ask_sel": "चयन के बारे में पूछें"
   "action.context_help": "प्रसंग सहायता"
   "action.convert_table": "तालिका में कनवर्ट करें"
-  "action.convert_table_md": "markdown"
-  "action.convert_table_tex": "LaTeX सारणीबद्धx"
+  "action.convert_table_md": "Markdown"
+  "action.convert_table_tex": "LaTeX tabularx"
   action.copy: कॉपी करें
   "action.copy_filename": "फ़ाइल का नाम कॉपी करें"
   "action.copy_path": "फ़ाइल पथ कॉपी करें"
@@ -84,7 +84,7 @@ strings:
   "action.find_prev": "पिछला खोजें"
   action.fold_all: सभी मोड़ें
   action.format_document: दस्तावेज़ प्रारूपित करें
-  "action.ftp_upload_tab": "एफ़टीपी पर अपलोड करें"
+  "action.ftp_upload_tab": "FTP पर अपलोड करें"
   "action.go_to_line": "लाइन पर जाएँ..."
   "action.go_to_matching": "मिलान पर जाएं (ब्रैकेट/पर्यावरण)"
   "action.goto_anything": "पर जाएँ... (फ़ाइल, रेखा, प्रतीक)"
@@ -111,7 +111,7 @@ strings:
   "action.lang_toolbar_end_env": "अंत वातावरण"
   "action.lang_toolbar_env_name": "पर्यावरण का नाम:"
   "action.lang_toolbar_export_html": "HTML के रूप में निर्यात करें"
-  "action.lang_toolbar_export_pdf": "स्वरूपित पीडीएफ के रूप में निर्यात करें"
+  "action.lang_toolbar_export_pdf": "स्वरूपित PDF के रूप में निर्यात करें"
   "action.lang_toolbar_heading": "शीर्षक"
   "action.lang_toolbar_image": "छवि"
   "action.lang_toolbar_image_alt": "छवि"
@@ -121,7 +121,7 @@ strings:
   "action.lang_toolbar_image_options": "चित्र डालें"
   "action.lang_toolbar_image_proportional": "अनुपात रखें (स्वचालित ऊंचाई)"
   "action.lang_toolbar_image_size_hint": "जैसे 400 या 50%"
-  "action.lang_toolbar_image_size_note": "⚠ जब आयाम निर्दिष्ट होते हैं, तो HTML डाला जाता है (<img>): सभी मार्कडाउन रेंडरर इस प्रारूप का समर्थन नहीं करते हैं।"
+  "action.lang_toolbar_image_size_note": "⚠ जब आयाम निर्दिष्ट होते हैं, तो HTML डाला जाता है (<img>): सभी Markdown रेंडरर इस प्रारूप का समर्थन नहीं करते हैं।"
   "action.lang_toolbar_image_width": "चौड़ाई:"
   "action.lang_toolbar_insert_link": "लिंक डालें"
   "action.lang_toolbar_label_key": "लेबल कुंजी:"
@@ -132,7 +132,7 @@ strings:
   "action.lang_toolbar_select_image": "छवि का चयन करें"
   "action.lang_toolbar_structure": "संरचना"
   "action.lang_toolbar_table": "मेज़"
-  "action.lang_toolbar_url": "यूआरएल:"
+  "action.lang_toolbar_url": "URL:"
   "action.latex_insert_table": "टेबल इंसर्ट करें…"
   "action.latex_math_align": "\\begin{align} (संरेखित)"
   "action.latex_math_display": "\\[…\\]  (ब्लॉक)"
@@ -154,7 +154,7 @@ strings:
   "action.mark_color": "{color} में हाइलाइट करें (Ctrl+{num})"
   action.markdown_backlinks: Markdown बैकलिंक दिखाएँ
   action.markdown_toc: Markdown सामग्री सूची डालें/अपडेट करें
-  "action.markdown_wikilink": "मार्कडाउन विकिलिंक डालें"
+  "action.markdown_wikilink": "Markdown विकिलिंक डालें"
   action.markup_bold: बोल्ड
   action.markup_italic: इटैलिक
   action.markup_strike: स्ट्राइकथ्रू
@@ -196,8 +196,8 @@ strings:
   "action.prev_bookmark": "पिछला बुकमार्क"
   "action.preview_export_html": "HTML के रूप में पूर्वावलोकन निर्यात करें..."
   "action.preview_html": "HTML पूर्वावलोकन"
-  "action.preview_latex": "लाटेक्स संरचना"
-  "action.preview_md": "मार्कडाउन पूर्वावलोकन"
+  "action.preview_latex": "LaTeX संरचना"
+  "action.preview_md": "Markdown पूर्वावलोकन"
   "action.preview_toggle": "पूर्वावलोकन दिखाएँ/छिपाएँ"
   "action.print": "प्रिंट करें..."
   action.print_preview: मुद्रण पूर्वावलोकन
@@ -282,11 +282,11 @@ strings:
   "action.view_fold_margin": "मार्जिन मोड़ें"
   "action.view_fullscreen": "पूर्ण स्क्रीन"
   "action.view_function_list": "फ़ंक्शन सूची"
-  "action.view_git_blame_inline": "गिट ब्लेम इनलाइन (लेखक प्रति पंक्ति)"
-  "action.view_git_gutter": "मार्जिन में गिट परिवर्तन (गटर)"
+  "action.view_git_blame_inline": "Git ब्लेम इनलाइन (लेखक प्रति पंक्ति)"
+  "action.view_git_gutter": "मार्जिन में Git परिवर्तन (गटर)"
   "action.view_include_list": "सूची शामिल करें"
   "action.view_json_xml_panel": "JSON/XML संरचना"
-  "action.view_lang_toolbar": "भाषा टूलबार (LaTeX/मार्कडाउन)"
+  "action.view_lang_toolbar": "भाषा टूलबार (LaTeX/Markdown)"
   action.view_line_numbers: पंक्ति संख्याएँ
   action.view_minimap: मिनिमैप
   "action.view_minimap_hover": "मिनिमैप: होवर पूर्वावलोकन"
@@ -324,11 +324,11 @@ strings:
   "bibtex_wizard.insert": "सम्मिलित करें"
   "bibtex_wizard.label_type": "प्रकार:"
   bibtex_wizard.lookup: खोजें
-  "bibtex_wizard.preview": "बिबटेक्स पूर्वावलोकन"
+  "bibtex_wizard.preview": "BibTeX पूर्वावलोकन"
   "bibtex_wizard.tab_entry": "नई प्रविष्टि"
   "bibtex_wizard.tab_search": "डीओआई देखें"
-  "bibtex_wizard.title": "बिबटेक्स विज़ार्ड"
-  "build.draft_mode_active": "⚡ ड्राफ्ट मोड: पीडीएफ आउटपुट के साथ तेज संकलन"
+  "bibtex_wizard.title": "BibTeX विज़ार्ड"
+  "build.draft_mode_active": "⚡ ड्राफ्ट मोड: PDF आउटपुट के साथ तेज संकलन"
   "build.draft_sty_missing": "ड्राफ्ट शैली फ़ाइल नहीं मिली: {path}"
   "build.draft_wrapper_failed": "ड्राफ्ट रैपर निर्माण विफल: {error}"
   "build.error_prefix": "[त्रुटि] {error}"
@@ -378,7 +378,7 @@ strings:
   "build_panel.no_compile_cmd": "(इस प्रोफ़ाइल के लिए कोई संकलन आदेश नहीं)"
   "build_panel.no_errors": "कोई संकलन त्रुटियाँ नहीं."
   "build_panel.no_file_banner": "(कोई फ़ाइल खुली नहीं - प्रोफ़ाइल निर्धारित नहीं)"
-  "build_panel.no_pdf": "✗ पीडीएफ नहीं मिला - प्रोफ़ाइल: {profile}"
+  "build_panel.no_pdf": "✗ PDF नहीं मिला - प्रोफ़ाइल: {profile}"
   "build_panel.no_profile": "(कोई प्रोफ़ाइल नहीं)"
   "build_panel.no_run_cmd": "(इस प्रोफ़ाइल के लिए कोई रन कमांड नहीं)"
   "build_panel.no_task": "({dir} में कोई कार्य नहीं मिला)"
@@ -536,16 +536,16 @@ strings:
   "column_stats.title_copied": "📊 कॉलम सांख्यिकी (कॉपी)"
   "column_stats.whole_doc": "संपूर्ण दस्तावेज़"
   "command_palette.placeholder": "खोज आदेश..."
-  compare.btn_apply: ✅ Applica modifiche e Chiudi
+  "compare.btn_apply": "✅ परिवर्तन लागू करें और बंद करें"
   compare.btn_close: बंद करें
   "compare.btn_compare": "तुलना करना"
-  compare.btn_copy_left: ⬅ Copia a Sinistra
-  compare.btn_copy_right: Copia a Destra ⮕
+  "compare.btn_copy_left": "⬅ बाएँ कॉपी करें"
+  "compare.btn_copy_right": "दाएँ कॉपी करें ⮕"
   "compare.btn_next": "अगला"
   "compare.btn_prev": "पिछला"
-  compare.diffs_found: 'Differenze trovate: {n}'
+  "compare.diffs_found": "मिले अंतर: {n}"
   "compare.file_a_label": "फ़ाइल ए (बाएं/मूल)"
-  compare.grp_file_b: File B (Destra / Modificato)
+  "compare.grp_file_b": "फ़ाइल B (दाएँ / संशोधित)"
   "compare.select_file_dialog": "फ़ाइल का चयन करें"
   "compare.title": "तुलना करना"
   "customize_toolbar.btn_down": "नीचे"
@@ -582,7 +582,7 @@ strings:
   "db.username": "उपयोगकर्ता:"
   "db_widget.ai_generating": "उत्पन्न हो रहा है..."
   "db_widget.ai_placeholder": "जैसे \"पिछले महीने में सर्वाधिक ऑर्डर वाले 10 ग्राहक दिखाएं\""
-  "db_widget.btn_ai_gen": "✨ एसक्यूएल जेनरेट करें"
+  "db_widget.btn_ai_gen": "✨ SQL जेनरेट करें"
   "db_widget.btn_cancel": "✕ रद्द करें"
   "db_widget.btn_clear": "⌫ साफ़ करें"
   "db_widget.btn_export": "⬇ निर्यात…"
@@ -646,7 +646,7 @@ strings:
   "dock.diagnostics": "निदान"
   "dock.file_browser": "फ़ाइल ब्राउज़र"
   "dock.json_xml": "JSON/XML संरचना"
-  "dock.latex_references": "लाटेक्स संदर्भ"
+  "dock.latex_references": "LaTeX संदर्भ"
   "dock.log": "लकड़ी का लट्ठा"
   dock.minimap: मिनिमैप
   "dock.projects": "परियोजनाओं"
@@ -657,17 +657,15 @@ strings:
   "file_browser.act_open": "खुला"
   "file_browser.act_rename": "नाम बदलें..."
   "file_browser.act_set_root": "रूट फ़ोल्डर के रूप में सेट करें"
-  "file_browser.choose_folder": "फोल्डर को चुनो"
-  file_browser.delete_confirm: 'Eliminare {kind} ''{name}''?
-
-    L''operazione non è reversibile.'
+  "file_browser.choose_folder": "फ़ोल्डर चुनें"
+  "file_browser.delete_confirm": "{kind} '{name}' हटाएँ?\nयह क्रिया पूर्ववत नहीं की जा सकती।"
   "file_browser.delete_confirm_title": "हटाने की पुष्टि करें"
-  "file_browser.delete_error": "त्रुटि हटाएँ"
+  "file_browser.delete_error": "हटाने में त्रुटि"
   "file_browser.delete_file_confirm": "फ़ाइल '{name}' को कूड़ेदान में ले जाएँ?"
   "file_browser.delete_folder_confirm": "फ़ोल्डर '{name}' और उसकी सभी सामग्री को कूड़ेदान में ले जाएं?"
   "file_browser.delete_permanently": "कचरा अनुपलब्ध है. यह चयनित आइटम को स्थायी रूप से हटा देता है।"
   "file_browser.delete_to_trash": "इसे कूड़े से पुनः प्राप्त किया जा सकता है।"
-  file_browser.error_title: Errore
+  "file_browser.error_title": "त्रुटि"
   "file_browser.file_exists_error": "फ़ाइल '{name}' पहले से मौजूद है।"
   "file_browser.folder_exists_error": "फ़ोल्डर '{name}' पहले से मौजूद है।"
   "file_browser.new_file_prompt": "फ़ाइल का नाम:"
@@ -949,7 +947,7 @@ strings:
   "latex_wizard.btn_gen_formula": "फॉर्मूला कोड जनरेट करें"
   "latex_wizard.btn_gen_table": "टेबल कोड जनरेट करें"
   "latex_wizard.btn_insert": "संपादक में डालें"
-  "latex_wizard.chk_booktabs": "बुकटैब का उपयोग करें (\\toprule, \\midrule, \\bottomrule)"
+  "latex_wizard.chk_booktabs": "booktabs का उपयोग करें (\\toprule, \\midrule, \\bottomrule)"
   "latex_wizard.default_col_header": "कर्नल {n}"
   "latex_wizard.formula_align_nonum": "संरेखित* (बहु-पंक्ति रहित)"
   "latex_wizard.formula_align_num": "संरेखित करें (बहु-पंक्ति क्रमांकित)"
@@ -962,7 +960,7 @@ strings:
   "latex_wizard.label_caption": "कैप्शन:"
   "latex_wizard.label_col_align": "स्तंभ संरेखण:"
   "latex_wizard.label_cols": "कॉलम:"
-  "latex_wizard.label_formula": "लाटेक्स फॉर्मूला:"
+  "latex_wizard.label_formula": "LaTeX फॉर्मूला:"
   "latex_wizard.label_label": "लेबल:"
   "latex_wizard.label_position": "पद:"
   "latex_wizard.label_quick_symbols": "त्वरित प्रतीक:"
@@ -1021,12 +1019,7 @@ strings:
   meta.version: '1.0'
   "msg.about_license": "ईयूपीएल 1.2 लाइसेंस"
   "msg.about_source": "GitHub पर स्रोत कोड"
-  msg.about_text: 'OxiPad {version}
-
-    Advanced text editor for Linux, FreeBSD and Windows.
-
-
-    Based on PyQt6 + QScintilla.'
+  "msg.about_text": "OxiPad {version}\nLinux, FreeBSD और Windows के लिए उन्नत टेक्स्ट संपादक।\n\nPyQt6 + QScintilla पर आधारित।"
   "msg.arcade_launch_error": "गेम लॉन्च करने में विफल:"
   "msg.autobackup_failed": "{path} के लिए स्वचालित बैकअप विफल: {error}"
   "msg.aux_cleaned_status": "{n} सहायक फ़ाइलें हटा दी गईं।"
@@ -1062,13 +1055,9 @@ strings:
   "msg.enter_search_text": "⚠ खोजने के लिए टेक्स्ट दर्ज करें"
   "msg.error": "त्रुटि: {error}"
   "msg.export_done": "निर्यात पूरा हुआ: {path}"
-  msg.export_pdf_empty: 'The PDF file appears empty or was not created:
-
-    {path}'
-  "msg.export_pdf_failed": "पीडीएफ निर्यात विफल रहा."
-  msg.export_pdf_ok: 'PDF exported successfully:
-
-    {path}'
+  "msg.export_pdf_empty": "PDF फाइल खाली दिखाई देती है या बनाई नहीं गई थी:\n{path}"
+  "msg.export_pdf_failed": "PDF निर्यात विफल रहा."
+  "msg.export_pdf_ok": "PDF सफलतापूर्वक निर्यात किया गया:\n{path}"
   "msg.export_plain_warning": "सादे पाठ के रूप में निर्यात करें, स्वरूपण नष्ट हो जाएगा। जारी रखना?"
   "msg.file_changed_on_disk": "फ़ाइल \"{name}\" को किसी अन्य प्रोग्राम द्वारा संशोधित किया गया था। आप क्या करना चाहते हैं?"
   msg.file_changed_reload: 'File "{name}" was modified externally.
@@ -1092,7 +1081,7 @@ strings:
 
     Error: {error}'
   "msg.ftp_sync_error": "सिंक त्रुटि: {error}"
-  "msg.ftp_sync_failed": "एफ़टीपी सिंक विफल - एफ़टीपी पैनल की जाँच करें"
+  "msg.ftp_sync_failed": "FTP सिंक विफल - FTP पैनल की जाँच करें"
   "msg.go_to_line_prompt": "पंक्ति पर जाएँ (1 – {max}):"
   "msg.help_search_hint": "↵ मैनुअल में अनुभाग खोलने के लिए एंटर करें या डबल-क्लिक करें"
   "msg.help_search_placeholder": "मैनुअल में कोई विषय खोजें..."
@@ -1102,7 +1091,7 @@ strings:
   "msg.line_ending_set": "लाइन का अंत {ending} पर सेट है।"
   "msg.line_out_of_range": "रेखा {line} सीमा से बाहर (1 - {max})।"
   "msg.lsp_no_refs": "कोई सन्दर्भ नहीं मिला."
-  "msg.lsp_unavailable": "एलएसपी सर्वर उपलब्ध नहीं है."
+  "msg.lsp_unavailable": "LSP सर्वर उपलब्ध नहीं है."
   "msg.macro_no_macro": "कोई मैक्रो रिकॉर्ड नहीं किया गया."
   "msg.macro_play_n_prompt": "दोहराव की संख्या:"
   "msg.macro_play_n_title": "मैक्रो एन टाइम्स चलाएँ"
@@ -1126,9 +1115,9 @@ strings:
   msg.no_terminal_supported: 'No supported terminal found.
 
     Configure one in Preferences → Build.'
-  "msg.no_updates": "ऑक्सीपैड अद्यतित है।"
+  "msg.no_updates": "OxiPad अद्यतित है।"
   "msg.occurrences_n": "✓ {count} घटनाएँ"
-  "msg.ollama_unreachable": "⚠ ओलामा पहुंच से बाहर है"
+  "msg.ollama_unreachable": "⚠ Ollama पहुंच से बाहर है"
   "msg.pandoc_not_found": "पांडोक नहीं मिला. दस्तावेज़ रूपांतरण सक्षम करने के लिए इसे इंस्टॉल करें।"
   "msg.plugin_disabled": "प्लगइन \"{name}\" अक्षम किया गया।"
   msg.plugin_load_error: 'Error loading plugin "{name}":
@@ -1205,36 +1194,36 @@ strings:
   "number_converter.placeholder_hex": "जैसे सीमांत बल"
   "number_converter.placeholder_oct": "जैसे 377"
   "number_converter.title": "संख्या परिवर्तक"
-  "oxipad.label.0": "% !बीआईबी कार्यक्रम = बीबर"
-  "oxipad.label.1": "% !BIB प्रोग्राम = bibtex"
-  "oxipad.label.10": "% !अरारा: lualatex"
-  "oxipad.label.100": "मार्कडाउन विकिलिंक डालें..."
+  "oxipad.label.0": "% !BIB program = biber"
+  "oxipad.label.1": "% !BIB program = bibtex"
+  "oxipad.label.10": "% !arara: lualatex"
+  "oxipad.label.100": "Markdown विकिलिंक डालें..."
   "oxipad.label.101": "निर्माण बंद करो"
   "oxipad.label.102": "JSON"
-  "oxipad.label.103": "जावा"
-  "oxipad.label.104": "जावास्क्रिप्ट"
-  "oxipad.label.105": "जूलिया"
+  "oxipad.label.103": "Java"
+  "oxipad.label.104": "JavaScript"
+  "oxipad.label.105": "Julia"
   "oxipad.label.106": "KOI8-R"
   "oxipad.label.107": "Kotlin"
   "oxipad.label.108": "एलएफ (यूनिक्स)"
-  "oxipad.label.109": "लाटेक्स (लेख)"
-  "oxipad.label.11": "% !अरारा: पीडीएफएलएक्सटीएक्स"
-  "oxipad.label.110": "लाटेक्स (बीमर)"
-  "oxipad.label.111": "लाटेक्स (रिपोर्ट)"
+  "oxipad.label.109": "LaTeX (article)"
+  "oxipad.label.11": "% !arara: pdflatex"
+  "oxipad.label.110": "LaTeX (beamer)"
+  "oxipad.label.111": "LaTeX (report)"
   "oxipad.label.112": "इंडेंट चौड़ाई…"
-  "oxipad.label.113": "लुआ"
-  "oxipad.label.114": "मेकफ़ाइल"
+  "oxipad.label.113": "Lua"
+  "oxipad.label.114": "Makefile"
   "oxipad.label.115": "फ़ोल्डिंग मार्जिन"
-  "oxipad.label.116": "ड्राफ्ट मोड (कोई पीडीएफ नहीं)"
+  "oxipad.label.116": "ड्राफ्ट मोड (कोई PDF नहीं)"
   "oxipad.label.117": "टाइपराइटर मोड"
   "oxipad.label.118": "व्याकुलता मुक्त मोड"
   "oxipad.label.119": "निचला पैनल दिखाएँ"
-  "oxipad.label.12": "% !अरारा: ज़ेलेटेक्स"
+  "oxipad.label.12": "% !arara: xelatex"
   "oxipad.label.120": "रिक्त स्थान दिखाएँ"
   "oxipad.label.121": "लेखन लक्ष्य..."
   "oxipad.label.122": "वर्ष के अनुसार क्रमबद्ध करें (अवरोही)"
   "oxipad.label.123": "पंक्तियाँ क्रमबद्ध करें..."
-  "oxipad.label.124": "पीएचपी"
+  "oxipad.label.124": "PHP"
   "oxipad.label.125": "कमांड पैलेट…"
   "oxipad.label.126": "LaTeX प्रतीक पैलेट…"
   "oxipad.label.127": "प्लगइन्स पैनल"
@@ -1245,7 +1234,7 @@ strings:
   "oxipad.label.131": "निर्माण के बाद सहायक वस्तुओं को साफ करें"
   "oxipad.label.132": "अभी सहायक सामग्री साफ़ करें"
   "oxipad.label.133": "निर्माण से पहले सहायक वस्तुओं को साफ करें"
-  "oxipad.label.134": "अजगर"
+  "oxipad.label.134": "Python"
   oxipad.label.135: R
   "oxipad.label.136": "वर्तनी समीक्षा..."
   "oxipad.label.137": "रेसिपी बनाएं…"
@@ -1257,14 +1246,14 @@ strings:
   "oxipad.label.142": "वैश्विक संदर्भ"
   "oxipad.label.143": "प्रत्येक Nवीं पंक्ति हटाएँ..."
   "oxipad.label.144": "सभी बुकमार्क हटाएँ"
-  "oxipad.label.145": "रूबी"
+  "oxipad.label.145": "Ruby"
   "oxipad.label.146": "विभाजित दृश्य घुमाएँ"
-  "oxipad.label.147": "जंग"
-  "oxipad.label.148": "एसक्यूएल"
+  "oxipad.label.147": "Rust"
+  "oxipad.label.148": "SQL"
   "oxipad.label.149": "के रूप रक्षित करें…"
   "oxipad.label.15": "@संकलन"
   "oxipad.label.150": "मैक्रो सहेजें..."
-  "oxipad.label.151": "स्काला"
+  "oxipad.label.151": "Scala"
   "oxipad.label.152": "उद्धरण चुनें..."
   "oxipad.label.153": "पिछला बुकमार्क"
   "oxipad.label.154": "अगला बुकमार्क"
@@ -1278,7 +1267,7 @@ strings:
   "oxipad.label.161": "रिक्त स्थान → टैब (इंडेंट)"
   "oxipad.label.162": "प्रिंट करें..."
   "oxipad.label.163": "स्तंभ आँकड़े"
-  "oxipad.label.164": "तीव्र"
+  "oxipad.label.164": "Swift"
   "oxipad.label.165": "TOML"
   "oxipad.label.166": "टैब का आकार (टैब)"
   "oxipad.label.167": "त्वरित तालिका..."
@@ -1289,22 +1278,22 @@ strings:
   "oxipad.label.171": "सादा पाठ (कोई वाक्यविन्यास नहीं)"
   "oxipad.label.172": "सन्दर्भ खोजें"
   "oxipad.label.173": "खोजो…"
-  "oxipad.label.174": "टाइपप्रति"
-  "oxipad.label.175": "यूटीएफ-16 बीई"
-  "oxipad.label.176": "यूटीएफ-16 एलई"
-  "oxipad.label.177": "यूटीएफ-8"
-  "oxipad.label.178": "यूटीएफ-8 बीओएम"
+  "oxipad.label.174": "TypeScript"
+  "oxipad.label.175": "UTF-16 BE"
+  "oxipad.label.176": "UTF-16 LE"
+  "oxipad.label.177": "UTF-8"
+  "oxipad.label.178": "UTF-8 BOM"
   "oxipad.label.179": "टैब के बजाय रिक्त स्थान का उपयोग करें"
   "oxipad.label.18": "@पीएचडीथीसिस"
   "oxipad.label.180": "परिभाषा पर जाएँ"
   "oxipad.label.181": "मेल खाने वाले ब्रैकेट/पर्यावरण पर जाएँ"
   "oxipad.label.182": "लाइन पर जाएँ..."
   "oxipad.label.183": "पर जाएँ… (फ़ाइल, रेखा, प्रतीक)"
-  "oxipad.label.184": "गटर में गिट परिवर्तन"
+  "oxipad.label.184": "गटर में Git परिवर्तन"
   "oxipad.label.185": "टूलचेन की जाँच करें..."
-  "oxipad.label.186": "विंडोज़ -1252"
-  "oxipad.label.187": "एक्सएमएल"
-  "oxipad.label.188": "वाईएएमएल"
+  "oxipad.label.186": "Windows-1252"
+  "oxipad.label.187": "XML"
+  "oxipad.label.188": "YAML"
   "oxipad.label.189": "\\ (अनिवार्य स्पेस)"
   "oxipad.label.19": "@techreport"
   "oxipad.label.190": "\\\"{}  — उमलाउट (ä ë)"
@@ -1317,7 +1306,7 @@ strings:
   "oxipad.label.197": "\\Huge"
   "oxipad.label.198": "\\H{} — दोहरा एक्यूट (ő)"
   "oxipad.label.199": "\\LARGE"
-  "oxipad.label.2": "% !TEX एन्कोडिंग = UTF-8"
+  "oxipad.label.2": "% !TEX encoding = UTF-8"
   "oxipad.label.20": "@अप्रकाशित"
   "oxipad.label.200": "\\Large"
   "oxipad.label.201": "\\\\ (पंक्ति विराम)"
@@ -1340,7 +1329,7 @@ strings:
   "oxipad.label.217": "\\begin{flushleft}"
   "oxipad.label.218": "\\begin{flushright}"
   "oxipad.label.219": "\\begin{itemize}"
-  "oxipad.label.22": "एएससीआईआई"
+  "oxipad.label.22": "ASCII"
   "oxipad.label.220": "\\begin{longtable}"
   "oxipad.label.221": "\\begin{minipage}"
   "oxipad.label.222": "\\begin{quotation}"
@@ -1362,7 +1351,7 @@ strings:
   "oxipad.label.237": "\\chapter{}"
   "oxipad.label.238": "\\cite[]{}"
   "oxipad.label.239": "\\cite{}"
-  "oxipad.label.24": "पूर्वावलोकन (पीडीएफ/मार्कडाउन)"
+  "oxipad.label.24": "पूर्वावलोकन (PDF/Markdown)"
   "oxipad.label.240": "\\cleardoublepage"
   "oxipad.label.241": "\\clearpage"
   "oxipad.label.242": "\\comment{}"
@@ -1428,7 +1417,7 @@ strings:
   "oxipad.label.297": "\\smallskip"
   "oxipad.label.298": "\\subparagraph{}"
   "oxipad.label.299": "\\subsection*{}"
-  "oxipad.label.3": "% !TEX प्रोग्राम = lualatex"
+  "oxipad.label.3": "% !TEX program = lualatex"
   "oxipad.label.30": "कार्य (Markdown)"
   "oxipad.label.300": "\\subsection{}"
   "oxipad.label.301": "\\subsubsection*{}"
@@ -1446,7 +1435,7 @@ strings:
   "oxipad.label.312": "\\tiny"
   "oxipad.label.313": "\\title{}"
   "oxipad.label.314": "\\underline{}"
-  "oxipad.label.315": "\\usepackage[अंतिम]{changes}"
+  "oxipad.label.315": "\\usepackage[final]{changes}"
   "oxipad.label.316": "\\usepackage{}"
   "oxipad.label.317": "\\u{} — ब्रेव (ă ĕ)"
   "oxipad.label.318": "\\vfill"
@@ -1455,38 +1444,38 @@ strings:
   "oxipad.label.320": "\\vspace{}"
   "oxipad.label.321": "\\v{} — कैरन (č š)"
   "oxipad.label.322": "\\~{} — टिल्डा (ã ñ)"
-  "oxipad.label.323": "संरेखित"
-  "oxipad.label.324": "केंद्र"
-  "oxipad.label.325": "एक एक करके बताना"
-  "oxipad.label.326": "समीकरण"
-  "oxipad.label.327": "आकृति"
+  "oxipad.label.323": "align"
+  "oxipad.label.324": "center"
+  "oxipad.label.325": "enumerate"
+  "oxipad.label.326": "equation"
+  "oxipad.label.327": "figure"
   "oxipad.label.328": "उलटा मामला"
-  "oxipad.label.329": "गणना"
+  "oxipad.label.329": "itemize"
   "oxipad.label.33": "पुरानी सहायक फ़ाइलें स्वतः साफ़ करें और पुनः प्रयास करें"
-  "oxipad.label.330": "उद्धरण"
-  "oxipad.label.331": "मेज़"
-  "oxipad.label.332": "प्रतिशब्द"
+  "oxipad.label.330": "quote"
+  "oxipad.label.331": "table"
+  "oxipad.label.332": "verbatim"
   "oxipad.label.34": "स्वचालित"
   "oxipad.label.35": "पर्यावरण में लपेटें..."
-  "oxipad.label.36": "LaTeX/मार्कडाउन टूलबार"
-  "oxipad.label.37": "दे घुमा के"
+  "oxipad.label.36": "LaTeX/Markdown टूलबार"
+  "oxipad.label.37": "Bash"
   "oxipad.label.38": "BibTeX विज़ार्ड…"
-  "oxipad.label.39": "बिग 5"
-  "oxipad.label.4": "% !TEX प्रोग्राम = पीडीएफएलएक्स"
+  "oxipad.label.39": "Big5"
+  "oxipad.label.4": "% !TEX program = pdflatex"
   "oxipad.label.40": "सी#"
   "oxipad.label.41": "सी++"
   "oxipad.label.42": "सी/सी++"
-  "oxipad.label.43": "सीएमके"
-  "oxipad.label.44": "सीआर (मैक)"
-  "oxipad.label.45": "सीआरएलएफ (विंडोज़)"
-  "oxipad.label.46": "सीएसएस"
+  "oxipad.label.43": "CMake"
+  "oxipad.label.44": "CR (Mac)"
+  "oxipad.label.45": "CRLF (Windows)"
+  "oxipad.label.46": "CSS"
   "oxipad.label.47": "मैक्रो लोड करें..."
   "oxipad.label.48": "खुले दस्तावेज़ों में खोजें..."
   "oxipad.label.49": "सब बंद करो"
-  "oxipad.label.5": "% !TEX प्रोग्राम = टेक्टोनिक"
+  "oxipad.label.5": "% !TEX program = tectonic"
   "oxipad.label.50": "विभाजित दृश्य बंद करें"
   "oxipad.label.51": "कोष्ठक/उद्धरण स्वतः बंद करें"
-  "oxipad.label.52": "ChkTeX / lacheck / Latexindent / tex-fmt…"
+  "oxipad.label.52": "ChkTeX / lacheck / latexindent / tex-fmt…"
   "oxipad.label.53": "टिप्पणी पंक्तियाँ"
   "oxipad.label.54": "टिप्पणी/अटिप्पणी"
   "oxipad.label.55": "प्रोजेक्ट फ़ाइलें बदलने पर निर्माण करें"
@@ -1494,21 +1483,21 @@ strings:
   "oxipad.label.57": "फ़ाइलों की तुलना करें..."
   "oxipad.label.58": ".synctex.gz रखें"
   "oxipad.label.59": "अद्यतन के लिए जाँच…"
-  "oxipad.label.6": "% !TEX प्रोग्राम = xelatex"
+  "oxipad.label.6": "% !TEX program = xelatex"
   "oxipad.label.60": "वर्तनी की जाँच"
   "oxipad.label.61": "संख्या कनवर्टर…"
   "oxipad.label.62": "फ़ाइल नाम कॉपी करें"
   "oxipad.label.63": "फ़ाइल पथ कॉपी करें"
-  "oxipad.label.64": "तीव्र गति"
+  "oxipad.label.64": "Dart"
   "oxipad.label.65": "प्रोजेक्ट डैशबोर्ड…"
   "oxipad.label.66": "अनुभाग को पदावनत करें"
   "oxipad.label.67": "पंक्तियाँ अनटिप्पणी करें"
-  "oxipad.label.68": "एलएसपी डायग्नोस्टिक्स"
+  "oxipad.label.68": "LSP डायग्नोस्टिक्स"
   "oxipad.label.69": "अंतर"
-  "oxipad.label.7": "% !TEX रूट ="
+  "oxipad.label.7": "% !TEX root ="
   "oxipad.label.70": "स्तम्भ संपादक..."
   "oxipad.label.71": "शॉर्टकट संपादक..."
-  "oxipad.label.72": "अमृत"
+  "oxipad.label.72": "Elixir"
   "oxipad.label.73": "अंग्रेज़ी"
   "oxipad.label.74": "मैक्रो N बार चलाएँ..."
   "oxipad.label.75": "मेकग्लोसरीज़ चलाएँ"
@@ -1516,23 +1505,23 @@ strings:
   "oxipad.label.77": "नामकरण चलाएँ"
   "oxipad.label.78": "सहायक उपकरण स्वचालित रूप से चलाएँ"
   "oxipad.label.79": "मैक्रो रिकॉर्डिंग बंद करें"
-  "oxipad.label.8": "% !TEX वर्तनी जांच = en_US"
-  "oxipad.label.80": "नवीनतम फ़ाइल एक दिन की है"
+  "oxipad.label.8": "% !TEX spellcheck = en_US"
+  "oxipad.label.80": "नवीनतम फ़ाइलें» गतिशील हैं"
   "oxipad.label.81": "शब्द आवृत्ति…"
   "oxipad.label.82": "जीबी 2312"
-  "oxipad.label.83": "जीबीके"
+  "oxipad.label.83": "GBK"
   "oxipad.label.84": "प्रति पंक्ति Git blame"
   "oxipad.label.85": "जाना"
-  "oxipad.label.86": "एचटीएमएल"
-  "oxipad.label.87": "हास्केल"
-  "oxipad.label.88": "आरं"
-  "oxipad.label.89": "आईएसओ-8859-1 (लैटिन-1)"
-  "oxipad.label.9": "% !TEX वर्तनी जांच = it_IT"
-  "oxipad.label.90": "आईएसओ-8859-15"
+  "oxipad.label.86": "HTML"
+  "oxipad.label.87": "Haskell"
+  "oxipad.label.88": "INI"
+  "oxipad.label.89": "ISO-8859-1 (Latin-1)"
+  "oxipad.label.9": "% !TEX spellcheck = it_IT"
+  "oxipad.label.90": "ISO-8859-15"
   "oxipad.label.91": "BibTeX फ़ाइल आयात करें..."
   "oxipad.label.92": "पृष्ठ सेटअप…"
-  "oxipad.label.93": "होवर सूचना (एलएसपी)"
-  "oxipad.label.94": "ऑक्सीपैड के बारे में"
+  "oxipad.label.93": "होवर सूचना (LSP)"
+  "oxipad.label.94": "OxiPad के बारे में"
   "oxipad.label.95": "मैक्रो रिकॉर्डिंग प्रारंभ करें"
   "oxipad.label.96": "प्रथमाक्षर को बड़े अक्षरों में लिखें"
   "oxipad.label.97": "लाइन ब्रेक डालें"
@@ -1864,12 +1853,12 @@ strings:
     {error}'
   "plugin.ftp_browser.delete_profile_msg": "प्रोफ़ाइल हटाएं \"{name}\"?"
   "plugin.ftp_browser.delete_profile_title": "प्रोफ़ाइल हटाएं"
-  "plugin.ftp_browser.description": "एफ़टीपी/एसएफटीपी के लिए नेविगेशन और फ़ाइल स्थानांतरण पैनल; इंटरैक्टिव एसएसएच टर्मिनल; एसएमबी माउंट सहायक."
+  "plugin.ftp_browser.description": "FTP/SFTP के लिए नेविगेशन और फ़ाइल स्थानांतरण पैनल; इंटरैक्टिव SSH टर्मिनल; SMB माउंट सहायक."
   "plugin.ftp_browser.disconnect_btn": "डिस्कनेक्ट"
-  "plugin.ftp_browser.dock_title": "एफ़टीपी/एसएफटीपी/एसएमबी ब्राउज़र"
+  "plugin.ftp_browser.dock_title": "FTP/SFTP/SMB ब्राउज़र"
   "plugin.ftp_browser.domain_placeholder": "कार्यसमूह या डोमेन.स्थानीय"
   "plugin.ftp_browser.error_host_required": "कृपया होस्ट दर्ज करें."
-  "plugin.ftp_browser.error_smb_share_required": "कृपया एसएमबी शेयर नाम दर्ज करें।"
+  "plugin.ftp_browser.error_smb_share_required": "कृपया SMB शेयर नाम दर्ज करें।"
   "plugin.ftp_browser.label_domain": "डोमेन/कार्यसमूह:"
   "plugin.ftp_browser.label_host": "मेज़बान:"
   "plugin.ftp_browser.label_password": "पासवर्ड:"
@@ -1877,9 +1866,9 @@ strings:
   "plugin.ftp_browser.label_profile_name": "प्रोफ़ाइल नाम:"
   "plugin.ftp_browser.label_protocol": "शिष्टाचार:"
   "plugin.ftp_browser.label_remote_dir": "दूरस्थ निर्देशिका:"
-  "plugin.ftp_browser.label_smb_share": "एसएमबी शेयर:"
+  "plugin.ftp_browser.label_smb_share": "SMB शेयर:"
   "plugin.ftp_browser.label_user": "उपयोगकर्ता:"
-  "plugin.ftp_browser.menu": "एफ़टीपी/एसएफटीपी/एसएमबी ब्राउज़र"
+  "plugin.ftp_browser.menu": "FTP/SFTP/SMB ब्राउज़र"
   "plugin.ftp_browser.mkdir_dialog_label": "नाम:"
   "plugin.ftp_browser.mkdir_dialog_title": "नया फ़ोल्डर"
   plugin.ftp_browser.mkdir_failed: 'Folder creation failed:
@@ -1891,7 +1880,7 @@ strings:
 
     {error}'
   "plugin.ftp_browser.new_file_not_connected": "जुड़े नहीं हैं।"
-  "plugin.ftp_browser.no_active_conn_upload": "कोई सक्रिय एफ़टीपी कनेक्शन नहीं."
+  "plugin.ftp_browser.no_active_conn_upload": "कोई सक्रिय FTP कनेक्शन नहीं."
   "plugin.ftp_browser.no_folder_open_upload": "ब्राउज़र में कोई FTP फ़ोल्डर नहीं खुला."
   "plugin.ftp_browser.no_profile": "— कोई प्रोफ़ाइल नहीं —"
   "plugin.ftp_browser.not_connected_upload": "वर्तमान फ़ाइल FTP ब्राउज़र के माध्यम से नहीं खोली गई थी."
@@ -1912,7 +1901,7 @@ strings:
 
 
     You can open files directly from that location.'
-  "plugin.ftp_browser.smb_already_mounted_title": "एसएमबी"
+  "plugin.ftp_browser.smb_already_mounted_title": "SMB"
   plugin.ftp_browser.smb_cifs_missing: 'mount.cifs not found.
 
     Install: sudo apt install cifs-utils'
@@ -1927,7 +1916,7 @@ strings:
     • Linux: sudo apt install cifs-utils
 
     • Check host, share, credentials and firewall (port 445)'
-  "plugin.ftp_browser.smb_mount_failed_title": "एसएमबी - माउंट त्रुटि"
+  "plugin.ftp_browser.smb_mount_failed_title": "SMB - माउंट त्रुटि"
   "plugin.ftp_browser.smb_mount_ok": "✓ स्थापित: {path}"
   plugin.ftp_browser.smb_mount_ok_msg: '✓ Share mounted at:
 
@@ -1939,7 +1928,7 @@ strings:
 
     {path}'
   "plugin.ftp_browser.smb_mount_question": "शेयर \\\\{host}\\{share} माउंट नहीं है।\n\nक्या आप प्रोफ़ाइल क्रेडेंशियल का उपयोग करके इसे अभी माउंट करना चाहते हैं?\n  उपयोगकर्ता: {domain}\\{user}\n  होस्ट: {host}"
-  "plugin.ftp_browser.smb_mount_title": "एसएमबी - माउंट शेयर"
+  "plugin.ftp_browser.smb_mount_title": "SMB - माउंट शेयर"
   "plugin.ftp_browser.smb_mounting": "माउंटिंग {host}/{share}…"
   "plugin.ftp_browser.smb_share_placeholder": "जैसे दस्तावेज़ या घर"
   "plugin.ftp_browser.status_conn_error": "संपर्क त्रुटि"
@@ -1961,12 +1950,12 @@ strings:
   "plugin.ftp_browser.upload_failed_msg": "अपलोड विफल - स्टेटस बार देखें।"
   "plugin.ftp_not_connected": "जुड़े नहीं हैं"
   "plugin.ftp_upload_ok": "✓ अपलोड किया गया: {path}"
-  "plugin.pdf.menu": "पीडीएफ दर्शक"
+  "plugin.pdf.menu": "PDF दर्शक"
   plugin.pdf.no_webengine: 'PyQt6-WebEngine is not installed.
 
     pip install PyQt6-WebEngine'
-  "plugin.pdf.open": "पीडीएफ खोलें…"
-  "plugin.pdf.open_dialog": "पीडीएफ खोलें"
+  "plugin.pdf.open": "PDF खोलें…"
+  "plugin.pdf.open_dialog": "PDF खोलें"
   "plugin.richtext.deps_downloaded": "जोडिट सफलतापूर्वक डाउनलोड हुआ।"
   "plugin.richtext.deps_ok": "जोडिट पहले से ही उपलब्ध है."
   "plugin.richtext.download_deps": "जोडिट निर्भरताएँ डाउनलोड करें..."
@@ -2018,7 +2007,7 @@ strings:
   "plugin.search_results.csv_header": "फ़ाइल, पंक्ति, स्तंभ, पाठ"
   "plugin.search_results.ctx_clear": "🗑 सभी परिणाम साफ़ करें"
   "plugin.search_results.ctx_copy_all": "📋 सभी परिणाम कॉपी करें"
-  "plugin.search_results.ctx_copy_csv": "📋 सीएसवी के रूप में कॉपी करें"
+  "plugin.search_results.ctx_copy_csv": "📋 CSV के रूप में कॉपी करें"
   "plugin.search_results.ctx_copy_pos": "📋 कॉपी स्थिति (फ़ाइल:लाइन)"
   "plugin.search_results.ctx_copy_text": "📋 लाइन टेक्स्ट कॉपी करें"
   "plugin.search_results.ctx_goto": "↗ लाइन पर जाएं"
@@ -2028,18 +2017,12 @@ strings:
   plugin.search_results.dock_title: उन्नत खोज
   "plugin.search_results.file_label": "📄 {fname} ({count})"
   "plugin.search_results.filter_mode_grep": "ग्रेप (और/नहीं)"
-  "plugin.search_results.filter_mode_like": "जैसे (एसक्यूएल)"
+  "plugin.search_results.filter_mode_like": "जैसे (SQL)"
   "plugin.search_results.filter_mode_regex": "regex"
-  plugin.search_results.filter_mode_tooltip: 'Filter mode for results:
-
-    • grep — AND/NOT with space-separated words (-word = NOT)
-
-    • .* — Python regular expression
-
-    • %LIKE% — SQL LIKE syntax (% = any sequence, _ = one character)'
+  "plugin.search_results.filter_mode_tooltip": "परिणामों के लिए फ़िल्टर मोड:\n• grep - AND/NOT अंतरिक्ष से अलग किए गए शब्दों के साथ (-शब्द = NOT)\n• .* - Python नियमित अभिव्यक्ति\n• %पसंद% - SQL जैसा सिंटैक्स (% = कोई अनुक्रम, _ = एक अक्षर)"
   "plugin.search_results.filter_placeholder": "🔍परिणाम फ़िल्टर करें..."
   "plugin.search_results.filter_regex": "रेगुलर एक्सप्रेशन (रेगेक्स) का उपयोग करके फ़िल्टर करें"
-  "plugin.search_results.filter_tooltip": "पहले से ही पाए गए परिणामों पर त्वरित फ़िल्टर (जैसे ही आप टाइप करें, लाइव)।\n\nग्रेप मोड (डिफ़ॉल्ट):\n  स्थान-पृथक शब्द = और (सभी उपस्थित होने चाहिए)\n  -शब्द या !शब्द = नहीं (उस शब्द वाली पंक्तियों को छोड़कर)\n  उदाहरण: 'त्रुटि-चेतावनी' → 'त्रुटि' वाली पंक्तियाँ लेकिन 'चेतावनी' के बिना\n  उदाहरण: 'फू बार' → 'फू' और 'बार' दोनों वाली पंक्तियाँ\n\n.* मोड (पायथन regexp):\n  मानक पायथन नियमित अभिव्यक्तियों का उपयोग करें\n  उदाहरण: '^def' 'def' से शुरू होने वाली पंक्तियाँ ढूंढता है\n\n%पसंद% मोड (एसक्यूएल जैसा):\n  % = कोई अनुक्रम, _ = एक वर्ण\n  उदाहरण: '%Error%' को 'त्रुटि' वाली हर चीज़ मिल जाती है"
+  "plugin.search_results.filter_tooltip": "पहले से ही पाए गए परिणामों पर त्वरित फ़िल्टर (जैसे ही आप टाइप करें, लाइव)।\n\nग्रेप मोड (डिफ़ॉल्ट):\n  स्थान-पृथक शब्द = और (सभी उपस्थित होने चाहिए)\n  -शब्द या !शब्द = नहीं (उस शब्द वाली पंक्तियों को छोड़कर)\n  उदाहरण: 'त्रुटि-चेतावनी' → 'त्रुटि' वाली पंक्तियाँ लेकिन 'चेतावनी' के बिना\n  उदाहरण: 'फू बार' → 'फू' और 'बार' दोनों वाली पंक्तियाँ\n\n.* मोड (Python regexp):\n  मानक Python नियमित अभिव्यक्तियों का उपयोग करें\n  उदाहरण: '^def' 'def' से शुरू होने वाली पंक्तियाँ ढूंढता है\n\n%पसंद% मोड (SQL जैसा):\n  % = कोई अनुक्रम, _ = एक वर्ण\n  उदाहरण: '%Error%' को 'त्रुटि' वाली हर चीज़ मिल जाती है"
   "plugin.search_results.history_clear": "इतिहास मिटा दें"
   "plugin.search_results.history_empty": "(खाली)"
   plugin.search_results.menu: उन्नत खोज
@@ -2087,7 +2070,7 @@ strings:
 
     When active: ''Foo'' and ''foo'' are treated as different words.'
   "plugin.search_results.search_doc_placeholder": "🔍 खुले दस्तावेज़ में खोजें..."
-  "plugin.search_results.search_doc_tooltip": "वर्तमान में खुले दस्तावेज़ में खोजने के लिए टेक्स्ट दर्ज करें।\n\nटेक्स्ट मोड में खोज स्मार्ट है (और/नहीं):\n  जिरा प्रोब → दोनों शब्दों वाली पंक्तियाँ (और)\n  जिरा -प्रोब → 'जिरा' वाली पंक्तियाँ लेकिन 'प्रोब' नहीं (-शब्द या !शब्द = नहीं)\n  जावा त्रुटि शून्य → सभी 3 शब्दों वाली पंक्तियाँ\n\nनोट: '-v' या '!important' जैसे अक्षर खोजने के लिए .* मोड पर स्विच करें\n\nअन्य मोड (ड्रॉपडाउन):\n• .* - पायथन नियमित अभिव्यक्ति (जैसे \\bfoo\\b, [A-Z]+, foo.*bar)\n• %पसंद% - एसक्यूएल जैसा सिंटैक्स (% = कोई अनुक्रम, _ = एक वर्ण; उदाहरण के लिए %foo%)\n\nविकल्प:\n• आ - केस-संवेदी\n• \\b - केवल पूरा शब्द\n\nप्रारंभ करने के लिए Enter या 'खोज' बटन दबाएँ।"
+  "plugin.search_results.search_doc_tooltip": "वर्तमान में खुले दस्तावेज़ में खोजने के लिए टेक्स्ट दर्ज करें।\n\nटेक्स्ट मोड में खोज स्मार्ट है (AND/NOT):\n  jira prob → दोनों शब्दों वाली पंक्तियाँ (AND)\n  jira -prob → 'jira' वाली पंक्तियाँ लेकिन 'prob' नहीं (-word या !word = NOT)\n  java error null → सभी 3 शब्दों वाली पंक्तियाँ\n\nनोट: '-v' या '!important' जैसे अक्षर खोजने के लिए .* मोड पर स्विच करें\n\nअन्य मोड (ड्रॉपडाउन):\n• .* - Python नियमित अभिव्यक्ति (जैसे \\bfoo\\b, [A-Z]+, foo.*bar)\n• %LIKE% - SQL LIKE सिंटैक्स (% = कोई अनुक्रम, _ = एक वर्ण; उदाहरण के लिए %foo%)\n\nविकल्प:\n• Aa - केस-संवेदी\n• \\b - केवल पूरा शब्द\n\nप्रारंभ करने के लिए Enter या 'खोज' बटन दबाएँ।"
   "plugin.search_results.search_files_browse_title": "खोज निर्देशिका चुनें"
   "plugin.search_results.search_files_browse_tooltip": "किसी निर्देशिका के लिए ब्राउज़ करें"
   "plugin.search_results.search_files_glob_placeholder": "*.py"
@@ -2105,22 +2088,18 @@ strings:
   "plugin.search_results.search_history_tooltip": "हाल की खोजें"
   "plugin.search_results.search_in_selection": "चयन में"
   "plugin.search_results.search_in_selection_tooltip": "संपादक में केवल वर्तमान में चयनित पाठ के भीतर ही खोजें।"
-  "plugin.search_results.search_mode_like": "जैसे (एसक्यूएल)"
+  "plugin.search_results.search_mode_like": "जैसे (SQL)"
   "plugin.search_results.search_mode_regex": "regex"
   "plugin.search_results.search_mode_text": "पाठ (स्मार्ट)"
-  "plugin.search_results.search_mode_tooltip": "दस्तावेज़ में खोज मोड:\n• पाठ — स्मार्ट बहु-शब्द खोज:\n   स्थान = और (सभी शब्द मौजूद होने चाहिए)\n   -शब्द या !शब्द = नहीं (शब्द मौजूद नहीं होना चाहिए)\n   उदाहरण: 'जिरा प्रोब' → जिरा और प्रोब वाली पंक्तियाँ\n   उदाहरण: 'जीरा-प्रोब' → जीरा वाली पंक्तियाँ लेकिन प्रोब नहीं\n   ('-v' या '!important' जैसे अक्षर खोजने के लिए .* मोड का उपयोग करें)\n• .* - पायथन नियमित अभिव्यक्ति\n   उदाहरण: \\bdef\\s+\\w+ सभी फ़ंक्शन परिभाषाएँ ढूँढता है\n• %पसंद% - एसक्यूएल जैसा सिंटैक्स\n   % = वर्णों का कोई क्रम\n   _ = बिल्कुल एक अक्षर\n   उदाहरण: %Error% को 'त्रुटि' वाली हर चीज़ मिल जाती है"
+  "plugin.search_results.search_mode_tooltip": "दस्तावेज़ में खोज मोड:\n• पाठ — स्मार्ट बहु-शब्द खोज:\n   स्थान = और (सभी शब्द मौजूद होने चाहिए)\n   -शब्द या !शब्द = नहीं (शब्द मौजूद नहीं होना चाहिए)\n   उदाहरण: 'जिरा प्रोब' → जिरा और प्रोब वाली पंक्तियाँ\n   उदाहरण: 'जीरा-प्रोब' → जीरा वाली पंक्तियाँ लेकिन प्रोब नहीं\n   ('-v' या '!important' जैसे अक्षर खोजने के लिए .* मोड का उपयोग करें)\n• .* - Python नियमित अभिव्यक्ति\n   उदाहरण: \\bdef\\s+\\w+ सभी फ़ंक्शन परिभाषाएँ ढूँढता है\n• %पसंद% - SQL जैसा सिंटैक्स\n   % = वर्णों का कोई क्रम\n   _ = बिल्कुल एक अक्षर\n   उदाहरण: %Error% को 'त्रुटि' वाली हर चीज़ मिल जाती है"
   "plugin.search_results.search_placeholder": "🔍परिणामों में खोजें..."
-  "plugin.search_results.search_regex_tooltip": "रेगुलर एक्सप्रेशन का उपयोग करके खोजें (पायथन रेगेक्स)"
+  "plugin.search_results.search_regex_tooltip": "रेगुलर एक्सप्रेशन का उपयोग करके खोजें (Python रेगेक्स)"
   "plugin.search_results.search_whole_word": "\\b"
   plugin.search_results.search_whole_word_tooltip: 'Search whole words only (word boundary).
 
     Ex: ''foo'' does not match ''foobar'' or ''barfoo'', only ''foo'' as a standalone word.'
   "plugin.search_results.section_filter": "🔍परिणाम फ़िल्टर करें"
-  plugin.search_results.section_filter_tooltip: 'Live-filter the results already shown in the tree, without running a new search.
-
-    This is a secondary filter: shows only lines matching the entered text.
-
-    Supports grep (AND/NOT), Python regexp, and SQL LIKE modes.'
+  "plugin.search_results.section_filter_tooltip": "नई खोज चलाए बिना, ट्री में पहले से दिखाए गए परिणामों को लाइव-फ़िल्टर करें।\nयह एक द्वितीयक फ़िल्टर है: केवल दर्ज किए गए पाठ से मेल खाने वाली पंक्तियाँ दिखाता है।\nग्रेप (और/नहीं), Python रेगएक्सपी और SQL लाइक मोड का समर्थन करता है।"
   "plugin.search_results.section_search_doc": "🔍दस्तावेज़ में खोजें"
   plugin.search_results.section_search_doc_tooltip: 'Search the currently open document in the editor.
 
@@ -2135,12 +2114,12 @@ strings:
     Specify a base directory, an optional glob pattern and the options.'
   "plugin.search_results.shortcut": "Ctrl+Alt+F"
   "plugin.search_results.summary": "🔍 \"{query}\" - {n_files} फ़ाइल{fs} में {total} घटना{s}"
-  "plugin.search_results.summary_single": "🔍 \"{query}\" - {n_files} फ़ाइल में {total} घटना"
+  "plugin.search_results.summary_single": "🔍 \"{query}\" - 1 फ़ाइल में 1 घटना"
   plugin.spreadsheet.csv_open_cancel: पूर्ववत करें
   "plugin.spreadsheet.csv_open_plugin": "स्प्रेडशीट प्लगइन का उपयोग करें"
   "plugin.spreadsheet.csv_open_prompt": "आप \"{name}\" कैसे खोलना चाहते हैं?"
   "plugin.spreadsheet.csv_open_text": "सादे पाठ के रूप में खोलें"
-  "plugin.spreadsheet.csv_open_title": "सीएसवी फ़ाइल खोलें"
+  "plugin.spreadsheet.csv_open_title": "CSV फ़ाइल खोलें"
   "plugin.spreadsheet.menu": "स्प्रेडशीट"
   "plugin.spreadsheet.open": "स्प्रेडशीट खोलें..."
   "plugin.spreadsheet.open_dialog": "स्प्रेडशीट खोलें"
@@ -2152,18 +2131,18 @@ strings:
     Choose the sheet to open:'
   "plugin.spreadsheet.select_sheet_title": "शीट का चयन करें"
   "plugin.spreadsheet.title": "स्प्रेडशीट"
-  "plugin.terminal.description": "एकीकृत टर्मिनल (xterm.js + शेल) के साथ डॉक पैनल।"
+  "plugin.terminal.description": "एकीकृत टर्मिनल (xterm.js + Shell) के साथ डॉक पैनल।"
   plugin.terminal.dock_title: टर्मिनल
   plugin.terminal.menu: टर्मिनल
   plugin.terminal.no_gl: 'Terminal not available: OpenGL initialization failed (GLX/EGL).
 
     Set LIBGL_ALWAYS_SOFTWARE=1 before launching if your system lacks GPU drivers.'
-  "pref.ac.api_dict": "भाषा एपीआई शब्दकोश"
+  "pref.ac.api_dict": "भाषा API शब्दकोश"
   "pref.ac.chars": "घर का काम"
   "pref.ac.cross_tab": "सभी खुले टैब से शब्द"
   "pref.ac.enabled": "स्वत: पूर्ण सक्षम करें"
   "pref.ac.general": "स्वत: पूर्ण"
-  "pref.ac.lsp": "एलएसपी (भाषा सर्वर प्रोटोकॉल, यदि स्थापित है)"
+  "pref.ac.lsp": "LSP (भाषा सर्वर प्रोटोकॉल, यदि स्थापित है)"
   "pref.ac.snippets": "भाषा के अंश"
   "pref.ac.trigger": "इसके बाद ट्रिगर:"
   "pref.add_newline_eof": "फ़ाइल के अंत में नई पंक्ति जोड़ें"
@@ -2264,7 +2243,7 @@ strings:
   "pref.preview.delay": "अद्यतन विलंब:"
   "pref.preview.enabled": "साइड पूर्वावलोकन पैनल सक्षम करें"
   "pref.preview.general": "पूर्वावलोकन पैनल"
-  "pref.preview.mermaid": "जलपरी आरेख प्रतिपादन (```जलपरी)"
+  "pref.preview.mermaid": "Mermaid आरेख प्रतिपादन (```mermaid)"
   "pref.preview.sync": "कर्सर ↔ पूर्वावलोकन सिंक"
   "pref.restore_session": "स्टार्टअप पर सत्र पुनर्स्थापित करें"
   "pref.section_advanced": "विकसित"
@@ -2298,7 +2277,7 @@ strings:
   preview.latex_compile_failed: 'LaTeX compilation failed:
 
     {message}'
-  "preview.latex_pdf_missing": "संकलन समाप्त हो गया, लेकिन पीडीएफ नहीं मिला।"
+  "preview.latex_pdf_missing": "संकलन समाप्त हो गया, लेकिन PDF नहीं मिला।"
   preview.plain_text: पाठ
   "preview.refresh": "अपडेट करें"
   "preview.zoom_custom_prompt": "ज़ूम प्रतिशत:"
@@ -2386,88 +2365,7 @@ strings:
   "regex_tester.placeholder_regex": "जैसे (\\w+)\\s+(\\d+)"
   "regex_tester.placeholder_replace": "जैसे \\1 - \\2 या \\g<नाम>"
   "regex_tester.placeholder_test": "रेगेक्स का परीक्षण करने के लिए यहां टेक्स्ट चिपकाएं..."
-  regex_tester.syntax_reference: 'BASIC CHARACTERS
-
-    .       Any character (except \n)
-
-    \d      Digit [0-9]
-
-    \D      Non-digit
-
-    \w      Word char [a-zA-Z0-9_]
-
-    \W      Non-word char
-
-    \s      Whitespace
-
-    \S      Non-whitespace
-
-    \b      Word boundary
-
-    \B      Non-boundary
-
-
-    QUANTIFIERS
-
-    *       0 or more (greedy)
-
-    +       1 or more (greedy)
-
-    ?       0 or 1 (greedy)
-
-    *?      0 or more (lazy)
-
-    +?      1 or more (lazy)
-
-    {n}     Exactly n times
-
-    {n,m}   Between n and m times
-
-
-    ANCHORS
-
-    ^       Line/string start
-
-    $       Line/string end
-
-    \A      String start
-
-    \Z      String end
-
-
-    GROUPS
-
-    (...)       Capturing group
-
-    (?:...)     Non-capturing group
-
-    (?P<n>...)  Named group n
-
-    (?=...)     Positive lookahead
-
-    (?!...)     Negative lookahead
-
-    (?<=...)    Positive lookbehind
-
-    (?<!...)    Negative lookbehind
-
-
-    CHARACTER CLASSES
-
-    [abc]   a, b or c
-
-    [^abc]  Not a, b or c
-
-    [a-z]   From a to z
-
-    [\d\w]  Digits and word chars
-
-
-    REPLACEMENT
-
-    \1, \2  Captured group by number
-
-    \g<n>   Captured group by name n'
+  "regex_tester.syntax_reference": "बुनियादी वर्ण\n.       कोई भी वर्ण (\\n को छोड़कर)\n\\d अंक [0-9]\n\\D गैर-अंकीय\n\\w शब्द वर्ण [a-zA-Z0-9_]\n\\W गैर-शब्द वर्ण\n\\s व्हाइटस्पेस\n\\S गैर-व्हाइटस्पेस\n\\b शब्द सीमा\n\\B गैर-सीमा\n\nपरिमाणक\n* 0 या अधिक (लालची)\n+ 1 या अधिक (लालची)\n?       0 या 1 (लालची)\n*?      0 या अधिक (आलसी)\n+?      1 या अधिक (आलसी)\n{n} बिल्कुल n बार\n{n,m} n और m बार के बीच\n\nएंकर\n^ लाइन/स्ट्रिंग प्रारंभ\n$ पंक्ति/स्ट्रिंग अंत\n\\A स्ट्रिंग प्रारंभ\n\\Z स्ट्रिंग अंत\n\nसमूह\n(...) समूह पर कब्जा करना\n(?:...) गैर-कैप्चरिंग समूह\n(?P<n>...) नामित समूह n\n(?=...) सकारात्मक दृष्टिकोण\n(?!...) नकारात्मक दृष्टिकोण\n(?<=...) सकारात्मक नज़र पीछे\n(?<!...) नकारात्मक नज़र पीछे\n\nचरित्र वर्ग\n[abc] a, b या c\n[^abc] a, b या c नहीं\n[a-z] a से z तक\n[\\d\\w] अंक और शब्द वर्ण\n\nप्रतिस्थापन\n\\1, \\2 समूह को संख्या के आधार पर कैप्चर किया गया\n\\g<n> n नाम से कैप्चर किया गया समूह"
   "regex_tester.tab_groups": "मिलान और समूह"
   "regex_tester.tab_syntax": "सिंटेक्स संदर्भ"
   "regex_tester.tab_test": "परीक्षण पाठ"
@@ -2483,7 +2381,7 @@ strings:
 
     Check your internet connection.'
   "richtext.downloading_jodit": "जोडिट संपादक डाउनलोड हो रहा है..."
-  "richtext.export_pdf": "पीडीएफ निर्यात करें"
+  "richtext.export_pdf": "PDF निर्यात करें"
   richtext.format_warning_text: 'Opening .doc, .docx and .odt files may not preserve all original formatting.
 
     Complex tables, styles, images and other structures may be altered or lost.
@@ -2522,20 +2420,14 @@ strings:
   "spreadsheet.btn_save_as": "📤 निर्यात करें/इस रूप में सहेजें..."
   "spreadsheet.btn_save_image": "💾 छवि सहेजें..."
   "spreadsheet.chart_title": "चार्ट बनाएं"
-  spreadsheet.export_pdf_empty: 'PDF seems empty or not created:
-
-    {path}'
-  spreadsheet.export_pdf_ok: 'PDF exported:
-
-    {path}'
-  "spreadsheet.export_pdf_title": "पीडीएफ के रूप में निर्यात करें"
+  "spreadsheet.export_pdf_empty": "PDF खाली लगता है या नहीं बनाया गया है:\n{path}"
+  "spreadsheet.export_pdf_ok": "PDF निर्यात किया गया:\n{path}"
+  "spreadsheet.export_pdf_title": "PDF के रूप में निर्यात करें"
   "spreadsheet.filter_label": "🔍फ़िल्टर:"
   spreadsheet.func_abs_desc: 'Absolute value
 
     Ex: =ABS(A1)'
-  spreadsheet.func_avg_desc: 'Arithmetic mean of values
-
-    Ex: =AVERAGE(B1:B5)'
+  "spreadsheet.func_avg_desc": "मूल्यों का अंकगणितीय माध्य\nउदाहरण: =AVERAGE(B1:B5)"
   spreadsheet.func_concat_desc: 'Join two or more strings
 
     Ex: =CONCAT(A1," ",B1)'
@@ -2543,9 +2435,7 @@ strings:
 
     Ex: =COUNT(A1:A50)'
   "spreadsheet.func_if_desc": "यदि cond सत्य है तो true_val लौटाता है, अन्यथा false_val लौटाता है"
-  spreadsheet.func_left_desc: 'First n characters from left
-
-    Ex: =LEFT(A1,3)'
+  "spreadsheet.func_left_desc": "बाएँ से पहला n अक्षर\nउदाहरण: =LEFT(A1,3)"
   spreadsheet.func_len_desc: 'Number of characters in string
 
     Ex: =LEN(A1)'
@@ -2558,9 +2448,7 @@ strings:
   spreadsheet.func_min_desc: 'Minimum value in range
 
     Ex: =MIN(C1:C100)'
-  spreadsheet.func_right_desc: 'Last n characters from right
-
-    Ex: =RIGHT(A1,4)'
+  "spreadsheet.func_right_desc": "दाईं ओर से अंतिम n वर्ण\nउदाहरण: =RIGHT(A1,4)"
   spreadsheet.func_sum_desc: 'Sum all values in range
 
     Ex: =SUM(A1:A10)'
@@ -2591,13 +2479,13 @@ strings:
   "spreadsheet.stat_sum": "योग: {val}"
   "spreadsheet.tooltip_chart_hint": "वर्तमान चयन से एक चार्ट बनाएं"
   "spreadsheet.tooltip_del_rows": "चयनित पंक्तियाँ हटाएँ"
-  "spreadsheet.tooltip_export_pdf": "वर्तमान शीट को पीडीएफ के रूप में निर्यात करें"
+  "spreadsheet.tooltip_export_pdf": "वर्तमान शीट को PDF के रूप में निर्यात करें"
   spreadsheet.tooltip_fx: 'Insert function…
 
     Shows the list of available functions'
   "spreadsheet.tooltip_save": "शीट को डिस्क में सहेजें (Ctrl+S)"
   "spreadsheet.tooltip_save_as": "प्रारूप का चयन करके शीट को एक नई फ़ाइल में सहेजें"
-  "spreadsheet.tooltip_to_markdown": "शीट को मार्कडाउन टेबल में बदलें"
+  "spreadsheet.tooltip_to_markdown": "शीट को Markdown टेबल में बदलें"
   "statusbar.default_cursor": "लाइन 1, कॉलम 1"
   "statusbar.zoom": "ज़ूम {level}"
   tab_manager.save_before_close: 'Sheet ''{name}'' has unsaved changes.
@@ -2606,14 +2494,14 @@ strings:
   "tab_switcher.description": "खुले टैब के बीच स्विच करें"
   "tab_switcher.name": "टैब स्विचर"
   "tab_switcher.open_tabs": "टैब खोलें"
-  "table_grid_picker.align_C_tabulary": "सी - अनुकूली केंद्र [सारणीबद्ध]"
-  "table_grid_picker.align_L_tabulary": "एल - अनुकूली बाएँ [सारणीबद्ध]"
-  "table_grid_picker.align_R_tabulary": "आर - अनुकूली अधिकार [सारणीबद्ध]"
-  "table_grid_picker.align_X": "एक्स - ऑटो-चौड़ाई [सारणीबद्ध]"
-  "table_grid_picker.align_center": "सी - केंद्र"
-  "table_grid_picker.align_left": "एल - बाएं"
+  "table_grid_picker.align_C_tabulary": "C  —  अनुकूली केंद्र  [tabulary]"
+  "table_grid_picker.align_L_tabulary": "L  —  अनुकूली बाएँ  [tabulary]"
+  "table_grid_picker.align_R_tabulary": "R  —  अनुकूली दाएँ  [tabulary]"
+  "table_grid_picker.align_X": "X  —  ऑटो-चौड़ाई  [tabularx]"
+  "table_grid_picker.align_center": "c  —  केंद्र"
+  "table_grid_picker.align_left": "l  —  बाएँ"
   "table_grid_picker.align_paragraph": "p{3cm} - अनुच्छेद"
-  "table_grid_picker.align_right": "आर - ठीक है"
+  "table_grid_picker.align_right": "r  —  दाएँ"
   "table_grid_picker.alignment": "संरेखण:"
   "table_grid_picker.apply_all_cols": "सभी कॉलमों पर लागू करें"
   "table_grid_picker.apply_all_rows": "सभी पंक्तियों पर लागू करें"
@@ -2627,13 +2515,13 @@ strings:
   "table_grid_picker.col_label": "स्तंभ:"
   "table_grid_picker.cols_group": "कॉलम"
   "table_grid_picker.env_label": "पर्यावरण:"
-  "table_grid_picker.env_tabularx_desc": "सारणीबद्ध - निश्चित चौड़ाई (एक्स कॉलम)"
-  "table_grid_picker.env_tabulary_desc": "सारणीबद्ध - अनुकूली कॉलम (एल/सी/आर)"
+  "table_grid_picker.env_tabularx_desc": "tabularx  —  निश्चित चौड़ाई (X कॉलम)"
+  "table_grid_picker.env_tabulary_desc": "tabulary  —  अनुकूली कॉलम (L/C/R)"
   "table_grid_picker.env_xltabular_desc": "xltabular - बहुपृष्ठ + निश्चित चौड़ाई"
   "table_grid_picker.label_hint": "ग्रिड पर माउस ले जाएँ"
   "table_grid_picker.label_label": "लेबल:"
-  "table_grid_picker.label_latex": "लाटेक्स सारणीबद्ध"
-  "table_grid_picker.label_markdown": "मार्कडाउन टेबल"
+  "table_grid_picker.label_latex": "LaTeX tabular"
+  "table_grid_picker.label_markdown": "Markdown तालिका"
   "table_grid_picker.latex_dialog_title": "त्वरित तालिका"
   "table_grid_picker.left_border": "बाईं सीमा:"
   "table_grid_picker.merge_cols": "कॉलम मर्ज करें:"
@@ -2643,8 +2531,8 @@ strings:
   "table_grid_picker.row_label": "पंक्ति:"
   table_grid_picker.rows_group: पंक्तियाँ
   "table_grid_picker.top_border": "शीर्ष सीमा"
-  "table_grid_picker.use_booktabs": "बुकटैब का उपयोग करें (\\toprule / \\midrule / \\bottomrule)"
-  "table_grid_picker.use_booktabs_tip": "\\hline को बुकटैब कमांड से बदलता है:\n  पंक्ति 0 → \\toprule\n  मध्य पंक्तियाँ → \\midrule\n  अंतिम पंक्ति → \\bottomrule\n\\usepackage{booktabs} की आवश्यकता है"
+  "table_grid_picker.use_booktabs": "booktabs का उपयोग करें  (\\toprule / \\midrule / \\bottomrule)"
+  "table_grid_picker.use_booktabs_tip": "\\hline को booktabs कमांड से बदलता है:\n  पंक्ति 0 → \\toprule\n  मध्य पंक्तियाँ → \\midrule\n  अंतिम पंक्ति → \\bottomrule\n\\usepackage{booktabs} की आवश्यकता है"
   "table_grid_picker.width_label": "चौड़ाई:"
   "text_converter.btn_copy_output": "📋आउटपुट कॉपी करें"
   "text_converter.btn_swap": "⇅ स्वैप"
@@ -2740,20 +2628,14 @@ strings:
 
 
     Ctrl+Enter — send the message'
-  tooltip.ai_model: 'Model to use for the response.
-
-    Larger models (Opus, GPT-4o) are more capable but slower and more expensive.
-
-    Flash/mini models are faster and cheaper for simple tasks.'
+  "tooltip.ai_model": "प्रतिक्रिया के लिए उपयोग किया जाने वाला मॉडल.\nबड़े मॉडल (Opus, GPT-4o) अधिक सक्षम हैं लेकिन धीमे और अधिक महंगे हैं।\nसाधारण कार्यों के लिए फ़्लैश/मिनी मॉडल तेज़ और सस्ते हैं।"
   tooltip.ai_more: 'Opens a menu with more contextual actions:
 
     Optimize, Unit tests, Review, Translate comments…'
   tooltip.ai_new_tab: 'Opens the last AI response in a new empty tab.
 
     Contains the full response text, including explanation and code.'
-  tooltip.ai_provider: 'Choose the AI service to use.
-
-    Each provider requires its own API key (except Ollama, which runs locally).'
+  "tooltip.ai_provider": "उपयोग करने के लिए AI सेवा चुनें.\nप्रत्येक प्रदाता को अपनी स्वयं की API कुंजी की आवश्यकता होती है (Ollama को छोड़कर, जो स्थानीय रूप से चलती है)।"
   tooltip.ai_refactor: 'Asks the AI to rewrite the code improving
 
     readability and structure without changing behavior.'
@@ -2761,24 +2643,10 @@ strings:
   tooltip.ai_send: 'Send the message to the AI and wait for the response.
 
     Shortcut: Ctrl+Enter from the input field.'
-  tooltip.ai_settings: 'Open settings to configure API keys.
-
-    Each provider (Anthropic, OpenAI, Gemini) requires a separate key.
-
-    Ollama requires no key.'
+  "tooltip.ai_settings": "API कुंजियों को कॉन्फ़िगर करने के लिए सेटिंग्स खोलें।\nप्रत्येक प्रदाता (Anthropic, OpenAI, Gemini) को एक अलग कुंजी की आवश्यकता होती है।\nOllama को किसी कुंजी की आवश्यकता नहीं है।"
   "tooltip.ai_show_key": "कुंजी दिखाएँ/छिपाएँ"
-  "tooltip.ai_system": "सिस्टम प्रॉम्प्ट फ़ील्ड खोलें/बंद करें।\n\nसिस्टम प्रॉम्प्ट एक स्थायी निर्देश है जिसका मॉडल अनुसरण करता है\nपूरी बातचीत के दौरान, किसी भी उपयोगकर्ता संदेश से पहले।\n\nउपयोगी उदाहरण:\n  • \"हमेशा अंग्रेजी में जवाब दें\"\n  • «आप पायथन विशेषज्ञ हैं। संक्षिप्त रहें.»\n  • \"प्रतिक्रियाओं में कभी भी बुलेट पॉइंट का उपयोग न करें\""
-  tooltip.ai_thinking: 'Enable Claude''s extended reasoning (Opus 4.7 and Sonnet 4.5-thinking).
-
-
-    With this option enabled, the model ''thinks'' before answering:
-
-    it analyzes the problem from multiple angles and produces more accurate responses
-
-    for math, logic, complex code and planning.
-
-
-    Downside: uses many more tokens and the response arrives more slowly.'
+  "tooltip.ai_system": "सिस्टम प्रॉम्प्ट फ़ील्ड खोलें/बंद करें।\n\nसिस्टम प्रॉम्प्ट एक स्थायी निर्देश है जिसका मॉडल अनुसरण करता है\nपूरी बातचीत के दौरान, किसी भी उपयोगकर्ता संदेश से पहले।\n\nउपयोगी उदाहरण:\n  • \"हमेशा अंग्रेजी में जवाब दें\"\n  • «आप Python विशेषज्ञ हैं। संक्षिप्त रहें.»\n  • \"प्रतिक्रियाओं में कभी भी बुलेट पॉइंट का उपयोग न करें\""
+  "tooltip.ai_thinking": "Claude के विस्तारित तर्क को सक्षम करें (Opus 4.7 और Sonnet 4.5-thinking)।\n\nइस विकल्प के सक्षम होने पर, मॉडल उत्तर देने से पहले 'सोचता' है:\nयह कई कोणों से समस्या का विश्लेषण करता है और अधिक सटीक प्रतिक्रियाएँ देता है\nगणित, तर्क, जटिल कोड और योजना के लिए।\n\nनकारात्मक पक्ष: कई अधिक टोकन का उपयोग करता है और प्रतिक्रिया अधिक धीरे-धीरे आती है।"
   "tooltip.all_case": "सभी खुले दस्तावेज़ों में केस-संवेदी खोज"
   "tooltip.all_find": "सभी खुले दस्तावेज़ों में खोजने के लिए टेक्स्ट"
   "tooltip.all_regex": "सभी खुले दस्तावेज़ों को खोजते समय नियमित अभिव्यक्तियों का उपयोग करें"
@@ -2790,7 +2658,7 @@ strings:
   "tooltip.build_clean_aux_before_toggle": "संकलन से पहले सहायक फ़ाइलें साफ़ करें"
   "tooltip.build_clean_aux_now": "वर्तमान प्रोजेक्ट की सहायक फ़ाइलें हटाएँ"
   "tooltip.build_clean_aux_toggle": "सफल संकलन के बाद सहायक फ़ाइलें साफ़ करें"
-  "tooltip.build_draft_mode": "ड्राफ्ट मोड: पीडीएफ आउटपुट के साथ तेज़ LaTeX संकलन। माइक्रोटाइप प्रोट्रूशन/विस्तार को अक्षम करता है, छवियों के लिए टेढ़ा रिक्ति, ड्राफ्ट मोड का उपयोग करता है।"
+  "tooltip.build_draft_mode": "ड्राफ्ट मोड: PDF आउटपुट के साथ तेज़ LaTeX संकलन। माइक्रोटाइप प्रोट्रूशन/विस्तार को अक्षम करता है, छवियों के लिए टेढ़ा रिक्ति, ड्राफ्ट मोड का उपयोग करता है।"
   "tooltip.build_error_regex": "कंपाइलर आउटपुट से त्रुटियों को पकड़ने के लिए नियमित अभिव्यक्ति। कैप्चर समूहों का उपयोग करें: पहला समूह () फ़ाइल पथ होना चाहिए, दूसरा पंक्ति संख्या। उदाहरण: फ़ाइल \"([^\"]+)\", पंक्ति (\\d+)"
   "tooltip.build_interactive": "इंटरएक्टिव मोड (पीटीवाई) - प्रक्रिया इनपुट को सक्षम बनाता है"
   "tooltip.build_keep_synctex_toggle": "Aux फ़ाइलों को साफ़ करते समय .synctex.gz फ़ाइलें रखें"
@@ -2798,7 +2666,7 @@ strings:
   "tooltip.build_latex_auxiliary_auto": "बिल्ड के दौरान स्वचालित रूप से मेकइंडेक्स, मेकग्लोसरीज़ और नामकरण चलाएं"
   "tooltip.build_next_error": "अगली बिल्ड त्रुटि पर जाएँ"
   "tooltip.build_no_file": "बिल्ड प्रोफ़ाइल को सक्रिय करने के लिए एक फ़ाइल खोलें"
-  "tooltip.build_open_pdf": "पूर्वावलोकन पैनल में जनरेट की गई पीडीएफ खोलें"
+  "tooltip.build_open_pdf": "पूर्वावलोकन पैनल में जनरेट की गई PDF खोलें"
   "tooltip.build_prev_error": "पिछली बिल्ड त्रुटि पर जाएँ"
   "tooltip.build_profile_active": "✔ वर्तमान फ़ाइल के लिए सक्रिय प्रोफ़ाइल"
   "tooltip.build_profile_active_manual": "✔ सक्रिय प्रोफ़ाइल (मैन्युअल रूप से सेट)"
@@ -2820,7 +2688,7 @@ strings:
   "tooltip.build_trigger_on_edit": "टाइप करते समय थोड़ी देर रुकने के बाद LaTeX बिल्ड चलाएँ"
   "tooltip.build_trigger_on_file_change": "जब सम्मिलित फ़ाइल (.tex, .bib, छवियाँ) संपादक के बाहर बदलती है तो पुनर्निर्माण करें। पहले निर्माण के बाद, वास्तव में TeX द्वारा पढ़ी गई फ़ाइलें .fls से खोजी जाती हैं। सक्रिय फ़ाइल को सहेजना वर्जित है."
   "tooltip.build_trigger_on_save": "फ़ाइल सहेजते समय स्वचालित रूप से बिल्ड कमांड चलाएँ"
-  "tooltip.build_unified_errors": "बिल्ड त्रुटियों के साथ एलएसपी डायग्नोस्टिक्स दिखाएं"
+  "tooltip.build_unified_errors": "बिल्ड त्रुटियों के साथ LSP डायग्नोस्टिक्स दिखाएं"
   "tooltip.clipboard_paste": "संपादक में चिपकाने के लिए डबल-क्लिक करें"
   "tooltip.fif_browse": "ब्राउज़ करें और खोज फ़ोल्डर चुनें"
   "tooltip.fif_case": "फ़ाइलों में केस-संवेदी खोज"
@@ -2853,7 +2721,7 @@ strings:
   "tooltip.find_next": "अगली घटना खोजें (F3)"
   "tooltip.find_opacity": "ढूँढें विंडो के अपारदर्शिता स्तर को समायोजित करें"
   "tooltip.find_prev": "पिछली घटना खोजें (Shift+F3)"
-  "tooltip.find_regex_help": "नियमित अभिव्यक्ति (पायथन पुनः):\n  .       कोई भी पात्र\n  \\d अंक |  \\w शब्द वर्ण |  \\s स्थान\n  * 0 या अधिक |  + 1 या अधिक |  ?  0 या 1\n  ^ लाइन प्रारंभ |  $ पंक्ति समाप्त\n  [एबीसी] चरित्र वर्ग |  [^एबीसी] निषेध\n  (...) समूह |  (?:...) गैर-कैप्चरिंग समूह\n  \\1 समूह 1 का बैक-रेफरेंस\n  ए|बी विकल्प (ए या बी)\n  \\b शब्द सीमा\n\nप्रतिस्थापित फ़ील्ड में: \\1 \\2 ... कैप्चर किए गए समूहों के लिए"
+  "tooltip.find_regex_help": "नियमित अभिव्यक्ति (Python re):\n  .       कोई भी वर्ण\n  \\d अंक |  \\w शब्द वर्ण |  \\s स्थान\n  * 0 या अधिक |  + 1 या अधिक |  ?  0 या 1\n  ^ लाइन प्रारंभ |  $ पंक्ति समाप्त\n  [abc] चरित्र वर्ग |  [^abc] निषेध\n  (...) समूह |  (?:...) गैर-कैप्चरिंग समूह\n  \\1 समूह 1 का बैक-रेफरेंस\n  a|b विकल्प (a या b)\n  \\b शब्द सीमा\n\nप्रतिस्थापित फ़ील्ड में: \\1 \\2 ... कैप्चर किए गए समूहों के लिए"
   "tooltip.find_smart_search": "सभी खोज शब्दों को एक ही पंक्ति में प्रदर्शित करने की आवश्यकता होती है, भले ही अन्य पाठ से अलग हो।"
   "tooltip.find_transparent": "नीचे दिए गए टेक्स्ट को देखने के लिए फाइंड विंडो को अर्ध-पारदर्शी बनाएं (जब आप इसे माउस से घुमाते हैं तो यह अपारदर्शी हो जाता है)"
   "tooltip.find_word": "केवल पूरे शब्दों का मिलान करें (उदाहरण के लिए \"द\" \"वहां\" से मेल नहीं खाएगा)"
@@ -2868,21 +2736,13 @@ strings:
   "tooltip.funclist_sort": "A-Z / पंक्ति के अनुसार क्रमबद्ध करें"
   "tooltip.git_checkout": "चयनित शाखा पर स्विच करें"
   "tooltip.git_choose_repo": "एक Git फ़ोल्डर/भंडार खोलें…"
-  tooltip.git_commit: 'git add . + git commit — Opens a dialog to choose
-
-    which files to include and write the commit message.'
+  "tooltip.git_commit": "Git जोड़ें। + Git कमिट - चुनने के लिए एक संवाद खोलता है\nकौन सी फ़ाइलें सम्मिलित करनी हैं और प्रतिबद्ध संदेश लिखना है।"
   "tooltip.git_diff_staged": "स्टेजिंग क्षेत्र के विरुद्ध अंतर दिखाएँ"
-  tooltip.git_pull: 'git pull — Download and integrate changes from remote.
-
-    Keeps the local repo in sync with the server.'
-  tooltip.git_push: 'git push — Upload local commits to remote.
-
-    Requires at least one configured remote (e.g. origin).'
+  "tooltip.git_pull": "Git पुल - रिमोट से परिवर्तनों को डाउनलोड और एकीकृत करें।\nस्थानीय रेपो को सर्वर के साथ समन्वयित रखता है।"
+  "tooltip.git_push": "Git पुश - स्थानीय कमिट को रिमोट पर अपलोड करें।\nकम से कम एक कॉन्फ़िगर रिमोट (जैसे मूल) की आवश्यकता है।"
   "tooltip.git_refresh": "ताज़ा करें (F5)"
   "tooltip.git_stage_all": "स्टेजिंग क्षेत्र में प्रत्येक परिवर्तन (नई फ़ाइलों सहित) जोड़ें"
-  tooltip.git_stash: 'Yes → git stash push  (save uncommitted changes)
-
-    No → git stash pop   (restore saved changes)'
+  "tooltip.git_stash": "हाँ → Git स्टैश पुश (अप्रतिबद्ध परिवर्तन सहेजें)\nनहीं → Git स्टैश पॉप (सहेजे गए परिवर्तनों को पुनर्स्थापित करें)"
   "tooltip.git_unstage_all": "स्टेजिंग क्षेत्र से प्रत्येक परिवर्तन को हटा दें"
   "tooltip.include_list_refresh": "अपडेट करें"
   "tooltip.include_list_sort": "A-Z / पंक्ति के अनुसार क्रमबद्ध करें"
@@ -2912,23 +2772,21 @@ strings:
   "tooltip.latex_size_combo": "टेक्स्ट का साइज़"
   "tooltip.latex_wrap_menu": "पर्यावरण में लपेटें"
   "tooltip.minimap_nav": "मिनिमैप - नेविगेट करने के लिए क्लिक करें"
-  tooltip.open_terminal: 'Opens the system terminal in the current file''s folder.
-
-    If no file is open, uses the OxiPad folder.'
+  "tooltip.open_terminal": "वर्तमान फ़ाइल के फ़ोल्डर में सिस्टम टर्मिनल खोलता है।\nयदि कोई फ़ाइल खुली नहीं है, तो OxiPad फ़ोल्डर का उपयोग करें।"
   "tooltip.pdf_continuous": "सतत स्क्रॉल / एकल पृष्ठ - एकल-पृष्ठ मोड में माउस व्हील पृष्ठों को बदलता है"
   "tooltip.pdf_find": "दस्तावेज़ में खोजें (Ctrl+F)"
-  "tooltip.pdf_magnify": "आवर्धक लेंस: सक्रिय करने के लिए क्लिक करें, विवरण पर ज़ूम करने के लिए पीडीएफ पर होवर करें। निष्क्रिय करने के लिए दोबारा क्लिक करें या कोई भी कुंजी दबाएँ।"
-  "tooltip.pdf_open_external": "डिफ़ॉल्ट बाहरी व्यूअर के साथ पीडीएफ खोलें"
-  "tooltip.pdf_open_web": "अंतर्निहित Qt वेब पैनल (ब्राउज़र मोड) में पीडीएफ खोलें"
+  "tooltip.pdf_magnify": "आवर्धक लेंस: सक्रिय करने के लिए क्लिक करें, विवरण पर ज़ूम करने के लिए PDF पर होवर करें। निष्क्रिय करने के लिए दोबारा क्लिक करें या कोई भी कुंजी दबाएँ।"
+  "tooltip.pdf_open_external": "डिफ़ॉल्ट बाहरी व्यूअर के साथ PDF खोलें"
+  "tooltip.pdf_open_web": "अंतर्निहित Qt वेब पैनल (ब्राउज़र मोड) में PDF खोलें"
   "tooltip.pdf_page_next": "अगला पृष्ठ"
   "tooltip.pdf_page_prev": "पिछला पृष्ठ"
-  "tooltip.pdf_print": "पीडीएफ दस्तावेज़ प्रिंट करें"
+  "tooltip.pdf_print": "PDF दस्तावेज़ प्रिंट करें"
   "tooltip.pdf_toggle_links": "दस्तावेज़ में हाइपरलिंक दिखाएँ/छिपाएँ"
   "tooltip.pdf_toggle_thumbs": "थंबनेल और बुकमार्क पैनल दिखाएँ/छिपाएँ"
   "tooltip.pdf_zoom_in": "ज़ूम इन करें (+25%)"
   "tooltip.pdf_zoom_out": "ज़ूम आउट करें (−25%)"
   "tooltip.pin_recent_file": "इस फ़ाइल को नवीनतम फ़ाइलों की सूची में रखने के लिए पिन करें"
-  "tooltip.pref_ac_api_dict": "वर्तमान फ़ाइल की भाषा के लिए अंतर्निहित एपीआई शब्दकोशों से प्रतीकों का सुझाव देता है।"
+  "tooltip.pref_ac_api_dict": "वर्तमान फ़ाइल की भाषा के लिए अंतर्निहित API शब्दकोशों से प्रतीकों का सुझाव देता है।"
   "tooltip.pref_ac_cross_tab": "पूर्णता सुझावों में अन्य खुले दस्तावेज़ों में पाए गए शब्द शामिल हैं।"
   "tooltip.pref_ac_enabled": "टाइप करते समय स्वचालित पूर्णता सक्षम करता है। आप अभी भी इसे Ctrl+Space से मैन्युअल रूप से ट्रिगर कर सकते हैं।"
   "tooltip.pref_ac_lsp": "पूर्णता, निदान और कोड नेविगेशन के लिए स्थापित भाषा सर्वर का उपयोग करता है। PATH में एक सहेजी गई फ़ाइल और एक संगत सर्वर की आवश्यकता है।"
@@ -2943,9 +2801,7 @@ strings:
   tooltip.pref_autobackup_interval: 'Interval in minutes between automatic backups.
 
     Lower values increase protection but produce more files.'
-  tooltip.pref_autoreload: 'If an open file is modified by another program, reloads it automatically without asking.
-
-    Warning: unsaved changes in OxiPad will be lost.'
+  "tooltip.pref_autoreload": "यदि किसी खुली फ़ाइल को किसी अन्य प्रोग्राम द्वारा संशोधित किया जाता है, तो उसे बिना पूछे स्वचालित रूप से पुनः लोड करता है।\nचेतावनी: OxiPad में सहेजे न गए परिवर्तन खो जाएंगे।"
   tooltip.pref_autosave_focus_loss: 'Automatically saves every modified file (already on disk) when the application loses focus.
 
     Changes are never lost without needing to press Ctrl+S.'
@@ -2960,7 +2816,7 @@ strings:
   "tooltip.pref_build_panel_always": "जब कोई बिल्ड नहीं चल रहा हो तब भी आउटपुट, त्रुटियों और डायग्नोस्टिक्स पैनल को दृश्यमान रखता है।"
   "tooltip.pref_build_save_before": "बिल्ड शुरू करने से पहले संशोधित दस्तावेज़ सहेजता है ताकि कमांड फ़ाइल के नवीनतम संस्करण का उपयोग करे।"
   "tooltip.pref_build_trigger_on_save": "वर्तमान फ़ाइल सहेजे जाने पर बिल्ड प्रोफ़ाइल स्वचालित रूप से प्रारंभ हो जाती है।"
-  "tooltip.pref_build_unified_errors": "एरर्स पैनल में एलएसपी डायग्नोस्टिक्स और बिल्ड एरर को एक साथ दिखाता है।"
+  "tooltip.pref_build_unified_errors": "एरर्स पैनल में LSP डायग्नोस्टिक्स और बिल्ड एरर को एक साथ दिखाता है।"
   "tooltip.pref_cwl_browse": "LaTeX पूर्णता के लिए .cwl फ़ाइलों की एक निर्देशिका जोड़ता है।"
   "tooltip.pref_cwl_directories": "अतिरिक्त निर्देशिकाएँ जिनमें LaTeX पूर्णता के लिए .cwl फ़ाइलें शामिल हैं। सिस्टम पथ विभाजक के साथ एकाधिक पथों को अलग करें।"
   "tooltip.pref_default_encoding": "एन्कोडिंग का उपयोग नई फ़ाइलों के लिए किया जाता है और जब कोई एन्कोडिंग नहीं पाई जाती है तो इसे डिफ़ॉल्ट के रूप में उपयोग किया जाता है।"
@@ -2968,7 +2824,7 @@ strings:
   "tooltip.pref_edge_column": "चयनित कॉलम पर एक लंबवत गाइड दिखाता है। इसे अक्षम करने के लिए इसे 0 पर सेट करें।"
   "tooltip.pref_edit_theme": "चयनित थीम संपादक को उसके रंग और शैली बदलने के लिए खोलता है।"
   "tooltip.pref_export_theme": "चयनित थीम को पुन: प्रयोज्य JSON फ़ाइल में निर्यात करता है।"
-  "tooltip.pref_external_pdf_viewer": "पीडीएफ को बाहरी व्यूअर में खोलने का आदेश दें। फ़ाइल-पथ प्लेसहोल्डर के रूप में {PDF} का उपयोग करें; सिस्टम व्यूअर का उपयोग करने के लिए इसे खाली छोड़ दें।"
+  "tooltip.pref_external_pdf_viewer": "PDF को बाहरी व्यूअर में खोलने का आदेश दें। फ़ाइल-पथ प्लेसहोल्डर के रूप में {PDF} का उपयोग करें; सिस्टम व्यूअर का उपयोग करने के लिए इसे खाली छोड़ दें।"
   "tooltip.pref_font_family": "संपादक में प्रयुक्त फ़ॉन्ट परिवार. एक निश्चित-चौड़ाई वाला फ़ॉन्ट चुनें या स्थापित फ़ॉन्ट का नाम दर्ज करें।"
   "tooltip.pref_font_size": "संपादक फ़ॉन्ट आकार बिंदुओं में."
   "tooltip.pref_function_list_kinds": "चुनें कि चयनित प्रीसेट में से कौन सा प्रतीक प्रकार फ़ंक्शन सूची में दिखाया गया है।"
@@ -2976,7 +2832,7 @@ strings:
   "tooltip.pref_function_list_presets": "फ़ंक्शन सूची के लिए प्रतीकों को निकालने के लिए उपयोग किए जाने वाले प्रीसेट को सक्षम या अक्षम करता है। इसके दृश्यमान प्रतीक प्रकारों को कॉन्फ़िगर करने के लिए एक प्रीसेट का चयन करें।"
   "tooltip.pref_import_theme": "JSON फ़ाइल से एक थीम आयात करता है और इसे उपलब्ध थीम में जोड़ता है।"
   "tooltip.pref_language": "इंटरफ़ेस भाषा। परिवर्तन तुरंत लागू किया जाता है."
-  "tooltip.pref_mermaid": "मरमेड में मरमेड आरेख प्रतिपादन सक्षम करें)"
+  "tooltip.pref_mermaid": "mermaid ब्लॉकों में Mermaid आरेख प्रतिपादन सक्षम करें)"
   tooltip.pref_newline_eof: 'Adds a final blank line if the file does not already end with one.
 
     Required by many Unix tools and the POSIX standard.'
@@ -3011,12 +2867,12 @@ strings:
   "tooltip.preview_crop_top": "शीर्ष फसल"
   "tooltip.preview_fit_page": "पूर्ण पृष्ठ पर फ़िट करें"
   "tooltip.preview_fit_width": "चौड़ाई में फिट"
-  "tooltip.preview_links_toggle": "पीडीएफ में हाइपरलिंक दिखाएं/छिपाएं (🔗 सक्रिय = नीले रंग में हाइलाइट किए गए लिंक)"
+  "tooltip.preview_links_toggle": "PDF में हाइपरलिंक दिखाएं/छिपाएं (🔗 सक्रिय = नीले रंग में हाइलाइट किए गए लिंक)"
   "tooltip.preview_next": "अगला पृष्ठ [पीजीडीएन]"
-  "tooltip.preview_open_external": "डिफ़ॉल्ट बाहरी व्यूअर के साथ पीडीएफ खोलें"
+  "tooltip.preview_open_external": "डिफ़ॉल्ट बाहरी व्यूअर के साथ PDF खोलें"
   "tooltip.preview_prev": "पिछला पृष्ठ [PgUp]"
-  "tooltip.preview_sync_toggle": "पीडीएफ ↔ TeX नेविगेशन सिंक सक्षम/अक्षम करें"
-  "tooltip.preview_synctex": "SyncTeX सक्रिय: स्रोत लाइन पर जाने के लिए पीडीएफ पर क्लिक करें"
+  "tooltip.preview_sync_toggle": "PDF ↔ TeX नेविगेशन सिंक सक्षम/अक्षम करें"
+  "tooltip.preview_synctex": "SyncTeX सक्रिय: स्रोत लाइन पर जाने के लिए PDF पर क्लिक करें"
   "tooltip.preview_zoom_custom": "कस्टम ज़ूम (प्रतिशत)"
   "tooltip.preview_zoom_in": "ज़ूम इन करें [Ctrl++]"
   "tooltip.preview_zoom_out": "ज़ूम आउट करें [Ctrl+-]"
@@ -3047,9 +2903,7 @@ strings:
 
     Works on lines with - [ ] or - [x].'
   "tooltip.unpin_recent_file": "इस फ़ाइल को अनपिन करें"
-  tooltip.websearch_custom_url: 'Search engine URL. Use {query} as a placeholder for the searched word.
-
-    Example: https://example.com/search?q={query}'
+  "tooltip.websearch_custom_url": "खोज इंजन URL. खोजे गए शब्द के लिए प्लेसहोल्डर के रूप में {query} का उपयोग करें।\nउदाहरण: https://example.com/search?q={query}"
   "tooltip.websearch_open_browser": "डिफ़ॉल्ट ब्राउज़र में पूरा विकिपीडिया पृष्ठ खोलें"
   "tooltip.websearch_search_btn": "विकिपीडिया पर खोजें"
   view.latex_references: वैश्विक LaTeX संदर्भ
@@ -3057,12 +2911,10 @@ strings:
   "websearch.builtin_engines": "अंतर्निर्मित इंजन"
   "websearch.context_menu_title": "पर खोज…"
   "websearch.custom_engines": "कस्टम इंजन"
-  websearch.custom_url_hint: 'Enter name and URL. Use {query} as a placeholder for the searched word.
-
-    Example: https://example.com/search?q={query}'
+  "websearch.custom_url_hint": "नाम और URL दर्ज करें. खोजे गए शब्द के लिए प्लेसहोल्डर के रूप में {query} का उपयोग करें।\nउदाहरण: https://example.com/search?q={query}"
   "websearch.del_engine": "निकालना"
   "websearch.engine_name": "नाम"
-  "websearch.engine_url": "यूआरएल ({query})"
+  "websearch.engine_url": "URL ({query})"
   "websearch.error_title": "गलती"
   "websearch.loading": "लोड हो रहा है..."
   "websearch.menu_action": "वेब खोज"
@@ -3080,10 +2932,10 @@ strings:
   oxipad.tooltip.preview_refresh: PDF पुनः लोड करके पूर्वावलोकन ताज़ा करें
   oxipad.tooltip.preview_compile: वर्तमान LaTeX दस्तावेज़ बिल्ड करें
   oxipad.tooltip.latex_ref_check: अपरिभाषित संदर्भ/उद्धरण, डुप्लिकेट या अप्रयुक्त लेबल सूचीबद्ध करें
-  "oxipad.tooltip.lsp_code_actions": "एलएसपी त्वरित कार्रवाई (क्विकफिक्स और रिफैक्टर)"
+  "oxipad.tooltip.lsp_code_actions": "LSP त्वरित कार्रवाई (क्विकफिक्स और रिफैक्टर)"
   "oxipad.tooltip.toggle_breadcrumbs": "ब्रेडक्रम्ब्स दिखाएँ या छिपाएँ"
   "oxipad.tooltip.toggle_panel_zoom": "विंडो को भरने के लिए साइड या निचले पैनल को ज़ूम करें"
-  "tooltip.preview_synctex_continuous": "SyncTeX सक्रिय (निरंतर स्क्रॉल): स्रोत लाइन पर जाने के लिए पीडीएफ पर क्लिक करें"
+  "tooltip.preview_synctex_continuous": "SyncTeX सक्रिय (निरंतर स्क्रॉल): स्रोत लाइन पर जाने के लिए PDF पर क्लिक करें"
   "bibtex_wizard.doi_info": "स्वचालित रूप से एक DOI (जैसे 10.1000/xyz) दर्ज करें\nक्रॉसरेफ से ग्रंथ सूची संबंधी डेटा प्राप्त करें।"
   "build_panel.builtin_delete_error": "प्रोफ़ाइल \"{name}\" अंतर्निहित है और इसे हटाया नहीं जा सकता।"
   "build_panel.pipeline_hint": "यदि कॉन्फ़िगर किया गया है, तो पाइपलाइन कंपाइल/रन/बिल्ड की जगह ले लेती है।\nप्रति पंक्ति एक कदम: नाम | आदेश | stop_on_error (सही/गलत)"
@@ -3091,10 +2943,10 @@ strings:
   "db_widget.update_failed": "परिवर्तन लागू नहीं किया गया:\n{error}"
   "git.discard_confirm": "\"{file}\" में परिवर्तन खारिज करें?\nइसे असंपादित नहीं किया जा सकता है।"
   "git.init_question": "यह फ़ोल्डर Git रिपोजिटरी नहीं है.\nयहां एक प्रारंभ करें?\n\n{folder}"
-  "msg.about_text": "ऑक्सीपैड {version}\nLinux, FreeBSD और Windows के लिए उन्नत टेक्स्ट संपादक।\n\nPyQt6 + QScintilla पर आधारित।"
+  "msg.about_text": "OxiPad {version}\nLinux, FreeBSD और Windows के लिए उन्नत टेक्स्ट संपादक।\n\nPyQt6 + QScintilla पर आधारित।"
   "msg.confirm_replace_files": "{files} फ़ाइल(फ़ाइलों) में {count} मिलान मिला।\nसभी बदलें? डिस्क पर फ़ाइलें संशोधित की जाएंगी."
-  "msg.export_pdf_empty": "पीडीएफ फाइल खाली दिखाई देती है या बनाई नहीं गई थी:\n{path}"
-  "msg.export_pdf_ok": "पीडीएफ सफलतापूर्वक निर्यात किया गया:\n{path}"
+  "msg.export_pdf_empty": "PDF फाइल खाली दिखाई देती है या बनाई नहीं गई थी:\n{path}"
+  "msg.export_pdf_ok": "PDF सफलतापूर्वक निर्यात किया गया:\n{path}"
   "msg.file_changed_reload": "फ़ाइल \"{name}\" को बाह्य रूप से संशोधित किया गया था।\nपुनः लोड करें?"
   "msg.file_read_error": "फ़ाइल नहीं पढ़ सकता:\n{path}\n\nत्रुटि: {error}"
   "msg.file_write_error": "फ़ाइल सहेजा नहीं जा सकता:\n{path}\n\nत्रुटि: {error}"
@@ -3126,7 +2978,7 @@ strings:
   "plugin.search_results.append_results_tooltip": "सक्रिय होने पर, नए खोज परिणाम मौजूदा खोज परिणामों के साथ जोड़ दिए जाते हैं,\nपिछली खोजों को साफ़ किए बिना.\nआप की गई सभी खोजों का इतिहास देख सकते हैं।\nफ़ील्ड में इसके पैरामीटर पुनर्स्थापित करने के लिए पिछले खोज शीर्षक (नीली पंक्ति) पर क्लिक करें।"
   "plugin.search_results.auto_search_tooltip": "जैसे ही आप टाइप करते हैं स्वचालित रूप से खोजें (300 एमएस डिबाउंस)।\nकेवल एंटर/बटन क्लिक पर खोज अक्षम करें।"
   "plugin.search_results.btn_search_tooltip": "वर्तमान में खुले दस्तावेज़ में खोजना प्रारंभ करें।\nपरिणाम पिछले वाले को प्रतिस्थापित करते हैं।\n'सभी ढूंढें' की तरह काम करता है लेकिन इस पैनल में एकीकृत है।"
-  "plugin.search_results.filter_mode_tooltip": "परिणामों के लिए फ़िल्टर मोड:\n• grep - AND/NOT अंतरिक्ष से अलग किए गए शब्दों के साथ (-शब्द = NOT)\n• .* - पायथन नियमित अभिव्यक्ति\n• %पसंद% - एसक्यूएल जैसा सिंटैक्स (% = कोई अनुक्रम, _ = एक अक्षर)"
+  "plugin.search_results.filter_mode_tooltip": "परिणामों के लिए फ़िल्टर मोड:\n• grep - AND/NOT अंतरिक्ष से अलग किए गए शब्दों के साथ (-शब्द = NOT)\n• .* - Python नियमित अभिव्यक्ति\n• %पसंद% - SQL जैसा सिंटैक्स (% = कोई अनुक्रम, _ = एक अक्षर)"
   "plugin.search_results.msg_multiple_files_needed": "इस क्रिया के लिए एकाधिक फ़ाइलों के परिणामों की आवश्यकता होती है.\nपहले 'फ़ाइलों में खोजें' का प्रयोग करें."
   "plugin.search_results.msg_path_not_found": "पथ नहीं मिला:\n{path}"
   "plugin.search_results.msg_regex_invalid": "अमान्य नियमित अभिव्यक्ति:\n{error}"
@@ -3136,7 +2988,7 @@ strings:
   "plugin.search_results.search_files_glob_tooltip": "फ़ाइलों को फ़िल्टर करने के लिए ग्लोब पैटर्न (जैसे *.py, **/*.txt)।\nखाली = सभी फ़ाइलें।"
   "plugin.search_results.search_files_path_tooltip": "खोज प्रारंभ करने के लिए आधार निर्देशिका.\nब्राउज़ करने के लिए ... बटन का उपयोग करें।"
   "plugin.search_results.search_whole_word_tooltip": "केवल पूरे शब्द खोजें (शब्द सीमा)।\nउदाहरण: 'फू' 'फूबार' या 'बारफू' से मेल नहीं खाता है, केवल 'फू' एक स्टैंडअलोन शब्द है।"
-  "plugin.search_results.section_filter_tooltip": "नई खोज चलाए बिना, ट्री में पहले से दिखाए गए परिणामों को लाइव-फ़िल्टर करें।\nयह एक द्वितीयक फ़िल्टर है: केवल दर्ज किए गए पाठ से मेल खाने वाली पंक्तियाँ दिखाता है।\nग्रेप (और/नहीं), पायथन रेगएक्सपी और एसक्यूएल लाइक मोड का समर्थन करता है।"
+  "plugin.search_results.section_filter_tooltip": "नई खोज चलाए बिना, ट्री में पहले से दिखाए गए परिणामों को लाइव-फ़िल्टर करें।\nयह एक द्वितीयक फ़िल्टर है: केवल दर्ज किए गए पाठ से मेल खाने वाली पंक्तियाँ दिखाता है।\nग्रेप (और/नहीं), Python रेगएक्सपी और SQL लाइक मोड का समर्थन करता है।"
   "plugin.search_results.section_search_doc_tooltip": "संपादक में वर्तमान में खुले दस्तावेज़ को खोजें।\nपरिणाम नीचे पेड़ में सूचीबद्ध हैं।\nमोड चुनें: सादा पाठ, नियमित अभिव्यक्ति (.*) या SQL LIKE (% LIKE%)।\nप्रारंभ करने के लिए Enter या 'खोज' बटन दबाएँ।"
   "plugin.search_results.section_search_files_tooltip": "एक निर्देशिका में एकाधिक फ़ाइलों में खोजें।\nएक आधार निर्देशिका, एक वैकल्पिक ग्लोब पैटर्न और विकल्प निर्दिष्ट करें।"
   "plugin.spreadsheet.open_error": "फ़ाइल नहीं खुल सकती:\n{error}"
@@ -3145,24 +2997,24 @@ strings:
   "preview.latex_compile_failed": "LaTeX संकलन विफल:\n{message}"
   "project_manager.open_error": "प्रोजेक्ट नहीं खुल सकता:\n{error}"
   "project_manager.save_error": "सहेजा नहीं जा सकता:\n{error}"
-  "regex_tester.syntax_reference": "बुनियादी पात्र\n.       कोई भी वर्ण (\\n को छोड़कर)\n\\d अंक [0-9]\n\\D गैर-अंकीय\n\\w शब्द चार [a-zA-Z0-9_]\n\\W गैर-शब्द वर्ण\n\\s व्हाइटस्पेस\n\\S गैर-व्हाट्सएप\n\\b शब्द सीमा\n\\B गैर-सीमा\n\nपरिमाणक\n* 0 या अधिक (लालची)\n+ 1 या अधिक (लालची)\n?       0 या 1 (लालची)\n*?      0 या अधिक (आलसी)\n+?      1 या अधिक (आलसी)\n{n} बिल्कुल n बार\n{n,m} n और m समय के बीच\n\nएंकर\n^ लाइन/स्ट्रिंग प्रारंभ\n$ पंक्ति/स्ट्रिंग अंत\n\\A स्ट्रिंग प्रारंभ\n\\Z स्ट्रिंग अंत\n\nसमूह\n(...) समूह पर कब्जा करना\n(?:...) गैर-कैप्चरिंग समूह\n(?P<n>...) नामित समूह n\n(?=...) सकारात्मक दृष्टिकोण\n(?!...) नकारात्मक दृष्टिकोण\n(?<=...) सकारात्मक नज़र पीछे\n(?<!...) नकारात्मक नज़र पीछे\n\nचरित्र वर्ग\n[एबीसी] ए, बी या सी\n[^एबीसी] ए, बी या सी नहीं\n[ए-जेड] ए से ज़ेड तक\n[\\d\\w] अंक और शब्द वर्ण\n\nप्रतिस्थापन\n\\1, \\2 समूह को संख्या के आधार पर कैप्चर किया गया\n\\g<n> n नाम से कैप्चर किया गया समूह"
+  "regex_tester.syntax_reference": "बुनियादी वर्ण\n.       कोई भी वर्ण (\\n को छोड़कर)\n\\d अंक [0-9]\n\\D गैर-अंकीय\n\\w शब्द वर्ण [a-zA-Z0-9_]\n\\W गैर-शब्द वर्ण\n\\s व्हाइटस्पेस\n\\S गैर-व्हाइटस्पेस\n\\b शब्द सीमा\n\\B गैर-सीमा\n\nपरिमाणक\n* 0 या अधिक (लालची)\n+ 1 या अधिक (लालची)\n?       0 या 1 (लालची)\n*?      0 या अधिक (आलसी)\n+?      1 या अधिक (आलसी)\n{n} बिल्कुल n बार\n{n,m} n और m बार के बीच\n\nएंकर\n^ लाइन/स्ट्रिंग प्रारंभ\n$ पंक्ति/स्ट्रिंग अंत\n\\A स्ट्रिंग प्रारंभ\n\\Z स्ट्रिंग अंत\n\nसमूह\n(...) समूह पर कब्जा करना\n(?:...) गैर-कैप्चरिंग समूह\n(?P<n>...) नामित समूह n\n(?=...) सकारात्मक दृष्टिकोण\n(?!...) नकारात्मक दृष्टिकोण\n(?<=...) सकारात्मक नज़र पीछे\n(?<!...) नकारात्मक नज़र पीछे\n\nचरित्र वर्ग\n[abc] a, b या c\n[^abc] a, b या c नहीं\n[a-z] a से z तक\n[\\d\\w] अंक और शब्द वर्ण\n\nप्रतिस्थापन\n\\1, \\2 समूह को संख्या के आधार पर कैप्चर किया गया\n\\g<n> n नाम से कैप्चर किया गया समूह"
   "richtext.docx_lib_missing": "DOCX के रूप में सहेजने के लिए htmldocx या Python-docx इंस्टॉल करें:\nपिप htmldocx स्थापित करें"
   "richtext.download_failed": "जोडिट डाउनलोड विफल:\n{exc}\n\nअपना इंटरनेट कनेक्शन जांचें."
   "richtext.format_warning_text": ".doc, .docx और .odt फ़ाइलें खोलने से सभी मूल स्वरूपण संरक्षित नहीं हो सकते हैं।\nजटिल तालिकाएँ, शैलियाँ, चित्र और अन्य संरचनाएँ बदली या खोई जा सकती हैं।\nयही बात बचत पर भी लागू होती है।"
   "richtext.load_error": "फ़ाइल नहीं खुल सकती:\n{err}"
   "richtext.save_error": "सहेजना विफल:\n{err}"
-  "spreadsheet.export_pdf_empty": "पीडीएफ खाली लगता है या नहीं बनाया गया है:\n{path}"
-  "spreadsheet.export_pdf_ok": "पीडीएफ निर्यात किया गया:\n{path}"
+  "spreadsheet.export_pdf_empty": "PDF खाली लगता है या नहीं बनाया गया है:\n{path}"
+  "spreadsheet.export_pdf_ok": "PDF निर्यात किया गया:\n{path}"
   "spreadsheet.func_abs_desc": "पूर्ण मूल्य\nउदाहरण: =ABS(A1)"
-  "spreadsheet.func_avg_desc": "मूल्यों का अंकगणितीय माध्य\nउदाहरण: =औसत(बी1:बी5)"
+  "spreadsheet.func_avg_desc": "मूल्यों का अंकगणितीय माध्य\nउदाहरण: =AVERAGE(B1:B5)"
   "spreadsheet.func_concat_desc": "दो या दो से अधिक तारों को जोड़ें\nउदाहरण: =CONCAT(A1,\" \",B1)"
   "spreadsheet.func_count_desc": "संख्यात्मक मान वाले कक्षों की गणना करें\nउदाहरण: =COUNT(A1:A50)"
-  "spreadsheet.func_left_desc": "बाएँ से पहला n अक्षर\nउदाहरण: =बाएँ(A1,3)"
+  "spreadsheet.func_left_desc": "बाएँ से पहला n अक्षर\nउदाहरण: =LEFT(A1,3)"
   "spreadsheet.func_len_desc": "स्ट्रिंग में वर्णों की संख्या\nउदाहरण: =LEN(A1)"
   "spreadsheet.func_max_desc": "सीमा में अधिकतम मान\nउदाहरण: =MAX(C1:C100)"
   "spreadsheet.func_mid_desc": "सबस्ट्रिंग: स्थिति प्रारंभ से n वर्ण\nउदाहरण: =MID(A1,2,5)"
   "spreadsheet.func_min_desc": "सीमा में न्यूनतम मान\nउदाहरण: =MIN(C1:C100)"
-  "spreadsheet.func_right_desc": "दाईं ओर से अंतिम n वर्ण\nउदाहरण: =दाएँ(A1,4)"
+  "spreadsheet.func_right_desc": "दाईं ओर से अंतिम n वर्ण\nउदाहरण: =RIGHT(A1,4)"
   "spreadsheet.func_sum_desc": "सीमा में सभी मानों का योग करें\nउदाहरण: =SUM(A1:A10)"
   "spreadsheet.multisheets_warning_xls": "केवल पहली शीट लोड की गई थी: \"{sheet}\"।\nमल्टी-शीट समर्थन अभी तक उपलब्ध नहीं है."
   "spreadsheet.multisheets_warning_xlsx": "केवल सक्रिय शीट लोड की गई थी: \"{sheet}\"।\nमल्टी-शीट समर्थन अभी तक उपलब्ध नहीं है."
@@ -3181,25 +3033,25 @@ strings:
   "tooltip.ai_fix_bug": "बग के लिए कोड का विश्लेषण करता है और प्रस्ताव देता है\nपाई गई त्रुटियों के स्पष्टीकरण के साथ संशोधित संस्करण।"
   "tooltip.ai_inline": "इनलाइन संपादन मोड: भेजने के बाद, एआई प्रतिक्रिया\nसंपादक में वर्तमान चयन को स्वचालित रूप से बदल देता है\n(या यदि कुछ भी चयनित नहीं है तो संपूर्ण फ़ाइल)।\n\nयदि प्रतिक्रिया में बिल्कुल एक कोड ब्लॉक है, तो इसे स्वचालित रूप से निकाला जाता है।"
   "tooltip.ai_input": "संदेश इनपुट फ़ील्ड.\nआप स्वतंत्र रूप से टाइप कर सकते हैं या ऊपर दिए गए बटनों का उपयोग कर सकते हैं\nसंदर्भ के रूप में कोड को स्वचालित रूप से सम्मिलित करने के लिए।\n\nCtrl+Enter - संदेश भेजें"
-  "tooltip.ai_model": "प्रतिक्रिया के लिए उपयोग किया जाने वाला मॉडल.\nबड़े मॉडल (ओपस, जीपीटी-4ओ) अधिक सक्षम हैं लेकिन धीमे और अधिक महंगे हैं।\nसाधारण कार्यों के लिए फ़्लैश/मिनी मॉडल तेज़ और सस्ते हैं।"
+  "tooltip.ai_model": "प्रतिक्रिया के लिए उपयोग किया जाने वाला मॉडल.\nबड़े मॉडल (Opus, GPT-4o) अधिक सक्षम हैं लेकिन धीमे और अधिक महंगे हैं।\nसाधारण कार्यों के लिए फ़्लैश/मिनी मॉडल तेज़ और सस्ते हैं।"
   "tooltip.ai_more": "अधिक प्रासंगिक क्रियाओं वाला एक मेनू खोलता है:\nअनुकूलन, इकाई परीक्षण, समीक्षा, टिप्पणियों का अनुवाद..."
   "tooltip.ai_new_tab": "अंतिम AI प्रतिक्रिया को एक नए खाली टैब में खोलता है।\nस्पष्टीकरण और कोड सहित पूर्ण प्रतिक्रिया पाठ शामिल है।"
-  "tooltip.ai_provider": "उपयोग करने के लिए AI सेवा चुनें.\nप्रत्येक प्रदाता को अपनी स्वयं की एपीआई कुंजी की आवश्यकता होती है (ओलामा को छोड़कर, जो स्थानीय रूप से चलती है)।"
+  "tooltip.ai_provider": "उपयोग करने के लिए AI सेवा चुनें.\nप्रत्येक प्रदाता को अपनी स्वयं की API कुंजी की आवश्यकता होती है (Ollama को छोड़कर, जो स्थानीय रूप से चलती है)।"
   "tooltip.ai_refactor": "एआई को कोड में सुधार करते हुए दोबारा लिखने के लिए कहता है\nव्यवहार में परिवर्तन किए बिना पठनीयता और संरचना।"
   "tooltip.ai_send": "एआई को संदेश भेजें और प्रतिक्रिया की प्रतीक्षा करें।\nशॉर्टकट: इनपुट फ़ील्ड से Ctrl+Enter."
-  "tooltip.ai_settings": "एपीआई कुंजियों को कॉन्फ़िगर करने के लिए सेटिंग्स खोलें।\nप्रत्येक प्रदाता (एंथ्रोपिक, ओपनएआई, जेमिनी) को एक अलग कुंजी की आवश्यकता होती है।\nओलामा को किसी चाबी की आवश्यकता नहीं है।"
-  "tooltip.ai_thinking": "क्लाउड के विस्तारित तर्क को सक्षम करें (ओपस 4.7 और सॉनेट 4.5-सोच)।\n\nइस विकल्प के सक्षम होने पर, मॉडल उत्तर देने से पहले 'सोचता' है:\nयह कई कोणों से समस्या का विश्लेषण करता है और अधिक सटीक प्रतिक्रियाएँ देता है\nगणित, तर्क, जटिल कोड और योजना के लिए।\n\nनकारात्मक पक्ष: कई अधिक टोकन का उपयोग करता है और प्रतिक्रिया अधिक धीरे-धीरे आती है।"
+  "tooltip.ai_settings": "API कुंजियों को कॉन्फ़िगर करने के लिए सेटिंग्स खोलें।\nप्रत्येक प्रदाता (Anthropic, OpenAI, Gemini) को एक अलग कुंजी की आवश्यकता होती है।\nOllama को किसी कुंजी की आवश्यकता नहीं है।"
+  "tooltip.ai_thinking": "Claude के विस्तारित तर्क को सक्षम करें (Opus 4.7 और Sonnet 4.5-thinking)।\n\nइस विकल्प के सक्षम होने पर, मॉडल उत्तर देने से पहले 'सोचता' है:\nयह कई कोणों से समस्या का विश्लेषण करता है और अधिक सटीक प्रतिक्रियाएँ देता है\nगणित, तर्क, जटिल कोड और योजना के लिए।\n\nनकारात्मक पक्ष: कई अधिक टोकन का उपयोग करता है और प्रतिक्रिया अधिक धीरे-धीरे आती है।"
   "tooltip.build_profile_label": "फ़ाइल प्रकार के आधार पर प्रोफ़ाइल स्वचालित रूप से चुनी गई।\nआप इसे दाईं ओर कॉम्बो के साथ ओवरराइड कर सकते हैं।"
   "tooltip.build_set_active": "इस प्रोफ़ाइल को वर्तमान फ़ाइल के लिए सक्रिय मानें,\nइसके विस्तार की परवाह किए बिना."
   "tooltip.find_edit": "खोज क्षेत्र। खोजने के लिए पाठ दर्ज करें.\nविकल्प सक्षम होने पर नियमित अभिव्यक्ति समर्थित हैं।"
-  "tooltip.git_commit": "गिट जोड़ें। + गिट कमिट - चुनने के लिए एक संवाद खोलता है\nकौन सी फ़ाइलें सम्मिलित करनी हैं और प्रतिबद्ध संदेश लिखना है।"
-  "tooltip.git_pull": "गिट पुल - रिमोट से परिवर्तनों को डाउनलोड और एकीकृत करें।\nस्थानीय रेपो को सर्वर के साथ समन्वयित रखता है।"
-  "tooltip.git_push": "गिट पुश - स्थानीय कमिट को रिमोट पर अपलोड करें।\nकम से कम एक कॉन्फ़िगर रिमोट (जैसे मूल) की आवश्यकता है।"
-  "tooltip.git_stash": "हाँ → गिट स्टैश पुश (अप्रतिबद्ध परिवर्तन सहेजें)\nनहीं → गिट स्टैश पॉप (सहेजे गए परिवर्तनों को पुनर्स्थापित करें)"
-  "tooltip.open_terminal": "वर्तमान फ़ाइल के फ़ोल्डर में सिस्टम टर्मिनल खोलता है।\nयदि कोई फ़ाइल खुली नहीं है, तो ऑक्सीपैड फ़ोल्डर का उपयोग करें।"
+  "tooltip.git_commit": "Git जोड़ें। + Git कमिट - चुनने के लिए एक संवाद खोलता है\nकौन सी फ़ाइलें सम्मिलित करनी हैं और प्रतिबद्ध संदेश लिखना है।"
+  "tooltip.git_pull": "Git पुल - रिमोट से परिवर्तनों को डाउनलोड और एकीकृत करें।\nस्थानीय रेपो को सर्वर के साथ समन्वयित रखता है।"
+  "tooltip.git_push": "Git पुश - स्थानीय कमिट को रिमोट पर अपलोड करें।\nकम से कम एक कॉन्फ़िगर रिमोट (जैसे मूल) की आवश्यकता है।"
+  "tooltip.git_stash": "हाँ → Git स्टैश पुश (अप्रतिबद्ध परिवर्तन सहेजें)\nनहीं → Git स्टैश पॉप (सहेजे गए परिवर्तनों को पुनर्स्थापित करें)"
+  "tooltip.open_terminal": "वर्तमान फ़ाइल के फ़ोल्डर में सिस्टम टर्मिनल खोलता है।\nयदि कोई फ़ाइल खुली नहीं है, तो OxiPad फ़ोल्डर का उपयोग करें।"
   "tooltip.pref_autobackup_enabled": "समय-समय पर निर्दिष्ट फ़ोल्डर में टाइमस्टैम्प्ड बैकअप प्रतियां बनाता है।\nप्रतियों को दिनांक और समय के साथ नाम दिया गया है ताकि आप पुराने संस्करणों पर वापस जा सकें।"
   "tooltip.pref_autobackup_interval": "स्वचालित बैकअप के बीच मिनटों में अंतराल.\nकम मान सुरक्षा बढ़ाते हैं लेकिन अधिक फ़ाइलें उत्पन्न करते हैं।"
-  "tooltip.pref_autoreload": "यदि किसी खुली फ़ाइल को किसी अन्य प्रोग्राम द्वारा संशोधित किया जाता है, तो उसे बिना पूछे स्वचालित रूप से पुनः लोड करता है।\nचेतावनी: ऑक्सीपैड में सहेजे न गए परिवर्तन खो जाएंगे।"
+  "tooltip.pref_autoreload": "यदि किसी खुली फ़ाइल को किसी अन्य प्रोग्राम द्वारा संशोधित किया जाता है, तो उसे बिना पूछे स्वचालित रूप से पुनः लोड करता है।\nचेतावनी: OxiPad में सहेजे न गए परिवर्तन खो जाएंगे।"
   "tooltip.pref_autosave_focus_loss": "जब एप्लिकेशन फोकस खो देता है तो प्रत्येक संशोधित फ़ाइल (पहले से ही डिस्क पर) को स्वचालित रूप से सहेजता है।\nCtrl+S दबाए बिना परिवर्तन कभी नष्ट नहीं होते।"
   "tooltip.pref_autosave_to_backup": "खोलने या सहेजे जाने पर फ़ाइल की एक प्रति तुरंत बैकअप फ़ोल्डर में सहेजता है।\nप्रतिलिपि को आवधिक ऑटोबैकअप टाइमर द्वारा भी अद्यतन किया जाता है।"
   "tooltip.pref_backup_on_save": "प्रत्येक सहेजने से पहले उसी फ़ोल्डर में फ़ाइल की एक .bak प्रतिलिपि बनाता है।\nकुछ गलत होने पर पिछले संस्करण को पुनर्प्राप्त करने की अनुमति देता है।"
@@ -3209,5 +3061,5 @@ strings:
   "tooltip.pref_terminal_custom": "कस्टम कमांड. {DIR} को वर्तमान फ़ाइल के फ़ोल्डर से बदल दिया गया है।\nउदाहरण: xterm -e 'cd {DIR}; कार्यकारी zsh'"
   "tooltip.pref_trim_trailing": "सहेजने से पहले प्रत्येक पंक्ति से पिछली रिक्तियाँ और टैब स्वचालित रूप से हटा देता है।\nस्वच्छ कोड और पठनीय अंतर के लिए अनुशंसित।"
   "tooltip.toggle_checklist": "कार्य को वर्तमान लाइन पर टॉगल करें।\n- [ ] या - [x] की तर्ज पर काम करता है।"
-  "tooltip.websearch_custom_url": "खोज इंजन यूआरएल. खोजे गए शब्द के लिए प्लेसहोल्डर के रूप में {query} का उपयोग करें।\nउदाहरण: https://example.com/search?q={query}"
-  "websearch.custom_url_hint": "नाम और यूआरएल दर्ज करें. खोजे गए शब्द के लिए प्लेसहोल्डर के रूप में {query} का उपयोग करें।\nउदाहरण: https://example.com/search?q={query}"
+  "tooltip.websearch_custom_url": "खोज इंजन URL. खोजे गए शब्द के लिए प्लेसहोल्डर के रूप में {query} का उपयोग करें।\nउदाहरण: https://example.com/search?q={query}"
+  "websearch.custom_url_hint": "नाम और URL दर्ज करें. खोजे गए शब्द के लिए प्लेसहोल्डर के रूप में {query} का उपयोग करें।\nउदाहरण: https://example.com/search?q={query}"

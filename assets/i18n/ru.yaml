@@ -61,8 +61,8 @@ strings:
   "action.context_ai_ask_sel": "Спросить о выборе"
   "action.context_help": "Контекстная справка"
   "action.convert_table": "Преобразовать в таблицу"
-  "action.convert_table_md": "Уценка"
-  "action.convert_table_tex": "Таблица LaTeX"
+  "action.convert_table_md": "Markdown"
+  "action.convert_table_tex": "LaTeX tabularx"
   action.copy: Копировать
   "action.copy_filename": "Копировать имя файла"
   "action.copy_path": "Копировать путь к файлу"
@@ -196,8 +196,8 @@ strings:
   "action.prev_bookmark": "Предыдущая закладка"
   "action.preview_export_html": "Экспортировать предварительный просмотр в формате HTML..."
   "action.preview_html": "Предварительный просмотр HTML"
-  "action.preview_latex": "Структура Латекса"
-  "action.preview_md": "Предварительный просмотр уценки"
+  "action.preview_latex": "Структура LaTeX"
+  "action.preview_md": "Предварительный просмотр Markdown"
   "action.preview_toggle": "Показать/скрыть предварительный просмотр"
   "action.print": "Распечатать..."
   action.print_preview: Предварительный просмотр печати
@@ -468,7 +468,7 @@ strings:
   "character_panel.cat_currency": "Символы валют"
   "character_panel.cat_cyrillic": "Кириллица"
   "character_panel.cat_diacritics": "Диакритика"
-  "character_panel.cat_dingbats": "Дингбаты"
+  "character_panel.cat_dingbats": "Dingbats"
   "character_panel.cat_emoji": "Общие смайлы"
   "character_panel.cat_emoji_people": "Эмодзи лица/людей"
   "character_panel.cat_greek": "греческий и коптский"
@@ -536,16 +536,16 @@ strings:
   "column_stats.title_copied": "📊 Статистика столбца (скопировано)"
   "column_stats.whole_doc": "Весь документ"
   "command_palette.placeholder": "Команда поиска…"
-  compare.btn_apply: ✅ Applica modifiche e Chiudi
+  "compare.btn_apply": "✅ Применить изменения и закрыть"
   compare.btn_close: Закрыть
   "compare.btn_compare": "Сравнивать"
-  compare.btn_copy_left: ⬅ Copia a Sinistra
-  compare.btn_copy_right: Copia a Destra ⮕
+  "compare.btn_copy_left": "⬅ Копировать влево"
+  "compare.btn_copy_right": "Копировать вправо ⮕"
   "compare.btn_next": "Следующий"
   "compare.btn_prev": "Предыдущий"
-  compare.diffs_found: 'Differenze trovate: {n}'
+  "compare.diffs_found": "Найдено различий: {n}"
   "compare.file_a_label": "Файл A (слева/оригинал)"
-  compare.grp_file_b: File B (Destra / Modificato)
+  "compare.grp_file_b": "Файл B (Справа / Изменён)"
   "compare.select_file_dialog": "Выберите файл"
   "compare.title": "Сравнивать"
   "customize_toolbar.btn_down": "Вниз"
@@ -658,16 +658,14 @@ strings:
   "file_browser.act_rename": "Переименовать..."
   "file_browser.act_set_root": "Сделать корневой папкой"
   "file_browser.choose_folder": "Выбрать папку"
-  file_browser.delete_confirm: 'Eliminare {kind} ''{name}''?
-
-    L''operazione non è reversibile.'
+  "file_browser.delete_confirm": "Удалить {kind} '{name}'?\nЭто действие нельзя отменить."
   "file_browser.delete_confirm_title": "Подтвердить удаление"
-  "file_browser.delete_error": "Удалить ошибку"
+  "file_browser.delete_error": "Ошибка удаления"
   "file_browser.delete_file_confirm": "Переместить файл «{name}» в корзину?"
   "file_browser.delete_folder_confirm": "Переместить папку «{name}» и все ее содержимое в корзину?"
   "file_browser.delete_permanently": "Мусор недоступен. Это навсегда удалит выбранный элемент."
   "file_browser.delete_to_trash": "Его можно восстановить из корзины."
-  file_browser.error_title: Errore
+  "file_browser.error_title": "Ошибка"
   "file_browser.file_exists_error": "Файл «{name}» уже существует."
   "file_browser.folder_exists_error": "Папка «{name}» уже существует."
   "file_browser.new_file_prompt": "Имя файла:"
@@ -930,7 +928,7 @@ strings:
   latex_menu.ref_prev: Вставить ссылку на предыдущую метку
   "latex_menu.sectioning": "Секционирование"
   "latex_menu.table_envs": "Табличные среды"
-  "latex_menu.title": "Латекс"
+  "latex_menu.title": "LaTeX"
   latex_menu.toggle_math: Переключить разделители формул
   "latex_menu.vspace": "Вертикальный интервал"
   "latex_menu.wrap_label": "Среда"
@@ -949,7 +947,7 @@ strings:
   "latex_wizard.btn_gen_formula": "Создать код формулы"
   "latex_wizard.btn_gen_table": "Создать код таблицы"
   "latex_wizard.btn_insert": "Вставить в редактор"
-  "latex_wizard.chk_booktabs": "Используйте вкладки книг (\\toprule, \\midrule, \\bottomrule)"
+  "latex_wizard.chk_booktabs": "Использовать booktabs (\\toprule, \\midrule, \\bottomrule)"
   "latex_wizard.default_col_header": "Полковник {n}"
   "latex_wizard.formula_align_nonum": "выровнять* (многострочный, без номера)"
   "latex_wizard.formula_align_num": "выровнять (многострочная нумерация)"
@@ -1021,12 +1019,7 @@ strings:
   meta.version: '1.0'
   "msg.about_license": "Лицензия EUPL 1.2"
   "msg.about_source": "Исходный код на GitHub"
-  msg.about_text: 'OxiPad {version}
-
-    Advanced text editor for Linux, FreeBSD and Windows.
-
-
-    Based on PyQt6 + QScintilla.'
+  "msg.about_text": "OxiPad {version}\nРасширенный текстовый редактор для Linux, FreeBSD и Windows.\n\nНа основе PyQt6 + QScintilla."
   "msg.arcade_launch_error": "Не удалось запустить игры:"
   "msg.autobackup_failed": "Не удалось выполнить автоматическое резервное копирование для {path}: {error}."
   "msg.aux_cleaned_status": "Удалены вспомогательные файлы {n}."
@@ -1128,7 +1121,7 @@ strings:
     Configure one in Preferences → Build.'
   "msg.no_updates": "OxiPad обновлен."
   "msg.occurrences_n": "✓ {count} случаев"
-  "msg.ollama_unreachable": "⚠ оллама недостижима"
+  "msg.ollama_unreachable": "⚠ Ollama недоступна"
   "msg.pandoc_not_found": "Пандок не найден. Установите его, чтобы включить преобразование документов."
   "msg.plugin_disabled": "Плагин «{name}» отключен."
   msg.plugin_load_error: 'Error loading plugin "{name}":
@@ -1205,31 +1198,31 @@ strings:
   "number_converter.placeholder_hex": "например ФФ"
   "number_converter.placeholder_oct": "например 377"
   "number_converter.title": "Конвертер чисел"
-  "oxipad.label.0": "% !BIB программа = бибер"
-  "oxipad.label.1": "% !BIB программа = bibtex"
+  "oxipad.label.0": "% !BIB program = biber"
+  "oxipad.label.1": "% !BIB program = bibtex"
   "oxipad.label.10": "% !arara: lualatex"
   "oxipad.label.100": "Вставить вики-ссылку Markdown…"
   "oxipad.label.101": "Остановить сборку"
   "oxipad.label.102": "JSON"
-  "oxipad.label.103": "Ява"
+  "oxipad.label.103": "Java"
   "oxipad.label.104": "JavaScript"
-  "oxipad.label.105": "Юлия"
-  "oxipad.label.106": "КОИ8-Р"
-  "oxipad.label.107": "Котлин"
+  "oxipad.label.105": "Julia"
+  "oxipad.label.106": "KOI8-R"
+  "oxipad.label.107": "Kotlin"
   "oxipad.label.108": "ЛФ (Unix)"
-  "oxipad.label.109": "Латекс (статья)"
+  "oxipad.label.109": "LaTeX (article)"
   "oxipad.label.11": "% !arara: pdflatex"
-  "oxipad.label.110": "LaTeX (проектор)"
-  "oxipad.label.111": "Латекс (отчет)"
+  "oxipad.label.110": "LaTeX (beamer)"
+  "oxipad.label.111": "LaTeX (report)"
   "oxipad.label.112": "Ширина отступа…"
-  "oxipad.label.113": "Луа"
+  "oxipad.label.113": "Lua"
   "oxipad.label.114": "Makefile"
   "oxipad.label.115": "Складной край"
   "oxipad.label.116": "Режим черновика (без PDF)"
   "oxipad.label.117": "Режим пишущей машинки"
   "oxipad.label.118": "Режим без отвлечений"
   "oxipad.label.119": "Показать нижнюю панель"
-  "oxipad.label.12": "% !arara: ксалатекс"
+  "oxipad.label.12": "% !arara: xelatex"
   "oxipad.label.120": "Показать пробелы"
   "oxipad.label.121": "Написание цели…"
   "oxipad.label.122": "Сортировать по году (по убыванию)"
@@ -1245,7 +1238,7 @@ strings:
   "oxipad.label.131": "Очистка вспомогательного оборудования после сборки"
   "oxipad.label.132": "Очистите вспомогательные устройства прямо сейчас"
   "oxipad.label.133": "Очистите вспомогательное оборудование перед сборкой"
-  "oxipad.label.134": "Питон"
+  "oxipad.label.134": "Python"
   oxipad.label.135: R
   "oxipad.label.136": "Проверка заклинания…"
   "oxipad.label.137": "Создавать рецепты…"
@@ -1257,14 +1250,14 @@ strings:
   "oxipad.label.142": "Глобальные ссылки"
   "oxipad.label.143": "Удалить каждую N-ю строку…"
   "oxipad.label.144": "Удалить все закладки"
-  "oxipad.label.145": "Руби"
+  "oxipad.label.145": "Ruby"
   "oxipad.label.146": "Повернуть разделённый вид"
-  "oxipad.label.147": "Ржавчина"
+  "oxipad.label.147": "Rust"
   "oxipad.label.148": "SQL"
   "oxipad.label.149": "Сохранить как…"
   "oxipad.label.15": "@incollection"
   "oxipad.label.150": "Сохранить макрос…"
-  "oxipad.label.151": "Скала"
+  "oxipad.label.151": "Scala"
   "oxipad.label.152": "Выберите цитату…"
   "oxipad.label.153": "Предыдущая закладка"
   "oxipad.label.154": "Следующая закладка"
@@ -1278,8 +1271,8 @@ strings:
   "oxipad.label.161": "Пробелы → табуляции (отступ)"
   "oxipad.label.162": "Распечатать…"
   "oxipad.label.163": "Статистика столбца"
-  "oxipad.label.164": "Быстрый"
-  "oxipad.label.165": "ТОМЛ"
+  "oxipad.label.164": "Swift"
+  "oxipad.label.165": "TOML"
   "oxipad.label.166": "Размер вкладки (Вкладка)"
   "oxipad.label.167": "Быстрый стол…"
   "oxipad.label.168": "Табы → пробелы"
@@ -1289,11 +1282,11 @@ strings:
   "oxipad.label.171": "Обычный текст (без синтаксиса)"
   "oxipad.label.172": "Найдите ссылки"
   "oxipad.label.173": "Находить…"
-  "oxipad.label.174": "Машинопись"
-  "oxipad.label.175": "UTF-16 БЭ"
-  "oxipad.label.176": "UTF-16 ЛЕ"
+  "oxipad.label.174": "TypeScript"
+  "oxipad.label.175": "UTF-16 BE"
+  "oxipad.label.176": "UTF-16 LE"
   "oxipad.label.177": "UTF-8"
-  "oxipad.label.178": "Спецификация UTF-8"
+  "oxipad.label.178": "UTF-8 BOM"
   "oxipad.label.179": "Используйте пробелы вместо табуляции"
   "oxipad.label.18": "@phdthesis"
   "oxipad.label.180": "Перейти к определению"
@@ -1304,7 +1297,7 @@ strings:
   "oxipad.label.185": "Проверьте цепочку инструментов…"
   "oxipad.label.186": "Windows-1252"
   "oxipad.label.187": "XML"
-  "oxipad.label.188": "ЯМЛ"
+  "oxipad.label.188": "YAML"
   "oxipad.label.189": "\\ (принудительный пробел)"
   "oxipad.label.19": "@techreport"
   "oxipad.label.190": "\\\"{}  — умлаут (ä ë)"
@@ -1317,7 +1310,7 @@ strings:
   "oxipad.label.197": "\\Huge"
   "oxipad.label.198": "\\H{} — двойной акут (ő)"
   "oxipad.label.199": "\\LARGE"
-  "oxipad.label.2": "% !TEX кодировка = UTF-8"
+  "oxipad.label.2": "% !TEX encoding = UTF-8"
   "oxipad.label.20": "@неопубликовано"
   "oxipad.label.200": "\\Large"
   "oxipad.label.201": "\\\\ (разрыв строки)"
@@ -1362,7 +1355,7 @@ strings:
   "oxipad.label.237": "\\chapter{}"
   "oxipad.label.238": "\\cite[]{}"
   "oxipad.label.239": "\\cite{}"
-  "oxipad.label.24": "Предварительный просмотр (PDF/уценка)"
+  "oxipad.label.24": "Предварительный просмотр (PDF/Markdown)"
   "oxipad.label.240": "\\cleardoublepage"
   "oxipad.label.241": "\\clearpage"
   "oxipad.label.242": "\\comment{}"
@@ -1428,7 +1421,7 @@ strings:
   "oxipad.label.297": "\\smallskip"
   "oxipad.label.298": "\\subparagraph{}"
   "oxipad.label.299": "\\subsection*{}"
-  "oxipad.label.3": "% !TEX программа = lualatex"
+  "oxipad.label.3": "% !TEX program = lualatex"
   "oxipad.label.30": "Задачи (Markdown)"
   "oxipad.label.300": "\\subsection{}"
   "oxipad.label.301": "\\subsubsection*{}"
@@ -1446,7 +1439,7 @@ strings:
   "oxipad.label.312": "\\tiny"
   "oxipad.label.313": "\\title{}"
   "oxipad.label.314": "\\underline{}"
-  "oxipad.label.315": "\\usepackage[окончательный]{changes}"
+  "oxipad.label.315": "\\usepackage[final]{changes}"
   "oxipad.label.316": "\\usepackage{}"
   "oxipad.label.317": "\\u{} — бреве (ă ĕ)"
   "oxipad.label.318": "\\vfill"
@@ -1455,24 +1448,24 @@ strings:
   "oxipad.label.320": "\\vspace{}"
   "oxipad.label.321": "\\v{} — гачек (č š)"
   "oxipad.label.322": "\\~{} — тильда (ã ñ)"
-  "oxipad.label.323": "выровнять"
-  "oxipad.label.324": "центр"
-  "oxipad.label.325": "перечислять"
-  "oxipad.label.326": "уравнение"
-  "oxipad.label.327": "фигура"
+  "oxipad.label.323": "align"
+  "oxipad.label.324": "center"
+  "oxipad.label.325": "enumerate"
+  "oxipad.label.326": "equation"
+  "oxipad.label.327": "figure"
   "oxipad.label.328": "ИНВЕРТИРОВАННЫЙ СЛУЧАЙ"
-  "oxipad.label.329": "перечислять"
+  "oxipad.label.329": "itemize"
   "oxipad.label.33": "Автоочистка устаревших вспомогательных файлов и повтор"
-  "oxipad.label.330": "цитировать"
-  "oxipad.label.331": "стол"
-  "oxipad.label.332": "дословно"
+  "oxipad.label.330": "quote"
+  "oxipad.label.331": "table"
+  "oxipad.label.332": "verbatim"
   "oxipad.label.34": "Автоматический"
   "oxipad.label.35": "Окунитесь в окружающую среду…"
   "oxipad.label.36": "Панель инструментов LaTeX/Markdown"
-  "oxipad.label.37": "Баш"
+  "oxipad.label.37": "Bash"
   "oxipad.label.38": "Мастер BibTeX…"
-  "oxipad.label.39": "Большой5"
-  "oxipad.label.4": "% !TEX программа = pdflatex"
+  "oxipad.label.39": "Big5"
+  "oxipad.label.4": "% !TEX program = pdflatex"
   "oxipad.label.40": "С#"
   "oxipad.label.41": "С++"
   "oxipad.label.42": "С/С++"
@@ -1483,10 +1476,10 @@ strings:
   "oxipad.label.47": "Загрузить макрос…"
   "oxipad.label.48": "Искать в открытых документах…"
   "oxipad.label.49": "Закрыть все"
-  "oxipad.label.5": "% !TEX программа = тектонический"
+  "oxipad.label.5": "% !TEX program = tectonic"
   "oxipad.label.50": "Закрыть разделенный вид"
   "oxipad.label.51": "Автоматическое закрытие скобок/кавычек"
-  "oxipad.label.52": "ChkTeX/lacheck/latexindent/tex-fmt…"
+  "oxipad.label.52": "ChkTeX / lacheck / latexindent / tex-fmt…"
   "oxipad.label.53": "Строки комментариев"
   "oxipad.label.54": "Комментировать/раскомментировать"
   "oxipad.label.55": "Сборка при изменении файлов проекта"
@@ -1494,21 +1487,21 @@ strings:
   "oxipad.label.57": "Сравнить файлы…"
   "oxipad.label.58": "Сохраните .synctex.gz"
   "oxipad.label.59": "Проверьте наличие обновлений…"
-  "oxipad.label.6": "% !TEX программа = xelatex"
+  "oxipad.label.6": "% !TEX program = xelatex"
   "oxipad.label.60": "Проверка орфографии"
   "oxipad.label.61": "Конвертер чисел…"
   "oxipad.label.62": "Скопировать имя файла"
   "oxipad.label.63": "Скопировать путь к файлу"
-  "oxipad.label.64": "Дарт"
+  "oxipad.label.64": "Dart"
   "oxipad.label.65": "Панель управления проектом…"
   "oxipad.label.66": "Понизить раздел"
   "oxipad.label.67": "Раскомментируйте строки"
-  "oxipad.label.68": "Диагностика ЛСП"
+  "oxipad.label.68": "Диагностика LSP"
   "oxipad.label.69": "Разница"
-  "oxipad.label.7": "% !TEX корень ="
+  "oxipad.label.7": "% !TEX root ="
   "oxipad.label.70": "Редактор столбца…"
   "oxipad.label.71": "Редактор ярлыков…"
-  "oxipad.label.72": "Эликсир"
+  "oxipad.label.72": "Elixir"
   "oxipad.label.73": "Английский"
   "oxipad.label.74": "Запустить макрос N раз…"
   "oxipad.label.75": "Запустите makeglossaries"
@@ -1516,23 +1509,23 @@ strings:
   "oxipad.label.77": "Запустить номенкл"
   "oxipad.label.78": "Автоматический запуск вспомогательных инструментов"
   "oxipad.label.79": "Остановить запись макроса"
-  "oxipad.label.8": "% !TEX проверка правописания = en_US"
-  "oxipad.label.80": "Последние файлы» и динамика"
+  "oxipad.label.8": "% !TEX spellcheck = en_US"
+  "oxipad.label.80": "Последние файлы» динамичны"
   "oxipad.label.81": "Частота слов…"
   "oxipad.label.82": "ГБ2312"
-  "oxipad.label.83": "ГБК"
+  "oxipad.label.83": "GBK"
   "oxipad.label.84": "Git blame по строкам"
   "oxipad.label.85": "Идти"
   "oxipad.label.86": "HTML"
-  "oxipad.label.87": "Хаскелл"
-  "oxipad.label.88": "ИНИ"
-  "oxipad.label.89": "ISO-8859-1 (латиница-1)"
-  "oxipad.label.9": "% !TEX проверка правописания = it_IT"
-  "oxipad.label.90": "ИСО-8859-15"
+  "oxipad.label.87": "Haskell"
+  "oxipad.label.88": "INI"
+  "oxipad.label.89": "ISO-8859-1 (Latin-1)"
+  "oxipad.label.9": "% !TEX spellcheck = it_IT"
+  "oxipad.label.90": "ISO-8859-15"
   "oxipad.label.91": "Импортировать файл BibTeX…"
   "oxipad.label.92": "Настройка страницы…"
   "oxipad.label.93": "Информация при наведении (LSP)"
-  "oxipad.label.94": "О ОксиПаде"
+  "oxipad.label.94": "О программе OxiPad"
   "oxipad.label.95": "Начать запись макроса"
   "oxipad.label.96": "Использовать инициалы с заглавной буквы"
   "oxipad.label.97": "Вставить разрыв строки"
@@ -1877,7 +1870,7 @@ strings:
   "plugin.ftp_browser.label_profile_name": "Имя профиля:"
   "plugin.ftp_browser.label_protocol": "Протокол:"
   "plugin.ftp_browser.label_remote_dir": "Удаленный каталог:"
-  "plugin.ftp_browser.label_smb_share": "СМБ Доля:"
+  "plugin.ftp_browser.label_smb_share": "Общий ресурс SMB:"
   "plugin.ftp_browser.label_user": "Пользователь:"
   "plugin.ftp_browser.menu": "FTP/SFTP/SMB-браузер"
   "plugin.ftp_browser.mkdir_dialog_label": "Имя:"
@@ -1912,7 +1905,7 @@ strings:
 
 
     You can open files directly from that location.'
-  "plugin.ftp_browser.smb_already_mounted_title": "СМБ"
+  "plugin.ftp_browser.smb_already_mounted_title": "SMB"
   plugin.ftp_browser.smb_cifs_missing: 'mount.cifs not found.
 
     Install: sudo apt install cifs-utils'
@@ -2087,7 +2080,7 @@ strings:
 
     When active: ''Foo'' and ''foo'' are treated as different words.'
   "plugin.search_results.search_doc_placeholder": "🔍Искать в открытом документе…"
-  "plugin.search_results.search_doc_tooltip": "Введите текст для поиска в открытом в данный момент документе.\n\nВ режиме ТЕКСТ поиск осуществляется умно (И/НЕ):\n  jira pro → строки с ОБОИМИ словами (И)\n  jira -prob → строки с «jira», но НЕ «prob» (-word или !word = NOT)\n  Ошибка Java null → строки, содержащие все 3 слова\n\nПримечание. Переключитесь в режим .* для поиска литералов типа «-v» или «!important».\n\nДругие режимы (выпадающий список):\n• .* — регулярное выражение Python (например, \\bfoo\\b, [A-Z]+, foo.*bar)\n• %LIKE% — синтаксис SQL LIKE (% = любая последовательность, _ = один символ; например, %foo%)\n\nОпции:\n• Aa — с учетом регистра\n• \\b — только целое слово\n\nНажмите Enter или кнопку «Поиск», чтобы начать."
+  "plugin.search_results.search_doc_tooltip": "Введите текст для поиска в открытом в данный момент документе.\n\nВ режиме ТЕКСТ поиск осуществляется умно (И/НЕ):\n  jira prob → строки с ОБОИМИ словами (И)\n  jira -prob → строки с «jira», но НЕ «prob» (-word или !word = NOT)\n  java error null → строки, содержащие все 3 слова\n\nПримечание. Переключитесь в режим .* для поиска литералов типа «-v» или «!important».\n\nДругие режимы (выпадающий список):\n• .* — регулярное выражение Python (например, \\bfoo\\b, [A-Z]+, foo.*bar)\n• %LIKE% — синтаксис SQL LIKE (% = любая последовательность, _ = один символ; например, %foo%)\n\nОпции:\n• Aa — с учетом регистра\n• \\b — только целое слово\n\nНажмите Enter или кнопку «Поиск», чтобы начать."
   "plugin.search_results.search_files_browse_title": "Выберите каталог поиска"
   "plugin.search_results.search_files_browse_tooltip": "Найдите каталог"
   "plugin.search_results.search_files_glob_placeholder": "*.py"
@@ -2135,7 +2128,7 @@ strings:
     Specify a base directory, an optional glob pattern and the options.'
   "plugin.search_results.shortcut": "Ctrl+Альт+Ф"
   "plugin.search_results.summary": "🔍 «{query}» — появление {total}{s} в файле {n_files} {fs}"
-  "plugin.search_results.summary_single": "🔍 «{query}» — появление {total} в файле {n_files}."
+  "plugin.search_results.summary_single": "🔍 «{query}» — 1 появление в 1 файле"
   plugin.spreadsheet.csv_open_cancel: Отменить
   "plugin.spreadsheet.csv_open_plugin": "Используйте плагин электронных таблиц"
   "plugin.spreadsheet.csv_open_prompt": "Как вы хотите открыть «{name}»?"
@@ -2264,7 +2257,7 @@ strings:
   "pref.preview.delay": "Задержка обновления:"
   "pref.preview.enabled": "Включить боковую панель предварительного просмотра"
   "pref.preview.general": "Панель предварительного просмотра"
-  "pref.preview.mermaid": "Рендеринг диаграммы русалки («русалка»)"
+  "pref.preview.mermaid": "Рендеринг диаграмм Mermaid (```mermaid)"
   "pref.preview.sync": "Курсор ↔ синхронизация предварительного просмотра"
   "pref.restore_session": "Восстановить сессию при запуске"
   "pref.section_advanced": "Передовой"
@@ -2386,88 +2379,7 @@ strings:
   "regex_tester.placeholder_regex": "например (\\w+)\\s+(\\d+)"
   "regex_tester.placeholder_replace": "например \\1 - \\2 или \\g<имя>"
   "regex_tester.placeholder_test": "Вставьте сюда текст, чтобы проверить регулярное выражение..."
-  regex_tester.syntax_reference: 'BASIC CHARACTERS
-
-    .       Any character (except \n)
-
-    \d      Digit [0-9]
-
-    \D      Non-digit
-
-    \w      Word char [a-zA-Z0-9_]
-
-    \W      Non-word char
-
-    \s      Whitespace
-
-    \S      Non-whitespace
-
-    \b      Word boundary
-
-    \B      Non-boundary
-
-
-    QUANTIFIERS
-
-    *       0 or more (greedy)
-
-    +       1 or more (greedy)
-
-    ?       0 or 1 (greedy)
-
-    *?      0 or more (lazy)
-
-    +?      1 or more (lazy)
-
-    {n}     Exactly n times
-
-    {n,m}   Between n and m times
-
-
-    ANCHORS
-
-    ^       Line/string start
-
-    $       Line/string end
-
-    \A      String start
-
-    \Z      String end
-
-
-    GROUPS
-
-    (...)       Capturing group
-
-    (?:...)     Non-capturing group
-
-    (?P<n>...)  Named group n
-
-    (?=...)     Positive lookahead
-
-    (?!...)     Negative lookahead
-
-    (?<=...)    Positive lookbehind
-
-    (?<!...)    Negative lookbehind
-
-
-    CHARACTER CLASSES
-
-    [abc]   a, b or c
-
-    [^abc]  Not a, b or c
-
-    [a-z]   From a to z
-
-    [\d\w]  Digits and word chars
-
-
-    REPLACEMENT
-
-    \1, \2  Captured group by number
-
-    \g<n>   Captured group by name n'
+  "regex_tester.syntax_reference": "ОСНОВНЫЕ СИМВОЛЫ\n.       Любой символ (кроме \\n)\n\\d Цифра [0-9]\n\\D Нецифровой\n\\w Символ слова [a-zA-Z0-9_]\n\\W Символ, не являющийся словом\n\\s Пробелы\n\\S Без пробелов\n\\b Граница слова\n\\B Не граница слова\n\nКВАНТОРЫ\n* 0 или более (жадный)\n+ 1 или более (жадный)\n?       0 или 1 (жадный)\n*?      0 или более (ленивый)\n+?      1 или более (ленивый)\n{n} Ровно n раз\n{n,m} Между n и m раз\n\nЯКОРЯ\n^ Начало строки/строки\n$ Конец строки/строки\n\\A Начало строки\n\\Z Конец строки\n\nГРУППЫ\n(...) Группа захвата\n(?:...) Группа без захвата\n(?P<n>...) Именованная группа n\n(?=...) Позитивный прогноз\n(?!...) Отрицательный прогноз вперед\n(?<=...) Позитивный взгляд назад\n(?<!...) Отрицательный просмотр\n\nКЛАССЫ СИМВОЛОВ\n[abc] a, b или c\n[^abc] Не a, b или c\n[a-z] От a до z\n[\\d\\w] Цифры и символы слов\n\nЗАМЕНА\n\\1, \\2 Захваченная группа по номеру\n\\g<n> Захваченная группа по имени n"
   "regex_tester.tab_groups": "Матчи и группы"
   "regex_tester.tab_syntax": "Справочник по синтаксису"
   "regex_tester.tab_test": "Тестовый текст"
@@ -2533,37 +2445,23 @@ strings:
   spreadsheet.func_abs_desc: 'Absolute value
 
     Ex: =ABS(A1)'
-  spreadsheet.func_avg_desc: 'Arithmetic mean of values
-
-    Ex: =AVERAGE(B1:B5)'
+  "spreadsheet.func_avg_desc": "Среднее арифметическое значений\nПример: =AVERAGE(B1:B5)"
   spreadsheet.func_concat_desc: 'Join two or more strings
 
     Ex: =CONCAT(A1," ",B1)'
-  spreadsheet.func_count_desc: 'Count cells with numeric value
-
-    Ex: =COUNT(A1:A50)'
+  "spreadsheet.func_count_desc": "Подсчет ячеек с числовым значением\nПример: =COUNT(A1:A50)"
   "spreadsheet.func_if_desc": "Если cond имеет значение true, возвращает true_val, в противном случае — false_val."
-  spreadsheet.func_left_desc: 'First n characters from left
-
-    Ex: =LEFT(A1,3)'
+  "spreadsheet.func_left_desc": "Первые n символов слева\nПример: =LEFT(A1,3)"
   spreadsheet.func_len_desc: 'Number of characters in string
 
     Ex: =LEN(A1)'
-  spreadsheet.func_max_desc: 'Maximum value in range
-
-    Ex: =MAX(C1:C100)'
+  "spreadsheet.func_max_desc": "Максимальное значение в диапазоне\nПример: =MAX(C1:C100)"
   spreadsheet.func_mid_desc: 'Substring: n chars from position start
 
     Ex: =MID(A1,2,5)'
-  spreadsheet.func_min_desc: 'Minimum value in range
-
-    Ex: =MIN(C1:C100)'
-  spreadsheet.func_right_desc: 'Last n characters from right
-
-    Ex: =RIGHT(A1,4)'
-  spreadsheet.func_sum_desc: 'Sum all values in range
-
-    Ex: =SUM(A1:A10)'
+  "spreadsheet.func_min_desc": "Минимальное значение в диапазоне\nПример: =MIN(C1:C100)"
+  "spreadsheet.func_right_desc": "Последние n символов справа\nПример: =RIGHT(A1,4)"
+  "spreadsheet.func_sum_desc": "Суммировать все значения в диапазоне\nПример: =SUM(A1:A10)"
   "spreadsheet.grp_delimiter": "Разделитель столбцов"
   "spreadsheet.grp_options": "Дополнительные опции"
   "spreadsheet.grp_raw_preview": "Предварительный просмотр необработанного текста (первые 15 строк)"
@@ -2606,21 +2504,21 @@ strings:
   "tab_switcher.description": "Переключение между открытыми вкладками"
   "tab_switcher.name": "Переключатель вкладок"
   "tab_switcher.open_tabs": "Открытые вкладки"
-  "table_grid_picker.align_C_tabulary": "В — адаптивный центр [таблица]"
-  "table_grid_picker.align_L_tabulary": "L — адаптивный левый [таблица]"
-  "table_grid_picker.align_R_tabulary": "R — адаптивное правое [таблица]"
+  "table_grid_picker.align_C_tabulary": "C  —  адаптивный центр  [tabulary]"
+  "table_grid_picker.align_L_tabulary": "L  —  адаптивный левый  [tabulary]"
+  "table_grid_picker.align_R_tabulary": "R  —  адаптивное правое  [tabulary]"
   "table_grid_picker.align_X": "X — автоматическая ширина [tabularx]"
-  "table_grid_picker.align_center": "в — центр"
-  "table_grid_picker.align_left": "л — левый"
+  "table_grid_picker.align_center": "c  —  центр"
+  "table_grid_picker.align_left": "l  —  левый"
   "table_grid_picker.align_paragraph": "p{3cm} — абзац"
-  "table_grid_picker.align_right": "р — верно"
+  "table_grid_picker.align_right": "r  —  справа"
   "table_grid_picker.alignment": "Выравнивание:"
   "table_grid_picker.apply_all_cols": "Применить ко всем столбцам"
   "table_grid_picker.apply_all_rows": "Применить ко всем строкам"
   "table_grid_picker.booktabs_pad": "Добавить вертикальное отступы для каждой строки"
   "table_grid_picker.border_double": "||  -  двойной"
-  "table_grid_picker.border_none": "никто"
-  "table_grid_picker.border_single": "|  -  одинокий"
+  "table_grid_picker.border_none": "нет"
+  "table_grid_picker.border_single": "|  —  одинарная"
   "table_grid_picker.bottom_border": "Нижняя граница (последний ряд)"
   "table_grid_picker.caption_label": "Подпись:"
   "table_grid_picker.caption_ph": "Подпись (необязательно)"
@@ -2628,12 +2526,12 @@ strings:
   "table_grid_picker.cols_group": "Столбцы"
   "table_grid_picker.env_label": "Среда:"
   "table_grid_picker.env_tabularx_desc": "tabularx — фиксированная ширина (X столбец)"
-  "table_grid_picker.env_tabulary_desc": "таблица — адаптивные столбцы (L/C/R)"
+  "table_grid_picker.env_tabulary_desc": "tabulary  —  адаптивные столбцы (L/C/R)"
   "table_grid_picker.env_xltabular_desc": "xltabular — многостраничный + фиксированная ширина"
   "table_grid_picker.label_hint": "Наведите указатель мыши на сетку"
   "table_grid_picker.label_label": "Этикетка:"
-  "table_grid_picker.label_latex": "таблица LaTeX"
-  "table_grid_picker.label_markdown": "Таблица уценки"
+  "table_grid_picker.label_latex": "LaTeX tabular"
+  "table_grid_picker.label_markdown": "Таблица Markdown"
   "table_grid_picker.latex_dialog_title": "Быстрый стол"
   "table_grid_picker.left_border": "Левая граница:"
   "table_grid_picker.merge_cols": "Объединить столбцы:"
@@ -2643,8 +2541,8 @@ strings:
   "table_grid_picker.row_label": "Ряд:"
   table_grid_picker.rows_group: Строки
   "table_grid_picker.top_border": "Верхняя граница"
-  "table_grid_picker.use_booktabs": "Используйте вкладки книг (\\toprule / \\midrule / \\bottomrule)"
-  "table_grid_picker.use_booktabs_tip": "Заменяет \\hline командами закладок:\n  строка 0 → \\toprule\n  средние ряды → \\midrule\n  последняя строка → \\bottomrule\nТребуется \\usepackage{booktabs}"
+  "table_grid_picker.use_booktabs": "Использовать booktabs  (\\toprule / \\midrule / \\bottomrule)"
+  "table_grid_picker.use_booktabs_tip": "Заменяет \\hline командами booktabs:\n  строка 0 → \\toprule\n  средние ряды → \\midrule\n  последняя строка → \\bottomrule\nТребуется \\usepackage{booktabs}"
   "table_grid_picker.width_label": "Ширина:"
   "text_converter.btn_copy_output": "📋 Копировать вывод"
   "text_converter.btn_swap": "⇅ Обмен"
@@ -2761,24 +2659,10 @@ strings:
   tooltip.ai_send: 'Send the message to the AI and wait for the response.
 
     Shortcut: Ctrl+Enter from the input field.'
-  tooltip.ai_settings: 'Open settings to configure API keys.
-
-    Each provider (Anthropic, OpenAI, Gemini) requires a separate key.
-
-    Ollama requires no key.'
+  "tooltip.ai_settings": "Откройте настройки для настройки ключей API.\nКаждому провайдеру (Anthropic, OpenAI, Gemini) требуется отдельный ключ.\nOllama не нужен ключ."
   "tooltip.ai_show_key": "Показать/скрыть ключ"
   "tooltip.ai_system": "Откройте/закройте поле системной подсказки.\n\nСистемное приглашение представляет собой постоянную инструкцию, которой следует модель.\nна протяжении всего разговора, перед любым сообщением пользователя.\n\nПолезные примеры:\n  • «Всегда отвечайте на английском языке»\n  • «Вы эксперт Python. Будьте кратки».\n  • «Никогда не используйте в ответах пункты списка»"
-  tooltip.ai_thinking: 'Enable Claude''s extended reasoning (Opus 4.7 and Sonnet 4.5-thinking).
-
-
-    With this option enabled, the model ''thinks'' before answering:
-
-    it analyzes the problem from multiple angles and produces more accurate responses
-
-    for math, logic, complex code and planning.
-
-
-    Downside: uses many more tokens and the response arrives more slowly.'
+  "tooltip.ai_thinking": "Включите расширенное мышление Claude (Opus 4.7 и Sonnet 4.5-thinking).\n\nЕсли эта опция включена, модель «думает», прежде чем ответить:\nон анализирует проблему с разных точек зрения и дает более точные ответы\nдля математики, логики, сложного кода и планирования.\n\nНедостаток: используется гораздо больше токенов, и ответ приходит медленнее."
   "tooltip.all_case": "Поиск с учетом регистра по всем открытым документам"
   "tooltip.all_find": "Текст для поиска по всем открытым документам"
   "tooltip.all_regex": "Используйте регулярные выражения при поиске во всех открытых документах."
@@ -2853,7 +2737,7 @@ strings:
   "tooltip.find_next": "Найти следующее вхождение (F3)"
   "tooltip.find_opacity": "Отрегулируйте уровень непрозрачности окна поиска."
   "tooltip.find_prev": "Найти предыдущее вхождение (Shift+F3)"
-  "tooltip.find_regex_help": "Регулярное выражение (Python re):\n  .       любой персонаж\n  \\d цифра |  \\w слово символ |  \\s пространство\n  * 0 или более |  + 1 или более |  ?  0 или 1\n  ^ начало строки |  $ конец строки\n  [abc] класс символов |  [^abc] отрицание\n  (...) группа |  (?:...) группа без захвата\n  \\1 обратная ссылка на группу 1\n  чередование a|b (a или b)\n  \\b граница слова\n\nВ поле «Заменить»: \\1 \\2 ... для захваченных групп."
+  "tooltip.find_regex_help": "Регулярное выражение (Python re):\n  .       любой символ\n  \\d      цифра  |  \\w  символ слова  |  \\s  пробел\n  *       0 или более  |  +  1 или более  |  ?  0 или 1\n  ^       начало строки  |  $  конец строки\n  [abc]   класс символов  |  [^abc]  отрицание\n  (...)   группа  |  (?:...)  группа без захвата\n  \\1      обратная ссылка на группу 1\n  a|b     чередование (a или b)\n  \\b      граница слова\n\nВ поле «Заменить»: \\1 \\2 ... для захваченных групп"
   "tooltip.find_smart_search": "Требуется, чтобы все условия поиска располагались в одной строке, даже если они разделены другим текстом."
   "tooltip.find_transparent": "Сделайте окно поиска полупрозрачным, чтобы видеть текст под ним (становится непрозрачным при наведении на него курсора мыши)."
   "tooltip.find_word": "Сопоставлять только целые слова (например, «the» не будет соответствовать «there»)"
@@ -2976,7 +2860,7 @@ strings:
   "tooltip.pref_function_list_presets": "Включает или отключает предустановки, используемые для извлечения символов для списка функций. Выберите набор настроек, чтобы настроить типы видимых символов."
   "tooltip.pref_import_theme": "Импортирует тему из файла JSON и добавляет ее к доступным темам."
   "tooltip.pref_language": "Язык интерфейса. Изменение применяется немедленно."
-  "tooltip.pref_mermaid": "Включить рендеринг диаграммы русалки в русалке)"
+  "tooltip.pref_mermaid": "Включить рендеринг диаграмм Mermaid в блоках mermaid)"
   tooltip.pref_newline_eof: 'Adds a final blank line if the file does not already end with one.
 
     Required by many Unix tools and the POSIX standard.'
@@ -3091,7 +2975,7 @@ strings:
   "db_widget.update_failed": "Изменение не применено:\n{error}"
   "git.discard_confirm": "Отменить изменения в «{file}»?\nЭто невозможно отменить."
   "git.init_question": "Эта папка не является репозиторием Git.\nИнициализировать здесь?\n\n{folder}"
-  "msg.about_text": "ОксиПад {version}\nРасширенный текстовый редактор для Linux, FreeBSD и Windows.\n\nНа основе PyQt6 + QScintilla."
+  "msg.about_text": "OxiPad {version}\nРасширенный текстовый редактор для Linux, FreeBSD и Windows.\n\nНа основе PyQt6 + QScintilla."
   "msg.confirm_replace_files": "Найдено совпадений {count} в файлах {files}.\nЗаменить все? Файлы на диске будут изменены."
   "msg.export_pdf_empty": "PDF-файл выглядит пустым или не был создан:\n{path}"
   "msg.export_pdf_ok": "PDF успешно экспортирован:\n{path}"
@@ -3145,7 +3029,7 @@ strings:
   "preview.latex_compile_failed": "Компиляция LaTeX не удалась:\n{message}"
   "project_manager.open_error": "Не могу открыть проект:\n{error}"
   "project_manager.save_error": "Невозможно сохранить:\n{error}"
-  "regex_tester.syntax_reference": "ОСНОВНЫЕ ПЕРСОНАЖИ\n.       Любой символ (кроме \\n)\n\\d Цифра [0–9]\n\\D Нецифровой\n\\w Символ слова [a-zA-Z0-9_]\n\\W Символ, не являющийся словом\n\\s Пробелы\n\\S Без пробелов\n\\b Граница слова\n\\B Неграничный\n\nКВАНТОРЫ\n* 0 или более (жадный)\n+ 1 или более (жадный)\n?       0 или 1 (жадный)\n*?      0 или больше (ленивый)\n+?      1 или более (ленивый)\n{n} Ровно n раз\n{n,m} Между n и m раз\n\nЯКОРЯ\n^ Начало строки/строки\n$ Конец строки/строки\n\\A Начало строки\n\\Z Конец строки\n\nГРУППЫ\n(...) Группа захвата\n(?:...) Группа без захвата\n(?P<n>...) Именованная группа n\n(?=...) Позитивный прогноз\n(?!...) Отрицательный прогноз вперед\n(?<=...) Позитивный взгляд назад\n(?<!...) Отрицательный просмотр\n\nКЛАССЫ ПЕРСОНАЖЕЙ\n[abc] а, б или в\n[^abc] Не a, b или c\n[а-я] От А до Я\n[\\d\\w] Цифры и символы слов\n\nЗАМЕНА\n\\1, \\2 Захваченная группа по номеру\n\\g<n> Захваченная группа по имени n"
+  "regex_tester.syntax_reference": "ОСНОВНЫЕ СИМВОЛЫ\n.       Любой символ (кроме \\n)\n\\d Цифра [0-9]\n\\D Нецифровой\n\\w Символ слова [a-zA-Z0-9_]\n\\W Символ, не являющийся словом\n\\s Пробелы\n\\S Без пробелов\n\\b Граница слова\n\\B Не граница слова\n\nКВАНТОРЫ\n* 0 или более (жадный)\n+ 1 или более (жадный)\n?       0 или 1 (жадный)\n*?      0 или более (ленивый)\n+?      1 или более (ленивый)\n{n} Ровно n раз\n{n,m} Между n и m раз\n\nЯКОРЯ\n^ Начало строки/строки\n$ Конец строки/строки\n\\A Начало строки\n\\Z Конец строки\n\nГРУППЫ\n(...) Группа захвата\n(?:...) Группа без захвата\n(?P<n>...) Именованная группа n\n(?=...) Позитивный прогноз\n(?!...) Отрицательный прогноз вперед\n(?<=...) Позитивный взгляд назад\n(?<!...) Отрицательный просмотр\n\nКЛАССЫ СИМВОЛОВ\n[abc] a, b или c\n[^abc] Не a, b или c\n[a-z] От a до z\n[\\d\\w] Цифры и символы слов\n\nЗАМЕНА\n\\1, \\2 Захваченная группа по номеру\n\\g<n> Захваченная группа по имени n"
   "richtext.docx_lib_missing": "Установите htmldocx или python-docx для сохранения в формате DOCX:\npip установить htmldocx"
   "richtext.download_failed": "Загрузка Jodit не удалась:\n{exc}\n\nПроверьте подключение к Интернету."
   "richtext.format_warning_text": "Открытие файлов .doc, .docx и .odt может не сохранить исходное форматирование.\nСложные таблицы, стили, изображения и другие структуры могут быть изменены или потеряны.\nТо же самое касается и экономии."
@@ -3154,16 +3038,16 @@ strings:
   "spreadsheet.export_pdf_empty": "PDF кажется пустым или не созданным:\n{path}"
   "spreadsheet.export_pdf_ok": "PDF-файл экспортирован:\n{path}"
   "spreadsheet.func_abs_desc": "Абсолютное значение\nПример: =ABS(A1)"
-  "spreadsheet.func_avg_desc": "Среднее арифметическое значений\nПример: =СРЕДНЕЕ(B1:B5)"
+  "spreadsheet.func_avg_desc": "Среднее арифметическое значений\nПример: =AVERAGE(B1:B5)"
   "spreadsheet.func_concat_desc": "Объединение двух или более строк\nПример: =CONCAT(A1,\" \",B1)"
-  "spreadsheet.func_count_desc": "Подсчет ячеек с числовым значением\nПример: =СЧЁТ(A1:A50)"
-  "spreadsheet.func_left_desc": "Первые n символов слева\nПример: =ЛЕВО(A1,3)"
+  "spreadsheet.func_count_desc": "Подсчет ячеек с числовым значением\nПример: =COUNT(A1:A50)"
+  "spreadsheet.func_left_desc": "Первые n символов слева\nПример: =LEFT(A1,3)"
   "spreadsheet.func_len_desc": "Количество символов в строке\nПример: =LEN(A1)"
-  "spreadsheet.func_max_desc": "Максимальное значение в диапазоне\nПример: =МАКС(C1:C100)"
+  "spreadsheet.func_max_desc": "Максимальное значение в диапазоне\nПример: =MAX(C1:C100)"
   "spreadsheet.func_mid_desc": "Подстрока: n символов с начала позиции.\nПример: =MID(A1,2,5)"
-  "spreadsheet.func_min_desc": "Минимальное значение в диапазоне\nПример: =МИН(C1:C100)"
-  "spreadsheet.func_right_desc": "Последние n символов справа\nПример: =ВПРАВО(A1,4)"
-  "spreadsheet.func_sum_desc": "Суммировать все значения в диапазоне\nПример: =СУММ(A1:A10)"
+  "spreadsheet.func_min_desc": "Минимальное значение в диапазоне\nПример: =MIN(C1:C100)"
+  "spreadsheet.func_right_desc": "Последние n символов справа\nПример: =RIGHT(A1,4)"
+  "spreadsheet.func_sum_desc": "Суммировать все значения в диапазоне\nПример: =SUM(A1:A10)"
   "spreadsheet.multisheets_warning_xls": "Загрузился только первый лист: «{sheet}».\nПоддержка нескольких листов пока недоступна."
   "spreadsheet.multisheets_warning_xlsx": "Был загружен только активный лист: «{sheet}».\nПоддержка нескольких листов пока недоступна."
   "spreadsheet.tooltip_fx": "Вставить функцию…\nПоказывает список доступных функций"
@@ -3187,8 +3071,8 @@ strings:
   "tooltip.ai_provider": "Выберите службу AI, которую хотите использовать.\nКаждому провайдеру требуется собственный ключ API (кроме Ollama, который работает локально)."
   "tooltip.ai_refactor": "Просит ИИ переписать код, улучшая его.\nчитаемость и структура без изменения поведения."
   "tooltip.ai_send": "Отправьте сообщение ИИ и дождитесь ответа.\nЯрлык: Ctrl+Enter из поля ввода."
-  "tooltip.ai_settings": "Откройте настройки для настройки ключей API.\nКаждому провайдеру (Anthropic, OpenAI, Gemini) требуется отдельный ключ.\nОлламе не нужен ключ."
-  "tooltip.ai_thinking": "Включите расширенное мышление Клода (мышление Опуса 4.7 и Сонета 4.5).\n\nЕсли эта опция включена, модель «думает», прежде чем ответить:\nон анализирует проблему с разных точек зрения и дает более точные ответы\nдля математики, логики, сложного кода и планирования.\n\nНедостаток: используется гораздо больше токенов, и ответ приходит медленнее."
+  "tooltip.ai_settings": "Откройте настройки для настройки ключей API.\nКаждому провайдеру (Anthropic, OpenAI, Gemini) требуется отдельный ключ.\nOllama не нужен ключ."
+  "tooltip.ai_thinking": "Включите расширенное мышление Claude (Opus 4.7 и Sonnet 4.5-thinking).\n\nЕсли эта опция включена, модель «думает», прежде чем ответить:\nон анализирует проблему с разных точек зрения и дает более точные ответы\nдля математики, логики, сложного кода и планирования.\n\nНедостаток: используется гораздо больше токенов, и ответ приходит медленнее."
   "tooltip.build_profile_label": "Профиль выбирается автоматически в зависимости от типа файла.\nВы можете переопределить его с помощью комбинации справа."
   "tooltip.build_set_active": "Принудительно сделать этот профиль активным для текущего файла,\nнезависимо от его расширения."
   "tooltip.find_edit": "Поле поиска. Введите текст, который нужно найти.\nРегулярные выражения поддерживаются, если эта опция включена."

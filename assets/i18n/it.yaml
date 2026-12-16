@@ -468,7 +468,7 @@ strings:
   character_panel.cat_currency: Simboli valuta
   character_panel.cat_cyrillic: Cirillico
   character_panel.cat_diacritics: Diacritici
-  character_panel.cat_dingbats: Dingbats
+  "character_panel.cat_dingbats": "Dingbats"
   character_panel.cat_emoji: Emoji comuni
   character_panel.cat_emoji_people: Emoji viso/persone
   character_panel.cat_greek: Greco e Copto
@@ -3074,3 +3074,13 @@ strings:
   oxipad.tooltip.preview_refresh: Aggiorna l'anteprima ricaricando il PDF
   oxipad.tooltip.preview_compile: Compila il documento LaTeX corrente
   oxipad.tooltip.latex_ref_check: Elenca riferimenti e citazioni non definiti, label duplicate o inutilizzate
+  "compare.btn_compare": "Confronta"
+  "compare.btn_next": "Successivo"
+  "compare.btn_prev": "Precedente"
+  "compare.file_a_label": "File A (Sinistra / Originale)"
+  "compare.select_file_dialog": "Seleziona file"
+  "compare.title": "Confronta"
+  "file_browser.choose_folder": "Scegli cartella"
+  "file_browser.delete_error": "Errore di eliminazione"
+  "file_browser.rename_error": "Errore di rinomina"
+  "file_browser.reveal_in_fm": "Mostra nel gestore file"

@@ -61,8 +61,8 @@ strings:
   "action.context_ai_ask_sel": "询问选择"
   "action.context_help": "上下文帮助"
   "action.convert_table": "转换为表格"
-  "action.convert_table_md": "降价"
-  "action.convert_table_tex": "乳胶板状"
+  "action.convert_table_md": "Markdown"
+  "action.convert_table_tex": "LaTeX tabularx"
   action.copy: 复制
   "action.copy_filename": "复制文件名"
   "action.copy_path": "复制文件路径"
@@ -196,8 +196,8 @@ strings:
   "action.prev_bookmark": "上一个书签"
   "action.preview_export_html": "将预览导出为 HTML..."
   "action.preview_html": "HTML 预览"
-  "action.preview_latex": "乳胶结构"
-  "action.preview_md": "降价预览"
+  "action.preview_latex": "LaTeX 结构"
+  "action.preview_md": "Markdown 预览"
   "action.preview_toggle": "显示/隐藏预览"
   "action.print": "打印..."
   action.print_preview: 打印预览
@@ -468,7 +468,7 @@ strings:
   "character_panel.cat_currency": "货币符号"
   "character_panel.cat_cyrillic": "西里尔"
   "character_panel.cat_diacritics": "变音符号"
-  "character_panel.cat_dingbats": "标志"
+  "character_panel.cat_dingbats": "Dingbats"
   "character_panel.cat_emoji": "常见表情符号"
   "character_panel.cat_emoji_people": "脸部/人物表情符号"
   "character_panel.cat_greek": "希腊语和科普特语"
@@ -536,16 +536,16 @@ strings:
   "column_stats.title_copied": "📊 列统计（复制）"
   "column_stats.whole_doc": "整个文档"
   "command_palette.placeholder": "搜索命令..."
-  compare.btn_apply: ✅ Applica modifiche e Chiudi
+  "compare.btn_apply": "✅ 应用更改并关闭"
   compare.btn_close: 关闭
   "compare.btn_compare": "比较"
-  compare.btn_copy_left: ⬅ Copia a Sinistra
-  compare.btn_copy_right: Copia a Destra ⮕
+  "compare.btn_copy_left": "⬅ 复制到左侧"
+  "compare.btn_copy_right": "复制到右侧 ⮕"
   "compare.btn_next": "下一个"
   "compare.btn_prev": "上一篇"
-  compare.diffs_found: 'Differenze trovate: {n}'
+  "compare.diffs_found": "找到差异：{n}"
   "compare.file_a_label": "文件A（左/原）"
-  compare.grp_file_b: File B (Destra / Modificato)
+  "compare.grp_file_b": "文件 B（右侧 / 已修改）"
   "compare.select_file_dialog": "选择文件"
   "compare.title": "比较"
   "customize_toolbar.btn_down": "向下"
@@ -561,9 +561,7 @@ strings:
   "db.conn_name": "连接名称："
   "db.connect": "连接"
   "db.connect_dialog_title": "新连接"
-  db.connect_error: 'Connection error:
-
-    {error}'
+  "db.connect_error": "连接错误：\n{error}"
   "db.database": "数据库："
   "db.db_type": "类型："
   db.delete: 删除
@@ -646,7 +644,7 @@ strings:
   "dock.diagnostics": "诊断"
   "dock.file_browser": "文件浏览器"
   "dock.json_xml": "JSON/XML 结构"
-  "dock.latex_references": "乳胶参考"
+  "dock.latex_references": "LaTeX 引用"
   "dock.log": "日志"
   dock.minimap: 小地图
   "dock.projects": "项目"
@@ -658,23 +656,21 @@ strings:
   "file_browser.act_rename": "重命名..."
   "file_browser.act_set_root": "设置为根文件夹"
   "file_browser.choose_folder": "选择文件夹"
-  file_browser.delete_confirm: 'Eliminare {kind} ''{name}''?
-
-    L''operazione non è reversibile.'
+  "file_browser.delete_confirm": "删除 {kind} '{name}'？\n此操作无法撤销。"
   "file_browser.delete_confirm_title": "确认删除"
-  "file_browser.delete_error": "删除错误"
+  "file_browser.delete_error": "删除时出错"
   "file_browser.delete_file_confirm": "将文件“{name}”移至垃圾箱？"
   "file_browser.delete_folder_confirm": "将文件夹“{name}”及其所有内容移至垃圾箱？"
   "file_browser.delete_permanently": "垃圾箱不可用。这将永久删除所选项目。"
   "file_browser.delete_to_trash": "它可以从垃圾箱中恢复。"
-  file_browser.error_title: Errore
+  "file_browser.error_title": "错误"
   "file_browser.file_exists_error": "文件“{name}”已存在。"
   "file_browser.folder_exists_error": "文件夹“{name}”已存在。"
   "file_browser.new_file_prompt": "文件名："
   "file_browser.new_file_title": "新文件"
   "file_browser.new_folder_prompt": "文件夹名称："
   "file_browser.new_folder_title": "新建文件夹"
-  "file_browser.rename_error": "重命名错误"
+  "file_browser.rename_error": "重命名时出错"
   "file_browser.rename_prompt": "新名称："
   "file_browser.rename_title": "重命名"
   "file_browser.reveal_in_fm": "在文件管理器中显示"
@@ -930,7 +926,7 @@ strings:
   latex_menu.ref_prev: 插入对上一标签的引用
   "latex_menu.sectioning": "切片"
   "latex_menu.table_envs": "表环境"
-  "latex_menu.title": "乳胶"
+  "latex_menu.title": "LaTeX"
   latex_menu.toggle_math: 切换数学定界符
   "latex_menu.vspace": "垂直间距"
   "latex_menu.wrap_label": "环境"
@@ -949,7 +945,7 @@ strings:
   "latex_wizard.btn_gen_formula": "生成公式代码"
   "latex_wizard.btn_gen_table": "生成表代码"
   "latex_wizard.btn_insert": "在编辑器中插入"
-  "latex_wizard.chk_booktabs": "使用书签（\\toprule、\\midrule、\\bottomrule）"
+  "latex_wizard.chk_booktabs": "使用 booktabs（\\toprule、\\midrule、\\bottomrule）"
   "latex_wizard.default_col_header": "{n} 上校"
   "latex_wizard.formula_align_nonum": "对齐*（多行未编号）"
   "latex_wizard.formula_align_num": "对齐（多行编号）"
@@ -962,7 +958,7 @@ strings:
   "latex_wizard.label_caption": "标题："
   "latex_wizard.label_col_align": "列对齐："
   "latex_wizard.label_cols": "栏目："
-  "latex_wizard.label_formula": "乳胶配方："
+  "latex_wizard.label_formula": "LaTeX 公式："
   "latex_wizard.label_label": "标签："
   "latex_wizard.label_position": "位置："
   "latex_wizard.label_quick_symbols": "快速符号："
@@ -1128,7 +1124,7 @@ strings:
     Configure one in Preferences → Build.'
   "msg.no_updates": "OxiPad 是最新的。"
   "msg.occurrences_n": "✓ {count} 出现"
-  "msg.ollama_unreachable": "⚠ 无法联系到olama"
+  "msg.ollama_unreachable": "⚠ 无法连接 Ollama"
   "msg.pandoc_not_found": "未找到潘多克。安装它以启用文档转换。"
   "msg.plugin_disabled": "插件“{name}”已禁用。"
   msg.plugin_load_error: 'Error loading plugin "{name}":
@@ -1205,25 +1201,25 @@ strings:
   "number_converter.placeholder_hex": "例如FF"
   "number_converter.placeholder_oct": "例如第377章"
   "number_converter.title": "数字转换器"
-  "oxipad.label.0": "% !BIB 程序 = biber"
-  "oxipad.label.1": "% !BIB 程序 = bibtex"
+  "oxipad.label.0": "% !BIB program = biber"
+  "oxipad.label.1": "% !BIB program = bibtex"
   "oxipad.label.10": "% !arara: lualatex"
   "oxipad.label.100": "插入 Markdown 维基链接..."
   "oxipad.label.101": "停止构建"
   "oxipad.label.102": "JSON"
-  "oxipad.label.103": "爪哇"
+  "oxipad.label.103": "Java"
   "oxipad.label.104": "JavaScript"
-  "oxipad.label.105": "朱莉娅"
+  "oxipad.label.105": "Julia"
   "oxipad.label.106": "KOI8-R"
-  "oxipad.label.107": "科特林"
+  "oxipad.label.107": "Kotlin"
   "oxipad.label.108": "低频（Unix）"
-  "oxipad.label.109": "乳胶（文章）"
+  "oxipad.label.109": "LaTeX (article)"
   "oxipad.label.11": "% !arara: pdflatex"
-  "oxipad.label.110": "LaTeX（投影仪）"
-  "oxipad.label.111": "乳胶（报告）"
+  "oxipad.label.110": "LaTeX (beamer)"
+  "oxipad.label.111": "LaTeX (report)"
   "oxipad.label.112": "缩进宽度..."
-  "oxipad.label.113": "卢阿"
-  "oxipad.label.114": "生成文件"
+  "oxipad.label.113": "Lua"
+  "oxipad.label.114": "Makefile"
   "oxipad.label.115": "折叠边距"
   "oxipad.label.116": "草稿模式（无 PDF）"
   "oxipad.label.117": "打字机模式"
@@ -1257,14 +1253,14 @@ strings:
   "oxipad.label.142": "全球参考"
   "oxipad.label.143": "删除每第 N 行..."
   "oxipad.label.144": "删除所有书签"
-  "oxipad.label.145": "红宝石"
+  "oxipad.label.145": "Ruby"
   "oxipad.label.146": "旋转拆分视图"
-  "oxipad.label.147": "锈"
+  "oxipad.label.147": "Rust"
   "oxipad.label.148": "SQL"
   "oxipad.label.149": "另存为..."
   "oxipad.label.15": "@incollection"
   "oxipad.label.150": "保存宏..."
-  "oxipad.label.151": "斯卡拉"
+  "oxipad.label.151": "Scala"
   "oxipad.label.152": "选择引用..."
   "oxipad.label.153": "上一个书签"
   "oxipad.label.154": "下一个书签"
@@ -1278,7 +1274,7 @@ strings:
   "oxipad.label.161": "空格 → 制表符（缩进）"
   "oxipad.label.162": "打印…"
   "oxipad.label.163": "栏目统计"
-  "oxipad.label.164": "迅速"
+  "oxipad.label.164": "Swift"
   "oxipad.label.165": "TOML"
   "oxipad.label.166": "标签尺寸（标签）"
   "oxipad.label.167": "快表…"
@@ -1289,8 +1285,8 @@ strings:
   "oxipad.label.171": "纯文本（无语法）"
   "oxipad.label.172": "查找参考资料"
   "oxipad.label.173": "寻找…"
-  "oxipad.label.174": "打字稿"
-  "oxipad.label.175": "UTF-16 是"
+  "oxipad.label.174": "TypeScript"
+  "oxipad.label.175": "UTF-16 BE"
   "oxipad.label.176": "UTF-16 LE"
   "oxipad.label.177": "UTF-8"
   "oxipad.label.178": "UTF-8 BOM"
@@ -1314,12 +1310,12 @@ strings:
   "oxipad.label.194": "\\:  （中空格）"
   "oxipad.label.195": "\\;  （粗空格）"
   "oxipad.label.196": "\\={} — 长音符（ā ē）"
-  "oxipad.label.197": "__氧化0__"
+  "oxipad.label.197": "\\Huge"
   "oxipad.label.198": "\\H{} — 双锐音符（ő）"
-  "oxipad.label.199": "__氧化0__"
-  "oxipad.label.2": "% !TEX 编码 = UTF-8"
+  "oxipad.label.199": "\\LARGE"
+  "oxipad.label.2": "% !TEX encoding = UTF-8"
   "oxipad.label.20": "@未发布"
-  "oxipad.label.200": "__氧化0__"
+  "oxipad.label.200": "\\Large"
   "oxipad.label.201": "\\\\ （换行）"
   "oxipad.label.202": "\\\\[] （带间距的换行）"
   "oxipad.label.203": "\\^{} — 抑扬符（â ê）"
@@ -1340,7 +1336,7 @@ strings:
   "oxipad.label.217": "\\begin{flushleft}"
   "oxipad.label.218": "\\begin{flushright}"
   "oxipad.label.219": "\\begin{itemize}"
-  "oxipad.label.22": "ASCII码"
+  "oxipad.label.22": "ASCII"
   "oxipad.label.220": "\\begin{longtable}"
   "oxipad.label.221": "\\begin{minipage}"
   "oxipad.label.222": "\\begin{quotation}"
@@ -1356,84 +1352,84 @@ strings:
   "oxipad.label.231": "\\begin{xltabular}"
   "oxipad.label.232": "\\bibliographystyle{}"
   "oxipad.label.233": "\\bibliography{}"
-  "oxipad.label.234": "__氧化0__"
+  "oxipad.label.234": "\\bigskip"
   "oxipad.label.235": "\\b{} — 下横线（ḇ）"
   "oxipad.label.236": "\\chapter*{}"
   "oxipad.label.237": "\\chapter{}"
   "oxipad.label.238": "\\cite[]{}"
   "oxipad.label.239": "\\cite{}"
   "oxipad.label.24": "预览（PDF/Markdown）"
-  "oxipad.label.240": "__氧化0__"
-  "oxipad.label.241": "__氧化0__"
+  "oxipad.label.240": "\\cleardoublepage"
+  "oxipad.label.241": "\\clearpage"
   "oxipad.label.242": "\\comment{}"
   "oxipad.label.243": "\\c{} — 软音符（ç）"
   "oxipad.label.244": "\\date{}"
   "oxipad.label.245": "\\deleted{}"
-  "oxipad.label.246": "__氧化0__"
-  "oxipad.label.247": "__氧化0__"
-  "oxipad.label.248": "\\d{} — punto sotto (ạ)"
+  "oxipad.label.246": "\\documentclass"
+  "oxipad.label.247": "\\dotfill"
+  "oxipad.label.248": "\\d{} — 下方点 (ạ)"
   "oxipad.label.249": "\\emph{}"
   "oxipad.label.25": "小地图悬停预览"
   "oxipad.label.250": "\\endnote{}"
-  "oxipad.label.251": "__氧化0__"
+  "oxipad.label.251": "\\enspace"
   "oxipad.label.252": "\\eqref{}"
   "oxipad.label.253": "\\fbox{}"
-  "oxipad.label.254": "__氧化0__"
+  "oxipad.label.254": "\\footnotesize"
   "oxipad.label.255": "\\footnote{}"
   "oxipad.label.256": "\\framebox[]{}"
-  "oxipad.label.257": "__氧化0__"
-  "oxipad.label.258": "__氧化0__"
+  "oxipad.label.257": "\\hfill"
+  "oxipad.label.258": "\\hrulefill"
   "oxipad.label.259": "\\hspace*{}"
   "oxipad.label.26": "打开最近的文件..."
   "oxipad.label.260": "\\hspace{}"
-  "oxipad.label.261": "__氧化0__"
+  "oxipad.label.261": "\\huge"
   "oxipad.label.262": "\\includeonly{}"
   "oxipad.label.263": "\\include{}"
-  "oxipad.label.264": "__氧化0__"
+  "oxipad.label.264": "\\indent"
   "oxipad.label.265": "\\input{}"
-  "oxipad.label.266": "__氧化0__"
+  "oxipad.label.266": "\\item"
   "oxipad.label.267": "\\item[]"
   "oxipad.label.268": "\\label{}"
-  "oxipad.label.269": "__氧化0__"
+  "oxipad.label.269": "\\large"
   "oxipad.label.27": "打开…"
   "oxipad.label.270": "\\makebox[]{}"
-  "oxipad.label.271": "__氧化0__"
-  "oxipad.label.272": "__氧化0__"
-  "oxipad.label.273": "__氧化0__"
-  "oxipad.label.274": "__氧化0__"
+  "oxipad.label.271": "\\makeglossaries"
+  "oxipad.label.272": "\\makeindex"
+  "oxipad.label.273": "\\makenomenclature"
+  "oxipad.label.274": "\\maketitle"
   "oxipad.label.275": "\\mbox{}"
-  "oxipad.label.276": "__氧化0__"
-  "oxipad.label.277": "__氧化0__"
-  "oxipad.label.278": "__氧化0__"
+  "oxipad.label.276": "\\medskip"
+  "oxipad.label.277": "\\newline"
+  "oxipad.label.278": "\\newpage"
   "oxipad.label.279": "\\nocite{}"
   "oxipad.label.28": "表格/方程/环境向导..."
-  "oxipad.label.280": "__氧化0__"
-  "oxipad.label.281": "__氧化0__"
+  "oxipad.label.280": "\\noindent"
+  "oxipad.label.281": "\\normalsize"
   "oxipad.label.282": "\\pageref{}"
   "oxipad.label.283": "\\paragraph{}"
   "oxipad.label.284": "\\parbox{}{}"
   "oxipad.label.285": "\\part*{}"
   "oxipad.label.286": "\\part{}"
-  "oxipad.label.287": "__氧化0__"
-  "oxipad.label.288": "__氧化0__"
+  "oxipad.label.287": "\\qquad"
+  "oxipad.label.288": "\\quad"
   "oxipad.label.289": "\\raisebox{}{}"
   "oxipad.label.29": "切换书签"
   "oxipad.label.290": "\\ref{}"
   "oxipad.label.291": "\\replaced{}{}"
   "oxipad.label.292": "\\rule{}{}"
-  "oxipad.label.293": "__氧化0__"
+  "oxipad.label.293": "\\scriptsize"
   "oxipad.label.294": "\\section*{}"
   "oxipad.label.295": "\\section{}"
-  "oxipad.label.296": "__氧化0__"
-  "oxipad.label.297": "__氧化0__"
+  "oxipad.label.296": "\\small"
+  "oxipad.label.297": "\\smallskip"
   "oxipad.label.298": "\\subparagraph{}"
   "oxipad.label.299": "\\subsection*{}"
-  "oxipad.label.3": "% !TEX 程序 = lualatex"
-  "oxipad.label.30": "Attività (Markdown)"
+  "oxipad.label.3": "% !TEX program = lualatex"
+  "oxipad.label.30": "任务 (Markdown)"
   "oxipad.label.300": "\\subsection{}"
   "oxipad.label.301": "\\subsubsection*{}"
   "oxipad.label.302": "\\subsubsection{}"
-  "oxipad.label.303": "__氧化0__"
+  "oxipad.label.303": "\\tableofcontents"
   "oxipad.label.304": "\\textbf{}"
   "oxipad.label.305": "\\textit{}"
   "oxipad.label.306": "\\textnormal{}"
@@ -1443,50 +1439,50 @@ strings:
   "oxipad.label.31": "增加缩进"
   "oxipad.label.310": "\\textsl{}"
   "oxipad.label.311": "\\texttt{}"
-  "oxipad.label.312": "__氧化0__"
+  "oxipad.label.312": "\\tiny"
   "oxipad.label.313": "\\title{}"
   "oxipad.label.314": "\\underline{}"
-  "oxipad.label.315": "\\usepackage[最终]{changes}"
+  "oxipad.label.315": "\\usepackage[final]{changes}"
   "oxipad.label.316": "\\usepackage{}"
   "oxipad.label.317": "\\u{} — 短音符（ă ĕ）"
-  "oxipad.label.318": "__氧化0__"
+  "oxipad.label.318": "\\vfill"
   "oxipad.label.319": "\\vspace*{}"
   "oxipad.label.32": "放大"
   "oxipad.label.320": "\\vspace{}"
   "oxipad.label.321": "\\v{} — 抑扬倒折符（č š）"
   "oxipad.label.322": "\\~{} — 波浪符（ã ñ）"
-  "oxipad.label.323": "对齐"
-  "oxipad.label.324": "中心"
-  "oxipad.label.325": "枚举"
-  "oxipad.label.326": "方程"
-  "oxipad.label.327": "数字"
+  "oxipad.label.323": "align"
+  "oxipad.label.324": "center"
+  "oxipad.label.325": "enumerate"
+  "oxipad.label.326": "equation"
+  "oxipad.label.327": "figure"
   "oxipad.label.328": "大小写反转"
-  "oxipad.label.329": "逐项列出"
+  "oxipad.label.329": "itemize"
   "oxipad.label.33": "自动清理过期辅助文件并重试"
-  "oxipad.label.330": "引用"
-  "oxipad.label.331": "桌子"
-  "oxipad.label.332": "逐字"
+  "oxipad.label.330": "quote"
+  "oxipad.label.331": "table"
+  "oxipad.label.332": "verbatim"
   "oxipad.label.34": "自动的"
   "oxipad.label.35": "包裹在环境中…"
   "oxipad.label.36": "LaTeX/Markdown 工具栏"
-  "oxipad.label.37": "重击"
+  "oxipad.label.37": "Bash"
   "oxipad.label.38": "BibTeX 向导..."
-  "oxipad.label.39": "大五"
-  "oxipad.label.4": "% !TEX 程序 = pdflatex"
+  "oxipad.label.39": "Big5"
+  "oxipad.label.4": "% !TEX program = pdflatex"
   "oxipad.label.40": "C#"
   "oxipad.label.41": "C++"
   "oxipad.label.42": "C/C++"
   "oxipad.label.43": "CMake"
-  "oxipad.label.44": "CR（苹果机）"
-  "oxipad.label.45": "回车换行（Windows）"
+  "oxipad.label.44": "CR (Mac)"
+  "oxipad.label.45": "CRLF (Windows)"
   "oxipad.label.46": "CSS"
   "oxipad.label.47": "加载宏..."
   "oxipad.label.48": "在打开的文档中搜索..."
   "oxipad.label.49": "全部关闭"
-  "oxipad.label.5": "% !TEX 程序 = 构造"
+  "oxipad.label.5": "% !TEX program = tectonic"
   "oxipad.label.50": "关闭分割视图"
   "oxipad.label.51": "自动关闭括号/引号"
-  "oxipad.label.52": "ChkTeX / lacheck / Latexindent / tex-fmt ..."
+  "oxipad.label.52": "ChkTeX / lacheck / latexindent / tex-fmt…"
   "oxipad.label.53": "评论行"
   "oxipad.label.54": "评论/取消评论"
   "oxipad.label.55": "项目文件更改时构建"
@@ -1494,21 +1490,21 @@ strings:
   "oxipad.label.57": "比较文件..."
   "oxipad.label.58": "保留.synctex.gz"
   "oxipad.label.59": "检查更新..."
-  "oxipad.label.6": "% !TEX 程序 = xelatex"
+  "oxipad.label.6": "% !TEX program = xelatex"
   "oxipad.label.60": "拼写检查"
   "oxipad.label.61": "数字转换器..."
   "oxipad.label.62": "复制文件名"
   "oxipad.label.63": "复制文件路径"
-  "oxipad.label.64": "镖"
+  "oxipad.label.64": "Dart"
   "oxipad.label.65": "项目仪表板..."
   "oxipad.label.66": "降级部分"
   "oxipad.label.67": "取消注释行"
   "oxipad.label.68": "LSP诊断"
   "oxipad.label.69": "差异"
-  "oxipad.label.7": "% !TEX 根 ="
+  "oxipad.label.7": "% !TEX root ="
   "oxipad.label.70": "栏目编辑..."
   "oxipad.label.71": "快捷方式编辑器..."
-  "oxipad.label.72": "灵丹妙药"
+  "oxipad.label.72": "Elixir"
   "oxipad.label.73": "英语"
   "oxipad.label.74": "运行宏 N 次..."
   "oxipad.label.75": "运行 makeglossaries"
@@ -1516,18 +1512,18 @@ strings:
   "oxipad.label.77": "运行Nomencl"
   "oxipad.label.78": "自动运行辅助工具"
   "oxipad.label.79": "停止宏录制"
-  "oxipad.label.8": "% !TEX 拼写检查 = en_US"
-  "oxipad.label.80": "最近的文件» è dinamico"
+  "oxipad.label.8": "% !TEX spellcheck = en_US"
+  "oxipad.label.80": "最近的文件» 是动态的"
   "oxipad.label.81": "词频..."
   "oxipad.label.82": "GB2312"
   "oxipad.label.83": "GBK"
   "oxipad.label.84": "逐行 Git blame"
   "oxipad.label.85": "去"
-  "oxipad.label.86": "超文本标记语言"
-  "oxipad.label.87": "哈斯克尔"
+  "oxipad.label.86": "HTML"
+  "oxipad.label.87": "Haskell"
   "oxipad.label.88": "INI"
-  "oxipad.label.89": "ISO-8859-1（Latin-1）"
-  "oxipad.label.9": "% !TEX 拼写检查 = it_IT"
+  "oxipad.label.89": "ISO-8859-1 (Latin-1)"
+  "oxipad.label.9": "% !TEX spellcheck = it_IT"
   "oxipad.label.90": "ISO-8859-15"
   "oxipad.label.91": "导入 BibTeX 文件..."
   "oxipad.label.92": "页面设置..."
@@ -1859,9 +1855,7 @@ strings:
   "plugin.ftp_browser.ctx_rename": "重命名"
   "plugin.ftp_browser.delete_dialog_msg": "从服务器删除“{name}”？"
   plugin.ftp_browser.delete_dialog_title: 删除
-  plugin.ftp_browser.delete_failed: 'Delete failed:
-
-    {error}'
+  "plugin.ftp_browser.delete_failed": "删除失败：\n{error}"
   "plugin.ftp_browser.delete_profile_msg": "删除个人资料“{name}”？"
   "plugin.ftp_browser.delete_profile_title": "删除个人资料"
   "plugin.ftp_browser.description": "FTP/SFTP 导航和文件传输面板；交互式 SSH 终端； SMB 安装助手。"
@@ -1877,7 +1871,7 @@ strings:
   "plugin.ftp_browser.label_profile_name": "个人资料名称："
   "plugin.ftp_browser.label_protocol": "协议："
   "plugin.ftp_browser.label_remote_dir": "远程目录："
-  "plugin.ftp_browser.label_smb_share": "中小企业分享："
+  "plugin.ftp_browser.label_smb_share": "SMB 共享："
   "plugin.ftp_browser.label_user": "用户："
   "plugin.ftp_browser.menu": "FTP/SFTP/SMB 浏览器"
   "plugin.ftp_browser.mkdir_dialog_label": "姓名："
@@ -1899,9 +1893,7 @@ strings:
   "plugin.ftp_browser.profile_dialog_title": "连接配置文件"
   "plugin.ftp_browser.rename_dialog_label": "新名称："
   "plugin.ftp_browser.rename_dialog_title": "重命名"
-  plugin.ftp_browser.rename_failed: 'Rename failed:
-
-    {error}'
+  "plugin.ftp_browser.rename_failed": "重命名失败：\n{error}"
   "plugin.ftp_browser.select_profile": "请选择一个个人资料。"
   plugin.ftp_browser.sftp_missing: 'paramiko is not installed.
 
@@ -1912,7 +1904,7 @@ strings:
 
 
     You can open files directly from that location.'
-  "plugin.ftp_browser.smb_already_mounted_title": "中小企业"
+  "plugin.ftp_browser.smb_already_mounted_title": "SMB"
   plugin.ftp_browser.smb_cifs_missing: 'mount.cifs not found.
 
     Install: sudo apt install cifs-utils'
@@ -1947,9 +1939,7 @@ strings:
   "plugin.ftp_browser.status_connecting": "正在连接到 {host}..."
   "plugin.ftp_browser.status_disconnected": "已断开连接"
   "plugin.ftp_browser.status_download_error": "下载错误"
-  plugin.ftp_browser.status_download_failed: 'Download failed:
-
-    {error}'
+  "plugin.ftp_browser.status_download_failed": "下载失败：\n{error}"
   "plugin.ftp_browser.status_download_ok": "✓ 打开：{path}"
   "plugin.ftp_browser.status_downloading": "正在下载 {path}..."
   "plugin.ftp_browser.status_file_created": "✓ 创建：{path}"
@@ -2087,7 +2077,7 @@ strings:
 
     When active: ''Foo'' and ''foo'' are treated as different words.'
   "plugin.search_results.search_doc_placeholder": "🔍 在打开的文档中搜索..."
-  "plugin.search_results.search_doc_tooltip": "输入要在当前打开的文档中搜索的文本。\n\n在文本模式下，搜索是智能的（与/非）：\n  jira prob → 包含两个单词 (AND) 的行\n  jira -prob → 包含“jira”但不包含“prob”的行（-word 或 !word = NOT）\n  java 错误 null → 包含所有 3 个单词的行\n\n注意：切换到 .* 模式来搜索“-v”或“!important”等文字\n\n其他模式（下拉菜单）：\n• .* — Python 正则表达式（例如 \\bfoo\\b、[A-Z]+、foo.*bar）\n• %LIKE% — SQL LIKE 语法（% = 任意序列，_ = 一个字符；例如 %foo%）\n\n选项：\n• Aa — 区分大小写\n• \\b — 仅整个单词\n\n按 Enter 或“搜索”按钮开始。"
+  "plugin.search_results.search_doc_tooltip": "输入要在当前打开的文档中搜索的文本。\n\n在文本模式下，搜索是智能的（与/非）：\n  jira prob → 包含两个单词 (AND) 的行\n  jira -prob → 包含“jira”但不包含“prob”的行（-word 或 !word = NOT）\n  java error null → 包含所有 3 个单词的行\n\n注意：切换到 .* 模式来搜索“-v”或“!important”等文字\n\n其他模式（下拉菜单）：\n• .* — Python 正则表达式（例如 \\bfoo\\b、[A-Z]+、foo.*bar）\n• %LIKE% — SQL LIKE 语法（% = 任意序列，_ = 一个字符；例如 %foo%）\n\n选项：\n• Aa — 区分大小写\n• \\b — 仅整个单词\n\n按 Enter 或“搜索”按钮开始。"
   "plugin.search_results.search_files_browse_title": "选择搜索目录"
   "plugin.search_results.search_files_browse_tooltip": "浏览目录"
   "plugin.search_results.search_files_glob_placeholder": "*.py"
@@ -2111,7 +2101,7 @@ strings:
   "plugin.search_results.search_mode_tooltip": "文档中的搜索方式：\n• 文本 — 智能多词搜索：\n   空格 = AND（所有单词必须存在）\n   -word 或 !word = NOT（单词不得出现）\n   例如： 'jira prob' → 带有 jira AND prob 的行\n   例如： 'jira -prob' → 包含 jira 但不是 prob 的行\n   （使用 .* 模式搜索“-v”或“!important”等文字）\n• .* — Python 正则表达式\n   例如： \\bdef\\s+\\w+ 查找所有函数定义\n• %LIKE% — SQL LIKE 语法\n   % = 任意字符序列\n   _ = 恰好一个字符\n   例如：%Error% 查找包含“Error”的所有内容"
   "plugin.search_results.search_placeholder": "🔍 在结果中搜索..."
   "plugin.search_results.search_regex_tooltip": "使用正则表达式搜索（Python 正则表达式）"
-  "plugin.search_results.search_whole_word": "__氧化0__"
+  "plugin.search_results.search_whole_word": "\\b"
   plugin.search_results.search_whole_word_tooltip: 'Search whole words only (word boundary).
 
     Ex: ''foo'' does not match ''foobar'' or ''barfoo'', only ''foo'' as a standalone word.'
@@ -2135,7 +2125,7 @@ strings:
     Specify a base directory, an optional glob pattern and the options.'
   "plugin.search_results.shortcut": "Ctrl+Alt+F"
   "plugin.search_results.summary": "🔍 \"{query}\" — {total} 出现 {s} 在 {n_files} 文件 {fs} 中"
-  "plugin.search_results.summary_single": "🔍 \"{query}\" — {total} 在 {n_files} 文件中出现"
+  "plugin.search_results.summary_single": "🔍 \"{query}\" — 1 个文件中出现 1 次"
   plugin.spreadsheet.csv_open_cancel: 撤销
   "plugin.spreadsheet.csv_open_plugin": "使用电子表格插件"
   "plugin.spreadsheet.csv_open_prompt": "您想如何打开《{name}》？"
@@ -2244,8 +2234,8 @@ strings:
   "pref.fl.kinds_group": "可见模式"
   "pref.fl.latex_chapter": "章"
   "pref.fl.latex_chapter_star": "章节*"
-  "pref.fl.latex_command": "__氧化0__"
-  "pref.fl.latex_environment": "__氧化0__"
+  "pref.fl.latex_command": "\\newcommand"
+  "pref.fl.latex_environment": "\\newenvironment"
   "pref.fl.latex_group": "LaTeX — 可见项目"
   "pref.fl.latex_part": "部分"
   "pref.fl.latex_part_star": "部分 *"
@@ -2264,7 +2254,7 @@ strings:
   "pref.preview.delay": "更新延迟："
   "pref.preview.enabled": "启用侧面预览面板"
   "pref.preview.general": "预览面板"
-  "pref.preview.mermaid": "美人鱼图渲染（```美人鱼）"
+  "pref.preview.mermaid": "Mermaid 图渲染（```mermaid）"
   "pref.preview.sync": "光标 ↔ 预览同步"
   "pref.restore_session": "启动时恢复会话"
   "pref.section_advanced": "先进的"
@@ -2351,9 +2341,7 @@ strings:
 
     {error}'
   "project_manager.open_title": "打开项目"
-  project_manager.save_error: 'Cannot save:
-
-    {error}'
+  "project_manager.save_error": "无法保存：\n{error}"
   "project_manager.save_title": "保存项目"
   "project_manager.save_unsaved_msg": "该项目有未保存的更改。节省？"
   "project_manager.save_unsaved_title": "保存项目"
@@ -2386,88 +2374,7 @@ strings:
   "regex_tester.placeholder_regex": "例如(\\w+)\\s+(\\d+)"
   "regex_tester.placeholder_replace": "例如\\1 - \\2 或 \\g<名称>"
   "regex_tester.placeholder_test": "将文本粘贴到此处以测试正则表达式..."
-  regex_tester.syntax_reference: 'BASIC CHARACTERS
-
-    .       Any character (except \n)
-
-    \d      Digit [0-9]
-
-    \D      Non-digit
-
-    \w      Word char [a-zA-Z0-9_]
-
-    \W      Non-word char
-
-    \s      Whitespace
-
-    \S      Non-whitespace
-
-    \b      Word boundary
-
-    \B      Non-boundary
-
-
-    QUANTIFIERS
-
-    *       0 or more (greedy)
-
-    +       1 or more (greedy)
-
-    ?       0 or 1 (greedy)
-
-    *?      0 or more (lazy)
-
-    +?      1 or more (lazy)
-
-    {n}     Exactly n times
-
-    {n,m}   Between n and m times
-
-
-    ANCHORS
-
-    ^       Line/string start
-
-    $       Line/string end
-
-    \A      String start
-
-    \Z      String end
-
-
-    GROUPS
-
-    (...)       Capturing group
-
-    (?:...)     Non-capturing group
-
-    (?P<n>...)  Named group n
-
-    (?=...)     Positive lookahead
-
-    (?!...)     Negative lookahead
-
-    (?<=...)    Positive lookbehind
-
-    (?<!...)    Negative lookbehind
-
-
-    CHARACTER CLASSES
-
-    [abc]   a, b or c
-
-    [^abc]  Not a, b or c
-
-    [a-z]   From a to z
-
-    [\d\w]  Digits and word chars
-
-
-    REPLACEMENT
-
-    \1, \2  Captured group by number
-
-    \g<n>   Captured group by name n'
+  "regex_tester.syntax_reference": "基本字符\n.       任何字符（\\n 除外）\n\\d 数字 [0-9]\n\\D 非数字\n\\w 字字符 [a-zA-Z0-9_]\n\\W 非字字符\n\\s 空白\n\\S 非空白\n\\b 字边界\n\\B 非边界\n\n量词\n* 0 个或更多（贪婪）\n+ 1 或更多（贪婪）\n?       0 或 1（贪婪）\n*?      0 或更多（惰性）\n+?      1 个或更多（惰性）\n{n} 正好 n 次\n{n,m} n 到 m 次之间\n\n锚点\n^ 行/字符串开始\n$ 行/字符串结束\n\\A 字符串开始\n\\Z 字符串结束\n\n分组\n(...) 捕获组\n(?:...) 非捕获组\n(?P<n>...) 命名组 n\n(?=...) 正向前瞻\n(?!...) 负向前瞻\n(?<=...) 正向回顾\n(?<!...) 负向回顾\n\n字符类\n[abc] a、b 或 c\n[^abc] 不是 a、b 或 c\n[a-z] 从 a 到 z\n[\\d\\w] 数字和单词字符\n\n替换\n\\1、\\2 按编号捕获组\n\\g<n> 按名称 n 捕获的组"
   "regex_tester.tab_groups": "比赛及团体"
   "regex_tester.tab_syntax": "语法参考"
   "regex_tester.tab_test": "测试文本"
@@ -2502,9 +2409,7 @@ strings:
   "richtext.print": "打印"
   "richtext.save_as": "另存为..."
   "richtext.save_confirm": "文件 {name} 已被修改。节省？"
-  richtext.save_error: 'Save failed:
-
-    {err}'
+  "richtext.save_error": "保存失败：\n{err}"
   "richtext.saving": "保存…"
   "richtext.word_count": "{count} 字"
   "split_view.panel": "分割视图"
@@ -2525,17 +2430,13 @@ strings:
   spreadsheet.export_pdf_empty: 'PDF seems empty or not created:
 
     {path}'
-  spreadsheet.export_pdf_ok: 'PDF exported:
-
-    {path}'
+  "spreadsheet.export_pdf_ok": "PDF 已导出：\n{path}"
   "spreadsheet.export_pdf_title": "导出为 PDF"
   "spreadsheet.filter_label": "🔍过滤器："
   spreadsheet.func_abs_desc: 'Absolute value
 
     Ex: =ABS(A1)'
-  spreadsheet.func_avg_desc: 'Arithmetic mean of values
-
-    Ex: =AVERAGE(B1:B5)'
+  "spreadsheet.func_avg_desc": "数值的算术平均值\n例如：=AVERAGE(B1:B5)"
   spreadsheet.func_concat_desc: 'Join two or more strings
 
     Ex: =CONCAT(A1," ",B1)'
@@ -2558,9 +2459,7 @@ strings:
   spreadsheet.func_min_desc: 'Minimum value in range
 
     Ex: =MIN(C1:C100)'
-  spreadsheet.func_right_desc: 'Last n characters from right
-
-    Ex: =RIGHT(A1,4)'
+  "spreadsheet.func_right_desc": "右起最后 n 个字符\n例如：=RIGHT(A1,4)"
   spreadsheet.func_sum_desc: 'Sum all values in range
 
     Ex: =SUM(A1:A10)'
@@ -2606,21 +2505,21 @@ strings:
   "tab_switcher.description": "在打开的选项卡之间切换"
   "tab_switcher.name": "标签切换器"
   "tab_switcher.open_tabs": "打开选项卡"
-  "table_grid_picker.align_C_tabulary": "C——自适应中心[表格]"
-  "table_grid_picker.align_L_tabulary": "L — 自适应左[表格]"
-  "table_grid_picker.align_R_tabulary": "R — 自适应右[表格]"
+  "table_grid_picker.align_C_tabulary": "C  —  自适应中心  [tabulary]"
+  "table_grid_picker.align_L_tabulary": "L  —  自适应左  [tabulary]"
+  "table_grid_picker.align_R_tabulary": "R  —  自适应右  [tabulary]"
   "table_grid_picker.align_X": "X — 自动宽度 [tabularx]"
-  "table_grid_picker.align_center": "c——中心"
-  "table_grid_picker.align_left": "l——左"
+  "table_grid_picker.align_center": "c  —  中心"
+  "table_grid_picker.align_left": "l  —  左"
   "table_grid_picker.align_paragraph": "p{3cm} — 段落"
-  "table_grid_picker.align_right": "r——右"
+  "table_grid_picker.align_right": "r  —  右"
   "table_grid_picker.alignment": "结盟："
   "table_grid_picker.apply_all_cols": "应用于所有列"
   "table_grid_picker.apply_all_rows": "应用于所有行"
   "table_grid_picker.booktabs_pad": "每行添加垂直内边距"
   "table_grid_picker.border_double": "||  -  双倍的"
-  "table_grid_picker.border_none": "没有任何"
-  "table_grid_picker.border_single": "|  -  单身的"
+  "table_grid_picker.border_none": "无"
+  "table_grid_picker.border_single": "|  —  单线"
   "table_grid_picker.bottom_border": "底部边框（最后一行）"
   "table_grid_picker.caption_label": "标题："
   "table_grid_picker.caption_ph": "标题（可选）"
@@ -2632,8 +2531,8 @@ strings:
   "table_grid_picker.env_xltabular_desc": "xltabular — 多页 + 固定宽度"
   "table_grid_picker.label_hint": "将鼠标移到网格上"
   "table_grid_picker.label_label": "标签："
-  "table_grid_picker.label_latex": "乳胶表格"
-  "table_grid_picker.label_markdown": "降价表"
+  "table_grid_picker.label_latex": "LaTeX tabular"
+  "table_grid_picker.label_markdown": "Markdown 表格"
   "table_grid_picker.latex_dialog_title": "快速表"
   "table_grid_picker.left_border": "左边框："
   "table_grid_picker.merge_cols": "合并列："
@@ -2643,7 +2542,7 @@ strings:
   "table_grid_picker.row_label": "排："
   table_grid_picker.rows_group: 行
   "table_grid_picker.top_border": "顶部边框"
-  "table_grid_picker.use_booktabs": "使用书签 (\\toprule / \\midrule / \\bottomrule)"
+  "table_grid_picker.use_booktabs": "使用 booktabs  (\\toprule / \\midrule / \\bottomrule)"
   "table_grid_picker.use_booktabs_tip": "将 \\hline 替换为 booktabs 命令：\n  第 0 行 → \\toprule\n  中间行 → \\midrule\n  最后一行 → \\bottomrule\n需要 \\usepackage{booktabs}"
   "table_grid_picker.width_label": "宽度："
   "text_converter.btn_copy_output": "📋 复制输出"
@@ -2761,24 +2660,10 @@ strings:
   tooltip.ai_send: 'Send the message to the AI and wait for the response.
 
     Shortcut: Ctrl+Enter from the input field.'
-  tooltip.ai_settings: 'Open settings to configure API keys.
-
-    Each provider (Anthropic, OpenAI, Gemini) requires a separate key.
-
-    Ollama requires no key.'
+  "tooltip.ai_settings": "打开设置以配置 API 密钥。\n每个提供商（Anthropic、OpenAI、Gemini）都需要一个单独的密钥。\nOllama 不需要密钥。"
   "tooltip.ai_show_key": "显示/隐藏键"
   "tooltip.ai_system": "打开/关闭系统提示字段。\n\n系统提示是模型遵循的永久指令\n在整个对话过程中，在任何用户消息之前。\n\n有用的例子：\n  • «始终用英语回复»\n  • «您是Python 专家。保持简洁。”\n  • «切勿在回复中使用要点»"
-  tooltip.ai_thinking: 'Enable Claude''s extended reasoning (Opus 4.7 and Sonnet 4.5-thinking).
-
-
-    With this option enabled, the model ''thinks'' before answering:
-
-    it analyzes the problem from multiple angles and produces more accurate responses
-
-    for math, logic, complex code and planning.
-
-
-    Downside: uses many more tokens and the response arrives more slowly.'
+  "tooltip.ai_thinking": "启用 Claude 的扩展推理（Opus 4.7 和 Sonnet 4.5-thinking）。\n\n启用此选项后，模型会在回答之前“思考”：\n它从多个角度分析问题并产生更准确的响应\n用于数学、逻辑、复杂代码和规划。\n\n缺点：使用更多的令牌并且响应到达更慢。"
   "tooltip.all_case": "在所有打开的文档中进行区分大小写的搜索"
   "tooltip.all_find": "在所有打开的文档中搜索的文本"
   "tooltip.all_regex": "搜索所有打开的文档时使用正则表达式"
@@ -2853,7 +2738,7 @@ strings:
   "tooltip.find_next": "查找下一个出现的位置 (F3)"
   "tooltip.find_opacity": "调整“查找”窗口的不透明度级别"
   "tooltip.find_prev": "查找上一个匹配项 (Shift+F3)"
-  "tooltip.find_regex_help": "正则表达式（Python re）：\n  。       任何字符\n  \\d 数字 |  \\w 字字符 |  \\s 空间\n  * 0 或更多 |  + 1 或更多 |  ？  0 或 1\n  ^ 行开始 |  $ 行尾\n  [abc] 字符类 |  [^abc] 否定\n  (...) 组 |  (?:...) 非捕获组\n  \\1 向后引用组 1\n  a|b 交替（a 或 b）\n  \\b 字边界\n\n在替换字段中： \\1 \\2 ... 对于捕获的组"
+  "tooltip.find_regex_help": "正则表达式（Python re）：\n  .       任何字符\n  \\d 数字 |  \\w 字字符 |  \\s 空格\n  * 0 或更多 |  + 1 或更多 |  ?  0 或 1\n  ^ 行开始 |  $ 行尾\n  [abc] 字符类 |  [^abc] 否定\n  (...) 组 |  (?:...) 非捕获组\n  \\1 向后引用组 1\n  a|b 交替（a 或 b）\n  \\b 字边界\n\n在替换字段中： \\1 \\2 ... 对于捕获的组"
   "tooltip.find_smart_search": "要求所有搜索词出现在同一行，即使被其他文本分隔也是如此。"
   "tooltip.find_transparent": "使“查找”窗口半透明以查看下面的文本（当您将鼠标悬停在该窗口上时，该窗口将变得不透明）"
   "tooltip.find_word": "仅匹配整个单词（例如“the”不会匹配“there”）"
@@ -2976,7 +2861,7 @@ strings:
   "tooltip.pref_function_list_presets": "启用或禁用用于提取功能列表符号的预设。选择预设以配置其可见符号类型。"
   "tooltip.pref_import_theme": "从 JSON 文件导入主题并将其添加到可用主题中。"
   "tooltip.pref_language": "界面语言。更改会立即应用。"
-  "tooltip.pref_mermaid": "在美人鱼中启用美人鱼图渲染）"
+  "tooltip.pref_mermaid": "在 mermaid 块中启用 Mermaid 图渲染）"
   tooltip.pref_newline_eof: 'Adds a final blank line if the file does not already end with one.
 
     Required by many Unix tools and the POSIX standard.'
@@ -3119,11 +3004,11 @@ strings:
   "plugin.search_results.section_search_files_tooltip": "搜索目录中的多个文件。\n指定基本目录、可选的全局模式和选项。"
   "plugin.spreadsheet.select_sheet_prompt": "该文件包含 {count} 表。\n选择要打开的工作表："
   "plugin.terminal.no_gl": "终端不可用：OpenGL 初始化失败 (GLX/EGL)。\n如果您的系统缺少 GPU 驱动程序，请在启动前设置 LIBGL_ALWAYS_SOFTWARE=1。"
-  "regex_tester.syntax_reference": "基本特征\n。       任何字符（\\n 除外）\n\\d 数字 [0-9]\n\\D 非数字\n\\w 字字符 [a-zA-Z0-9_]\n\\W 非字字符\n\\s 空白\n\\S 非空白\n\\b 字边界\n\\B 无边界\n\n量词\n* 0个或更多（贪婪）\n+ 1 或更多（贪婪）\n？       0 或 1（贪婪）\n*？      0 或更多（惰性）\n+？      1个或更多（懒惰）\n{n} 正好 n 次\n{n,m} n 到 m 次之间\n\n锚\n^ 行/串开始\n$ 行/字符串结束\n\\A 字符串开始\n\\Z 字符串结束\n\n团体\n(...) 捕获组\n(?:...) 非捕获组\n(?P<n>...) 命名组 n\n(?=...) 正向前瞻\n(?!...) 负向前瞻\n(?<=...) 正向回顾\n(?<!...) 负向回顾\n\n字符类\n[abc] a、b 或 c\n[^abc] 不是 a、b 或 c\n[a-z] 从 a 到 z\n[\\d\\w] 数字和单词字符\n\n更换\n\\1、\\2 按编号捕获组\n\\g<n> 按名称 n 捕获的组"
+  "regex_tester.syntax_reference": "基本字符\n.       任何字符（\\n 除外）\n\\d 数字 [0-9]\n\\D 非数字\n\\w 字字符 [a-zA-Z0-9_]\n\\W 非字字符\n\\s 空白\n\\S 非空白\n\\b 字边界\n\\B 非边界\n\n量词\n* 0 个或更多（贪婪）\n+ 1 或更多（贪婪）\n?       0 或 1（贪婪）\n*?      0 或更多（惰性）\n+?      1 个或更多（惰性）\n{n} 正好 n 次\n{n,m} n 到 m 次之间\n\n锚点\n^ 行/字符串开始\n$ 行/字符串结束\n\\A 字符串开始\n\\Z 字符串结束\n\n分组\n(...) 捕获组\n(?:...) 非捕获组\n(?P<n>...) 命名组 n\n(?=...) 正向前瞻\n(?!...) 负向前瞻\n(?<=...) 正向回顾\n(?<!...) 负向回顾\n\n字符类\n[abc] a、b 或 c\n[^abc] 不是 a、b 或 c\n[a-z] 从 a 到 z\n[\\d\\w] 数字和单词字符\n\n替换\n\\1、\\2 按编号捕获组\n\\g<n> 按名称 n 捕获的组"
   "richtext.docx_lib_missing": "安装 htmldocx 或 python-docx 以另存为 DOCX：\npip安装htmldocx"
   "richtext.format_warning_text": "打开 .doc、.docx 和 .odt 文件可能无法保留所有原始格式。\n复杂的表格、样式、图像和其他结构可能会被更改或丢失。\n这同样适用于储蓄。"
   "spreadsheet.func_abs_desc": "绝对值\n例如：=ABS(A1)"
-  "spreadsheet.func_avg_desc": "数值的算术平均值\n例如：=平均（B1：B5）"
+  "spreadsheet.func_avg_desc": "数值的算术平均值\n例如：=AVERAGE(B1:B5)"
   "spreadsheet.func_concat_desc": "连接两个或多个字符串\n例如： =CONCAT(A1,\" \",B1)"
   "spreadsheet.func_count_desc": "计算具有数值的单元格数量\n例如：=COUNT(A1:A50)"
   "spreadsheet.func_left_desc": "从左起前 n 个字符\n例如：=LEFT(A1,3)"
@@ -3131,7 +3016,7 @@ strings:
   "spreadsheet.func_max_desc": "范围内的最大值\n例如：=MAX(C1:C100)"
   "spreadsheet.func_mid_desc": "子字符串：从位置开始的 n 个字符\n例如：=MID(A1,2,5)"
   "spreadsheet.func_min_desc": "范围内的最小值\n例如：=MIN(C1:C100)"
-  "spreadsheet.func_right_desc": "右起最后 n 个字符\n例如：=右(A1,4)"
+  "spreadsheet.func_right_desc": "右起最后 n 个字符\n例如：=RIGHT(A1,4)"
   "spreadsheet.func_sum_desc": "对范围内的所有值求和\n例如：=SUM(A1:A10)"
   "spreadsheet.multisheets_warning_xls": "仅加载第一张纸：《{sheet}》。\n多页支持尚不可用。"
   "spreadsheet.multisheets_warning_xlsx": "仅加载活动工作表：《{sheet}》。\n多页支持尚不可用。"
@@ -3156,8 +3041,8 @@ strings:
   "tooltip.ai_provider": "选择要使用的 AI 服务。\n每个提供商都需要自己的 API 密钥（Ollama 除外，它在本地运行）。"
   "tooltip.ai_refactor": "要求人工智能重写代码以改进\n可读性和结构而不改变行为。"
   "tooltip.ai_send": "将消息发送给AI并等待响应。\n快捷键：在输入字段中按 Ctrl+Enter。"
-  "tooltip.ai_settings": "打开设置以配置 API 密钥。\n每个提供商（Anthropic、OpenAI、Gemini）都需要一个单独的密钥。\n奥拉马不需要钥匙。"
-  "tooltip.ai_thinking": "启用克劳德的扩展推理（Opus 4.7 和 Sonnet 4.5 思维）。\n\n启用此选项后，模型会在回答之前“思考”：\n它从多个角度分析问题并产生更准确的响应\n用于数学、逻辑、复杂代码和规划。\n\n缺点：使用更多的令牌并且响应到达更慢。"
+  "tooltip.ai_settings": "打开设置以配置 API 密钥。\n每个提供商（Anthropic、OpenAI、Gemini）都需要一个单独的密钥。\nOllama 不需要密钥。"
+  "tooltip.ai_thinking": "启用 Claude 的扩展推理（Opus 4.7 和 Sonnet 4.5-thinking）。\n\n启用此选项后，模型会在回答之前“思考”：\n它从多个角度分析问题并产生更准确的响应\n用于数学、逻辑、复杂代码和规划。\n\n缺点：使用更多的令牌并且响应到达更慢。"
   "tooltip.build_profile_label": "根据文件类型自动选择配置文件。\n您可以使用右侧的组合覆盖它。"
   "tooltip.build_set_active": "强制此配置文件对当前文件处于活动状态，\n无论其扩展名如何。"
   "tooltip.find_edit": "搜索字段。输入要查找的文字。\n启用该选项后将支持正则表达式。"
