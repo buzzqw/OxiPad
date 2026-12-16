@@ -112,7 +112,9 @@ fn probe(binary: &Path, version: &str) -> Result<(), String> {
         .find(|line| !line.is_empty())
         .unwrap_or("nessun output")
         .to_string();
-    Err(format!("il nuovo binario non parte su questo sistema: {detail}"))
+    Err(format!(
+        "il nuovo binario non parte su questo sistema: {detail}"
+    ))
 }
 
 /// Installa il binario scaricato in `download` al posto di `exe`: copia
@@ -212,10 +214,16 @@ mod tests {
 
     #[test]
     fn releases_compare_numerically_and_never_downgrade() {
-        assert_eq!(compare_release("v1.0.65", "1.0.64"), Some(Ordering::Greater));
+        assert_eq!(
+            compare_release("v1.0.65", "1.0.64"),
+            Some(Ordering::Greater)
+        );
         assert_eq!(compare_release("v1.0.65", "1.0.65"), Some(Ordering::Equal));
         assert_eq!(compare_release("v1.0.65", "1.0.66"), Some(Ordering::Less));
-        assert_eq!(compare_release("v1.0.100", "1.0.99"), Some(Ordering::Greater));
+        assert_eq!(
+            compare_release("v1.0.100", "1.0.99"),
+            Some(Ordering::Greater)
+        );
         assert_eq!(compare_release("v1.1", "1.0.9"), Some(Ordering::Greater));
         assert_eq!(compare_release("v1.0", "1.0.0"), Some(Ordering::Equal));
         assert_eq!(compare_release("v2.3.0-oracle", "1.0.65"), None);
@@ -251,7 +259,11 @@ mod tests {
         fs::write(dir.join("oxipad.bak"), b"vecchia copia").unwrap();
 
         // Binario che non parte: l'installato resta intatto.
-        let broken = script(&dir, "rotto", "echo \"version 'GLIBC_2.44' not found\" >&2; exit 1");
+        let broken = script(
+            &dir,
+            "rotto",
+            "echo \"version 'GLIBC_2.44' not found\" >&2; exit 1",
+        );
         let error = install(&broken, &exe, "v1.0.2").unwrap_err();
         assert!(error.contains("GLIBC_2.44"), "{error}");
         assert!(fs::read_to_string(&exe).unwrap().contains("1.0.1"));
@@ -271,7 +283,11 @@ mod tests {
             .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
             .collect();
         left.sort();
-        assert_eq!(left, vec!["oxipad".to_string()], "niente .bak/.new/download");
+        assert_eq!(
+            left,
+            vec!["oxipad".to_string()],
+            "niente .bak/.new/download"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 

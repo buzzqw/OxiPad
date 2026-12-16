@@ -6146,7 +6146,9 @@ fn download_update_thread(
             hex.to_ascii_lowercase()
         }
         None => {
-            return Err("la release non pubblica il checksum SHA-256: download rifiutato".to_string());
+            return Err(
+                "la release non pubblica il checksum SHA-256: download rifiutato".to_string(),
+            );
         }
     };
     let response = agent

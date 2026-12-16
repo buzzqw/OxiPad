@@ -1048,9 +1048,9 @@ fn show_restart_prompt(state: &mut State, tag: &str) {
 pub(crate) fn restart_after_update(state: &mut State) -> Task<Msg> {
     state.save_workspace();
     recovery::clear();
-    match crate::updater::installed_exe().and_then(|exe| {
-        crate::updater::spawn_successor(&exe).map_err(|error| error.to_string())
-    }) {
+    match crate::updater::installed_exe()
+        .and_then(|exe| crate::updater::spawn_successor(&exe).map_err(|error| error.to_string()))
+    {
         Ok(()) => iced::exit(),
         Err(error) => {
             state.status = format!("Riavvio non riuscito ({error}): riavvia OxiPad a mano");
