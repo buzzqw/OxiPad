@@ -130,19 +130,18 @@ GTK library pages across the running desktop) are in
 the benchmark notes kept with the benchmark scripts; reproduce with
 `python3 tools/bench_editors.py --real-display`.
 
-Memory work in 1.0.62–1.0.65, measured before/after on an HP ProBook 450 G10
-(Intel i7-1355U, 12 threads, 30 GB RAM, CachyOS, kernel 7.3, glibc 2.44),
-`fast` profile build under Xvfb, heap from `heaptrack`, PSS after a 2 s settle:
+Memory of OxiPad 1.0.65 on an HP ProBook 450 G10 (Intel i7-1355U,
+12 threads, 30 GB RAM, CachyOS, kernel 7.3, glibc 2.44), `fast` profile
+build under Xvfb, heap from `heaptrack`, PSS after a 2 s settle:
 
-| File open | Before | After |
-|---|---:|---:|
-| 3 MB LaTeX (`OBSSv2.tex`): peak heap at open | 43.0 MB | **14.2 MB** |
-| 3 MB LaTeX: live heap / PSS idle | 18.1 MB / 60.1 MB | **14.0 MB / 56.0 MB** |
-| 13 KB Rust source: live heap | 8.2 MB | **6.7 MB** |
-| 3 MB Rust source: live heap | 12.8 MB | **11.3 MB** |
+| File open | Value |
+|---|---:|
+| 3 MB LaTeX (`OBSSv2.tex`): peak heap at open | **14.2 MB** |
+| 3 MB LaTeX: live heap / PSS idle | **14.0 MB / 56.0 MB** |
+| 13 KB Rust source: live heap | **6.7 MB** |
+| 3 MB Rust source: live heap | **11.3 MB** |
 
-Idle CPU stays at 0 %. The release binary shrank from 121 MB to 95 MB
-(symbols stripped).
+Idle CPU stays at 0 %. Release binary: 95 MB.
 
 Typing latency is instrumented with `OXIPAD_UI_BENCH=1` and measured with
 `tools/bench/bench_ui_latency.py` (N97 under Xvfb: p50 3.2 ms, p99 5.0 ms).
