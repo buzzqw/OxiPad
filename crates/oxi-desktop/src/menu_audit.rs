@@ -9595,6 +9595,33 @@ fn spell_diagnostics_apply_to_untitled_document() {
 }
 
 #[test]
+fn spell_diagnostics_are_not_truncated_in_long_documents() {
+    isolate_network();
+    let env = Env::new("spell-long");
+    let (mut state, _) = fresh(&env, 4, Doc::Md);
+    state.settings.toggle_spell_check();
+    let mut body = "mammma ".repeat(350);
+    body.push_str("belllla");
+    set_text(&mut state, &body);
+    state.spell_words = vec!["mammma".to_string(), "belllla".to_string()];
+    state.spell_last_run = None;
+    state.update_editor_diagnostics();
+    let editor = state.active_editor().expect("editor attivo");
+    let end = body.len();
+    assert!(
+        editor
+            .diagnostics()
+            .iter()
+            .any(|diag| diag.start == (end - 7) as u64
+                && diag.end == end as u64
+                && diag.kind == oxi_editor::DiagKind::Warning),
+        "ultima occorrenza non segnalata ({} diagnostiche)",
+        editor.diagnostics().len()
+    );
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+#[test]
 fn spell_check_rechecks_after_typing() {
     isolate_network();
     let Ok(unknown) = crate::spell::check(&["casa".to_string(), "mammma".to_string()], "it") else {

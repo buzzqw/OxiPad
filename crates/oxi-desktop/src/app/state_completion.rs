@@ -159,11 +159,15 @@ impl State {
                 if !wanted.is_empty()
                     && let Some(editor) = self.documents.get(&tab)
                 {
+                    // Tetto alto solo contro input patologici: un limite
+                    // basso lasciava senza sottolineatura la coda dei
+                    // documenti lunghi (es. manuali con molti nomi propri).
+                    const MAX_SPELL_DIAGNOSTICS: usize = 20_000;
                     scanned.extend(
                         spell::words(editor.text())
                             .into_iter()
                             .filter(|word| wanted.contains(word.text.as_str()))
-                            .take(300)
+                            .take(MAX_SPELL_DIAGNOSTICS)
                             .map(|word| oxi_editor::Diagnostic {
                                 start: word.start as u64,
                                 end: word.end as u64,

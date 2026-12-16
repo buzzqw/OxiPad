@@ -133,6 +133,11 @@ fn paint_editor_overlays(
         }
     }
     for diag in editor.diagnostics() {
+        // Con documenti lunghi le diagnostiche possono essere migliaia:
+        // scarta subito quelle fuori dallo schermo prima di risolvere la riga.
+        if diag.end < visible_from || diag.start > visible_to.max(visible_from) {
+            continue;
+        }
         let Some((y, _, col1)) = row_index(diag.start) else {
             continue;
         };

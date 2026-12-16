@@ -91,10 +91,16 @@ impl Scanner<'_> {
         while index < bytes.len() {
             let byte = bytes[index];
             if byte == b'%' && !self.escaped(index) {
-                index = self.text[index..]
-                    .find('\n')
-                    .map_or(bytes.len(), |at| index + at + 1);
-                continue;
+                // `%20` negli URL non è un commento TeX: trattarlo come tale
+                // faceva consumare il resto del documento fino a fine file.
+                let encoded = bytes.get(index + 1).is_some_and(u8::is_ascii_hexdigit)
+                    && bytes.get(index + 2).is_some_and(u8::is_ascii_hexdigit);
+                if !encoded {
+                    index = self.text[index..]
+                        .find('\n')
+                        .map_or(bytes.len(), |at| index + at + 1);
+                    continue;
+                }
             }
             if byte == b'\\' {
                 index += 2;
@@ -130,7 +136,7 @@ impl Scanner<'_> {
                 return start;
             }
             let Some(group) = self.group(start, b'[') else {
-                return self.text.len();
+                return start;
             };
             index = group.1 + 1;
         }
@@ -142,7 +148,7 @@ impl Scanner<'_> {
             return index;
         }
         let Some((from, to)) = self.group(index, b'{') else {
-            return self.text.len();
+            return index + 1;
         };
         let name = self.text[from..to].trim();
         if !begin {
@@ -220,7 +226,9 @@ impl Scanner<'_> {
                     Some('[') => end = self.skip_optional(argument),
                     Some('{') => {
                         let Some((_, to)) = self.group(argument, b'{') else {
-                            return self.text.len();
+                            // Argomento non chiuso: continua dal contenuto
+                            // invece di saltare tutto il resto del documento.
+                            return argument + 1;
                         };
                         end = to + 1;
                         skipped += 1;
@@ -1135,6 +1143,30 @@ mod tests {
         );
         std::fs::remove_dir_all(&dir).unwrap();
         std::fs::remove_dir_all(&other).unwrap();
+    }
+
+    #[test]
+    fn latex_url_percent_escape_does_not_skip_the_rest_of_the_document() {
+        let text = "Liberamente ispirato da \\href{https://example.com/Old%20School%20Primer.pdf}{ \\textbf{Quick Primer}}\n\nmammma belllla\n";
+        let found: Vec<String> = words(text).into_iter().map(|word| word.text).collect();
+        for expected in ["mammma", "belllla", "Quick", "Primer"] {
+            assert!(
+                found.iter().any(|word| word == expected),
+                "{expected} mancante: {found:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn unclosed_latex_argument_does_not_hide_following_words() {
+        let text = "\\href{https://example.com/a\n\nmammma belllla\n";
+        let found: Vec<String> = words(text).into_iter().map(|word| word.text).collect();
+        for expected in ["mammma", "belllla"] {
+            assert!(
+                found.iter().any(|word| word == expected),
+                "{expected} mancante: {found:?}"
+            );
+        }
     }
 
     #[test]
