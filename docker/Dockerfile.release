@@ -64,6 +64,11 @@ ARG GLIBC_MAX=2.35
 # nel binario (option_env OXIPAD_PLUGIN_PUBKEY in oxi-plugin).
 ARG PUBKEY=""
 ENV OXIPAD_PLUGIN_PUBKEY=$PUBKEY
+# Hash breve del commit per build.rs (il contesto non ha .git): senza,
+# la finestra Informazioni mostra "commit sconosciuto". Lo passa
+# tools/release.sh da `git rev-parse --short=12 HEAD`.
+ARG OXIPAD_GIT_HASH=""
+ENV OXIPAD_GIT_HASH=$OXIPAD_GIT_HASH
 
 # I cache mount mantengono registry e target/ tra rebuild della stessa
 # macchina (le dipendenze non ricompilano se cambiano solo i nostri

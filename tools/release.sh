@@ -30,6 +30,9 @@ mkdir -p dist
 echo "==> docker build (ubuntu:22.04 + rustup 1.97, tetto GLIBC $glibc_max)"
 build_args=(-f docker/Dockerfile.release --build-arg "TAG=$tag" --build-arg "GLIBC_MAX=$glibc_max" -t oxipad-release .)
 [[ -n "${PUBKEY:-}" ]] && build_args+=(--build-arg "PUBKEY=$PUBKEY")
+# Hash commit per build.rs (nel container non c'è .git: vedi Dockerfile.release).
+git_hash=$(git rev-parse --short=12 HEAD 2>/dev/null || true)
+[[ -n "$git_hash" ]] && build_args+=(--build-arg "OXIPAD_GIT_HASH=$git_hash")
 # Niente passthrough proxy di default: un proxy su 127.0.0.1 dell'host
 # (es. MITM locale) è irraggiungibile dal container e rompe apt. Se la
 # rete impone un proxy, aggiungerlo a mano (raggiungibile dalla rete del
@@ -48,6 +51,16 @@ max=$(objdump -T "$bin" | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -n 1 | sed '
 echo "==> gate GLIBC host: $bin richiede <= $max (tetto $glibc_max)"
 if [[ -z "$max" || "$(printf '%s\n%s\n' "$max" "$glibc_max" | sort -V | tail -n 1)" != "$glibc_max" ]]; then
     echo "ERRORE: $bin richiede GLIBC $max > tetto $glibc_max, NON pubblicabile" >&2
+    exit 1
+fi
+
+# Gate versione: il binario deve riportare il commit reale, non il
+# fallback "sconosciuto" di build.rs (succede se OXIPAD_GIT_HASH non
+# arriva nel container: vedi docker/Dockerfile.release).
+ver=$("$bin" --version 2>/dev/null || true)
+echo "==> versione binario: $ver"
+if [[ "$ver" == *sconosciuto* || -z "$ver" ]]; then
+    echo "ERRORE: versione binario senza commit ($ver): NON pubblicabile" >&2
     exit 1
 fi
 

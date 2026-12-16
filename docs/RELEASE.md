@@ -27,6 +27,21 @@ Output in `dist/`:
 - `oxipad-<tag>-linux-x86_64` (+ `.sha256`) — binario grezzo per l'updater
 - `oxipad-<tag>-linux-x86_64.tar.gz` (+ `.sha256`) — binario + documentazione
 
+## Checklist di pubblicazione (release corretta e completa)
+
+Una release è "completa" solo quando tutti i punti sono verificati:
+
+1. Albero committato e pushato su `master`; `VERSION` = tag da pubblicare.
+2. `./tools/release.sh` (Docker): gate GLIBC ≤ 2.35 in immagine e su host,
+   e `--version` del binario riporta il commit reale (niente `sconosciuto`).
+3. Tag `v<versione>` pushato: parte il workflow Windows che allega
+   `oxipad-<tag>-windows-x86_64.exe` (+ `.sha256`) alla release.
+4. Release GitHub `OxiPad <versione>` con i 4 asset Linux
+   (`gh release create v<versione> dist/oxipad-<tag>-linux-x86_64*`).
+5. Attendere che il workflow Windows sia `success` e verificare che
+   tutti i 6 asset siano presenti sulla pagina della release.
+6. `sha256sum -c` sugli asset scaricati (o in `dist/`) prima dell'annuncio.
+
 Verifica manuale del tetto su un binario esistente:
 
 ```bash
