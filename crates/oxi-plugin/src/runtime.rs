@@ -108,6 +108,7 @@ struct HostState {
 }
 
 /// Plugin compilato, pronto per chiamate isolate.
+#[derive(Clone)]
 pub struct PluginRuntime {
     engine: Engine,
     module: Module,

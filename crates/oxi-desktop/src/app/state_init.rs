@@ -441,6 +441,8 @@ impl State {
             fmt_saved_on_save: formatter_settings.format_on_save,
             fmt_saved_commands: formatter_settings.commands.clone(),
             terminal_output: String::new(),
+            terminal_output_revision: 0,
+            terminal_plain_cache: std::sync::Mutex::new((u64::MAX, 0, Vec::new())),
             terminal_running: false,
             terminal_focused: false,
             terminal_session: None,

@@ -16,7 +16,7 @@ mod state_completion;
 mod state_documents;
 mod state_init;
 mod state_latex;
-mod state_plugins;
+pub(crate) mod state_plugins;
 mod state_previews;
 mod state_workspace;
 mod status;

@@ -751,6 +751,9 @@ struct State {
     /// Ultima richiesta di fuoco dell'app già onorata
     /// ([`Editor::request_focus`]).
     focus_seen: u64,
+    /// Cache della geometria del canvas, invalidata dall'impronta del frame.
+    draw_cache: canvas::Cache,
+    draw_key: std::cell::Cell<Option<u64>>,
 }
 
 impl Default for State {
@@ -768,6 +771,8 @@ impl Default for State {
             hover_cell: None,
             text_drag: None,
             focus_seen: 0,
+            draw_cache: canvas::Cache::new(),
+            draw_key: std::cell::Cell::new(None),
         }
     }
 }
@@ -1142,6 +1147,524 @@ fn paint_scrollbars(editor: &Editor, palette: &Palette, frame: &mut Frame, bound
     );
 }
 
+impl Program<'_> {
+    fn draw_body(
+        &self,
+        frame: &mut Frame,
+        state: &State,
+        bounds: Rectangle,
+        rows: usize,
+        columns: usize,
+    ) {
+        let editor = self.editor;
+        let palette = &self.palette;
+        let metrics = editor.metrics().clone();
+        let font = font_for_family(metrics.font_family.as_deref());
+        let row_h = metrics.row_height;
+        let cell_w = metrics.char_width;
+        let gutter_w = editor.gutter_width();
+        let text_x = editor.text_origin_x();
+        let dim_range = editor.paragraph_focus().then(|| editor.cursor_paragraph());
+        frame.fill_rectangle(Point::ORIGIN, bounds.size(), palette.background);
+        if gutter_w > 0.0 {
+            frame.fill_rectangle(
+                Point::ORIGIN,
+                Size::new(gutter_w, bounds.height),
+                palette.gutter_background,
+            );
+        }
+
+        let left = editor.left_column();
+        let caret_line = editor.cursor_position_of(editor.selection().head).0;
+        let text_with_font = |content: String, x: f32, y: f32, color: Color, run_font: Font| Text {
+            content,
+            position: Point::new(x, y),
+            color,
+            size: Pixels(metrics.pixel_size()),
+            line_height: LineHeight::Absolute(Pixels(row_h)),
+            font: run_font,
+            shaping: Shaping::Advanced,
+            ..Text::default()
+        };
+        let text = |content: String, x: f32, y: f32, color: Color| {
+            text_with_font(content, x, y, color, font)
+        };
+        let column_x = |column: u64| text_x + column.saturating_sub(left) as f32 * cell_w;
+        // Riga guida verticale (`editor/edge_column`), se attiva e visibile.
+        let edge = editor.edge_column();
+        if edge > 0 && !editor.word_wrap() {
+            let edge_x = column_x(edge as u64);
+            if edge_x >= text_x && edge_x < bounds.width {
+                frame.fill_rectangle(
+                    Point::new(edge_x, 0.0),
+                    Size::new(1.0, bounds.height),
+                    Color {
+                        a: 0.5,
+                        ..palette.gutter_text
+                    },
+                );
+            }
+        }
+        let git_color = |kind: GitMarkKind| match kind {
+            GitMarkKind::Added => palette.git_added,
+            GitMarkKind::Modified => palette.git_modified,
+            GitMarkKind::Deleted => palette.git_deleted,
+        };
+        let last_visual_row = |line: u64| {
+            if !editor.word_wrap() {
+                return line;
+            }
+            if line + 1 < editor.line_count() {
+                editor.visual_row_for_line(line + 1).saturating_sub(1)
+            } else {
+                editor.visual_line_count().saturating_sub(1)
+            }
+        };
+        // Le regioni piegabili servono solo se il margine è visibile.
+        let fold_markers = if editor.show_fold_margin() {
+            editor.fold_markers()
+        } else {
+            Vec::new()
+        };
+        // Marcatori ordinati per riga: ricerca binaria per riga visibile.
+        let fold_state = |line: u64| {
+            fold_markers
+                .binary_search_by_key(&line, |(header, _)| *header as u64)
+                .ok()
+                .map(|index| fold_markers[index].1)
+        };
+
+        if editor.word_wrap() && editor.wrap_width() > 0 {
+            let top = editor.top_line();
+            let total = editor.visual_line_count();
+            let end = (top + rows as u64 + 1).min(total);
+            let digits = editor.gutter_digits();
+            #[cfg(feature = "highlight")]
+            let highlighted = if end > top {
+                let first_line = editor.top_logical_line();
+                let last_line = editor.line_at_visual_row(end.saturating_sub(1)).0;
+                editor.highlight_lines(first_line, last_line)
+            } else {
+                Vec::new()
+            };
+            let first_highlighted_line = editor.top_logical_line();
+            for visual in top..end {
+                let (line, row_in_line) = editor.line_at_visual_row(visual);
+                let y = (visual - top) as f32 * row_h;
+                // Colonne assolute -> x relative alla riga visuale:
+                // la continuazione di una riga lungawrap inizia a
+                // text_x, non alla sua colonna assoluta nella logica.
+                let row_start = editor.visual_row_start(line, row_in_line);
+                let dim = dim_range
+                    .is_some_and(|(first, last)| line < first as u64 || line > last as u64);
+                let row_column_x =
+                    |column: u64| text_x + column.saturating_sub(row_start) as f32 * cell_w;
+                if line == caret_line {
+                    frame.fill_rectangle(
+                        Point::new(gutter_w, y),
+                        Size::new(bounds.width - gutter_w, row_h),
+                        palette.current_line,
+                    );
+                }
+                if row_in_line == 0 {
+                    for column in editor.indent_guides(line) {
+                        frame.fill_rectangle(
+                            Point::new(row_column_x(column), y),
+                            Size::new(1.0, row_h),
+                            palette.guide,
+                        );
+                    }
+                }
+                if row_in_line == 0 && gutter_w > 0.0 {
+                    if editor.show_git_gutter()
+                        && let Some(kind) = editor.git_marks().kind(line)
+                    {
+                        frame.fill_rectangle(
+                            Point::new(2.0, y + 2.0),
+                            Size::new(3.0, row_h - 4.0),
+                            git_color(kind),
+                        );
+                    }
+                    bookmark_glyph(frame, editor, line, y, row_h);
+                    frame.fill_text(text(
+                        format!("{:>digits$}", line + 1),
+                        metrics.padding,
+                        y,
+                        palette.gutter_text,
+                    ));
+                    if let Some(folded) = fold_state(line) {
+                        frame.fill_text(text(
+                            if folded { "▸" } else { "▾" }.to_string(),
+                            editor.fold_margin_left(),
+                            y,
+                            palette.gutter_text,
+                        ));
+                    }
+                }
+                for &(mark_start, mark_end, kind) in editor.marks() {
+                    let mark = Selection {
+                        anchor: ByteOffset(mark_start),
+                        head: ByteOffset(mark_end),
+                    };
+                    if let Some((first, last)) =
+                        editor.selection_columns_for_row_of(mark, line, row_in_line)
+                    {
+                        let x0 = row_column_x(first);
+                        frame.fill_rectangle(
+                            Point::new(x0, y),
+                            Size::new(row_column_x(last) - x0, row_h),
+                            mark_color(kind),
+                        );
+                    }
+                }
+                for selection in std::iter::once(editor.selection())
+                    .chain(editor.extra_selections().iter().copied())
+                {
+                    if let Some((first, last)) =
+                        editor.selection_columns_for_row_of(selection, line, row_in_line)
+                    {
+                        let x0 = row_column_x(first);
+                        frame.fill_rectangle(
+                            Point::new(x0, y),
+                            Size::new(row_column_x(last) - x0, row_h),
+                            palette.selection,
+                        );
+                    }
+                }
+                let start_column = left.max(editor.visual_row_start(line, row_in_line));
+                #[cfg(feature = "highlight")]
+                let drawn = if let Some(spans) =
+                    highlighted.get((line.saturating_sub(first_highlighted_line)) as usize)
+                    && !spans.is_empty()
+                {
+                    let mut runs = editor
+                        .styled_runs_for_row(line, row_in_line, left as usize, columns + 1, spans)
+                        .into_iter()
+                        .peekable();
+                    while let Some(run) = runs.next() {
+                        let x = row_column_x(run.column);
+                        if let Some(background) = palette.syntax.background(run.class) {
+                            let cells = runs.peek().map_or_else(
+                                || run.text.chars().count() as u64,
+                                |next| next.column.saturating_sub(run.column),
+                            );
+                            if cells > 0 {
+                                frame.fill_rectangle(
+                                    Point::new(x, y),
+                                    Size::new(cells as f32 * cell_w, row_h),
+                                    background,
+                                );
+                            }
+                        }
+                        let run_font = styled_font(
+                            font,
+                            palette.syntax.bold(run.class),
+                            palette.syntax.italic(run.class),
+                        );
+                        frame.fill_text(text_with_font(
+                            run.text,
+                            x,
+                            y,
+                            if dim {
+                                palette.dim_text
+                            } else {
+                                palette.syntax.color(run.class)
+                            },
+                            run_font,
+                        ));
+                    }
+                    true
+                } else {
+                    false
+                };
+                #[cfg(not(feature = "highlight"))]
+                let drawn = false;
+                if !drawn {
+                    let content = editor.visible_segment_for_row(
+                        line,
+                        row_in_line,
+                        left as usize,
+                        columns + 1,
+                    );
+                    if !content.is_empty() {
+                        frame.fill_text(text(
+                            content,
+                            row_column_x(start_column),
+                            y,
+                            if dim { palette.dim_text } else { palette.text },
+                        ));
+                    }
+                }
+                if visual == last_visual_row(line) && (editor.show_eol() || editor.show_git_blame())
+                {
+                    let content_end = editor.line_content_columns(line);
+                    let relative_end = content_end.saturating_sub(row_start);
+                    if editor.show_eol() && relative_end < columns as u64 {
+                        frame.fill_text(text(
+                            "¶".to_string(),
+                            row_column_x(content_end),
+                            y,
+                            palette.subtle,
+                        ));
+                    }
+                    if editor.show_git_blame()
+                        && let Some(author) = editor.blame_author(line)
+                    {
+                        frame.fill_text(text(
+                            author.to_string(),
+                            row_column_x(content_end + 2),
+                            y,
+                            palette.subtle,
+                        ));
+                    }
+                }
+            }
+
+            if state.focused && editor.keyboard_enabled() {
+                for selection in editor.all_selections() {
+                    let (caret_line, column) = editor.cursor_position_of(selection.head);
+                    let visual = editor.visual_row_of(selection.head);
+                    if (top..end).contains(&visual) {
+                        let within = visual - editor.visual_row_for_line(caret_line);
+                        let row_start = editor.visual_row_start(caret_line, within);
+                        let caret_x = text_x + column.saturating_sub(row_start) as f32 * cell_w;
+                        frame.fill_rectangle(
+                            Point::new(caret_x - 1.0, (visual - top) as f32 * row_h),
+                            Size::new(2.0, row_h),
+                            palette.cursor,
+                        );
+                    }
+                }
+            }
+            paint_editor_overlays(editor, frame, bounds, text_x, row_h, cell_w);
+            paint_scrollbars(editor, palette, frame, bounds);
+            return;
+        }
+
+        let top = editor.top_line();
+        let left = editor.left_column();
+        let end = (top + rows as u64 + 1).min(editor.line_count());
+        let digits = editor.gutter_digits();
+        #[cfg(feature = "highlight")]
+        let highlighted = if end > top {
+            editor.highlight_lines(top, end - 1)
+        } else {
+            Vec::new()
+        };
+
+        let mut drawn_rows = 0usize;
+        for line in top..end {
+            if editor.is_line_folded(line as usize) {
+                continue;
+            }
+            let y = drawn_rows as f32 * row_h;
+            drawn_rows += 1;
+            let dim =
+                dim_range.is_some_and(|(first, last)| line < first as u64 || line > last as u64);
+            let text_color = if dim { palette.dim_text } else { palette.text };
+            if line == caret_line {
+                frame.fill_rectangle(
+                    Point::new(gutter_w, y),
+                    Size::new(bounds.width - gutter_w, row_h),
+                    palette.current_line,
+                );
+            }
+            for column in editor.indent_guides(line) {
+                if column >= left {
+                    frame.fill_rectangle(
+                        Point::new(column_x(column), y),
+                        Size::new(1.0, row_h),
+                        palette.guide,
+                    );
+                }
+            }
+            for selection in
+                std::iter::once(editor.selection()).chain(editor.extra_selections().iter().copied())
+            {
+                if let Some((first, last)) = editor.selection_columns_of(selection, line)
+                    && last > left
+                {
+                    let x0 = column_x(first);
+                    frame.fill_rectangle(
+                        Point::new(x0, y),
+                        Size::new(column_x(last) - x0, row_h),
+                        palette.selection,
+                    );
+                }
+            }
+            if gutter_w > 0.0 {
+                if editor.show_git_gutter()
+                    && let Some(kind) = editor.git_marks().kind(line)
+                {
+                    frame.fill_rectangle(
+                        Point::new(2.0, y + 2.0),
+                        Size::new(3.0, row_h - 4.0),
+                        git_color(kind),
+                    );
+                }
+                bookmark_glyph(frame, editor, line, y, row_h);
+                frame.fill_text(text(
+                    format!("{:>digits$}", line + 1),
+                    metrics.padding,
+                    y,
+                    palette.gutter_text,
+                ));
+                if let Some(folded) = fold_state(line) {
+                    frame.fill_text(text(
+                        if folded { "▸" } else { "▾" }.to_string(),
+                        editor.fold_margin_left(),
+                        y,
+                        palette.gutter_text,
+                    ));
+                }
+            }
+            #[cfg(feature = "highlight")]
+            let drawn = if let Some(spans) = highlighted.get((line - top) as usize)
+                && !spans.is_empty()
+            {
+                let mut runs = editor
+                    .styled_runs(line, left as usize, columns + 1, spans)
+                    .into_iter()
+                    .peekable();
+                while let Some(run) = runs.next() {
+                    let x = column_x(run.column);
+                    if let Some(background) = palette.syntax.background(run.class) {
+                        let cells = runs.peek().map_or_else(
+                            || run.text.chars().count() as u64,
+                            |next| next.column.saturating_sub(run.column),
+                        );
+                        if cells > 0 {
+                            frame.fill_rectangle(
+                                Point::new(x, y),
+                                Size::new(cells as f32 * cell_w, row_h),
+                                background,
+                            );
+                        }
+                    }
+                    let run_font = styled_font(
+                        font,
+                        palette.syntax.bold(run.class),
+                        palette.syntax.italic(run.class),
+                    );
+                    frame.fill_text(text_with_font(
+                        run.text,
+                        x,
+                        y,
+                        if dim {
+                            palette.dim_text
+                        } else {
+                            palette.syntax.color(run.class)
+                        },
+                        run_font,
+                    ));
+                }
+                true
+            } else {
+                false
+            };
+            #[cfg(not(feature = "highlight"))]
+            let drawn = false;
+            if !drawn {
+                frame.fill_text(text(
+                    editor.visible_segment(line, left as usize, columns + 1),
+                    text_x,
+                    y,
+                    text_color,
+                ));
+            }
+            if editor.show_eol() || editor.show_git_blame() {
+                let content_end = editor.line_content_columns(line);
+                if editor.show_eol() && content_end >= left && content_end < left + columns as u64 {
+                    frame.fill_text(text(
+                        "¶".to_string(),
+                        column_x(content_end),
+                        y,
+                        palette.subtle,
+                    ));
+                }
+                if editor.show_git_blame()
+                    && let Some(author) = editor.blame_author(line)
+                {
+                    frame.fill_text(text(
+                        author.to_string(),
+                        column_x(content_end + 2),
+                        y,
+                        palette.subtle,
+                    ));
+                }
+            }
+        }
+
+        if state.focused && editor.keyboard_enabled() {
+            for selection in editor.all_selections() {
+                let (line, column) = editor.cursor_position_of(selection.head);
+                if (top..end).contains(&line)
+                    && !editor.is_line_folded(line as usize)
+                    && column >= left
+                {
+                    let cursor_y = (top..line)
+                        .filter(|row| !editor.is_line_folded(*row as usize))
+                        .count() as f32
+                        * row_h;
+                    frame.fill_rectangle(
+                        Point::new(column_x(column) - 1.0, cursor_y),
+                        Size::new(2.0, row_h),
+                        palette.cursor,
+                    );
+                }
+            }
+        }
+
+        paint_editor_overlays(editor, frame, bounds, text_x, row_h, cell_w);
+        paint_scrollbars(editor, palette, frame, bounds);
+    }
+}
+
+fn palette_hash(palette: &Palette) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    let color = |value: Color, hasher: &mut std::collections::hash_map::DefaultHasher| {
+        for channel in [value.r, value.g, value.b, value.a] {
+            channel.to_bits().hash(hasher);
+        }
+    };
+    for value in [
+        palette.background,
+        palette.gutter_background,
+        palette.gutter_text,
+        palette.text,
+        palette.selection,
+        palette.cursor,
+        palette.dim_text,
+        palette.current_line,
+        palette.guide,
+        palette.git_added,
+        palette.git_modified,
+        palette.git_deleted,
+        palette.subtle,
+    ] {
+        color(value, &mut hasher);
+    }
+    #[cfg(feature = "highlight")]
+    {
+        for value in palette.syntax.colors {
+            color(value, &mut hasher);
+        }
+        for value in palette.syntax.backgrounds {
+            match value {
+                Some(value) => {
+                    1u8.hash(&mut hasher);
+                    color(value, &mut hasher);
+                }
+                None => 0u8.hash(&mut hasher),
+            }
+        }
+        palette.syntax.bold.hash(&mut hasher);
+        palette.syntax.italic.hash(&mut hasher);
+    }
+    hasher.finish()
+}
+
 impl canvas::Program<Message> for Program<'_> {
     type State = State;
 
@@ -1396,477 +1919,42 @@ impl canvas::Program<Message> for Program<'_> {
         bounds: Rectangle,
         _cursor: mouse::Cursor,
     ) -> Vec<Geometry> {
-        let bench = crate::bench::draw_begin();
         let editor = self.editor;
-        let palette = &self.palette;
         let metrics = editor.metrics().clone();
-        let font = font_for_family(metrics.font_family.as_deref());
         let row_h = metrics.row_height;
         let cell_w = metrics.char_width;
-        let gutter_w = editor.gutter_width();
         let text_x = editor.text_origin_x();
-        let dim_range = editor.paragraph_focus().then(|| editor.cursor_paragraph());
-
         let rows = ((bounds.height - SCROLLBAR_W) / row_h).floor() as usize;
         let columns = ((bounds.width - SCROLLBAR_W - text_x).max(0.0) / cell_w).floor() as usize;
         editor.set_viewport(rows, columns);
-
-        let mut frame = Frame::new(renderer, bounds.size());
-        frame.fill_rectangle(Point::ORIGIN, bounds.size(), palette.background);
-        if gutter_w > 0.0 {
-            frame.fill_rectangle(
-                Point::ORIGIN,
-                Size::new(gutter_w, bounds.height),
-                palette.gutter_background,
-            );
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        {
+            use std::hash::Hash;
+            editor.render_fingerprint().hash(&mut hasher);
+            palette_hash(&self.palette).hash(&mut hasher);
+            [
+                bounds.x.to_bits(),
+                bounds.y.to_bits(),
+                bounds.width.to_bits(),
+                bounds.height.to_bits(),
+            ]
+            .hash(&mut hasher);
+            [state.focused, editor.keyboard_enabled()].hash(&mut hasher);
         }
-
-        let left = editor.left_column();
-        let caret_line = editor.cursor_position_of(editor.selection().head).0;
-        let text_with_font = |content: String, x: f32, y: f32, color: Color, run_font: Font| Text {
-            content,
-            position: Point::new(x, y),
-            color,
-            size: Pixels(metrics.pixel_size()),
-            line_height: LineHeight::Absolute(Pixels(row_h)),
-            font: run_font,
-            shaping: Shaping::Advanced,
-            ..Text::default()
+        let key = {
+            use std::hash::Hasher as _;
+            hasher.finish()
         };
-        let text = |content: String, x: f32, y: f32, color: Color| {
-            text_with_font(content, x, y, color, font)
-        };
-        let column_x = |column: u64| text_x + column.saturating_sub(left) as f32 * cell_w;
-        // Riga guida verticale (`editor/edge_column`), se attiva e visibile.
-        let edge = editor.edge_column();
-        if edge > 0 && !editor.word_wrap() {
-            let edge_x = column_x(edge as u64);
-            if edge_x >= text_x && edge_x < bounds.width {
-                frame.fill_rectangle(
-                    Point::new(edge_x, 0.0),
-                    Size::new(1.0, bounds.height),
-                    Color {
-                        a: 0.5,
-                        ..palette.gutter_text
-                    },
-                );
-            }
+        if state.draw_key.get() != Some(key) {
+            state.draw_cache.clear();
+            state.draw_key.set(Some(key));
         }
-        let git_color = |kind: GitMarkKind| match kind {
-            GitMarkKind::Added => palette.git_added,
-            GitMarkKind::Modified => palette.git_modified,
-            GitMarkKind::Deleted => palette.git_deleted,
-        };
-        let last_visual_row = |line: u64| {
-            if !editor.word_wrap() {
-                return line;
-            }
-            if line + 1 < editor.line_count() {
-                editor.visual_row_for_line(line + 1).saturating_sub(1)
-            } else {
-                editor.visual_line_count().saturating_sub(1)
-            }
-        };
-        // Le regioni piegabili servono solo se il margine è visibile.
-        let fold_markers = if editor.show_fold_margin() {
-            editor.fold_markers()
-        } else {
-            Vec::new()
-        };
-        // Marcatori ordinati per riga: ricerca binaria per riga visibile.
-        let fold_state = |line: u64| {
-            fold_markers
-                .binary_search_by_key(&line, |(header, _)| *header as u64)
-                .ok()
-                .map(|index| fold_markers[index].1)
-        };
-
-        if editor.word_wrap() && editor.wrap_width() > 0 {
-            let top = editor.top_line();
-            let total = editor.visual_line_count();
-            let end = (top + rows as u64 + 1).min(total);
-            let digits = editor.gutter_digits();
-            #[cfg(feature = "highlight")]
-            let highlighted = if end > top {
-                let first_line = editor.top_logical_line();
-                let last_line = editor.line_at_visual_row(end.saturating_sub(1)).0;
-                editor.highlight_lines(first_line, last_line)
-            } else {
-                Vec::new()
-            };
-            let first_highlighted_line = editor.top_logical_line();
-            for visual in top..end {
-                let (line, row_in_line) = editor.line_at_visual_row(visual);
-                let y = (visual - top) as f32 * row_h;
-                // Colonne assolute -> x relative alla riga visuale:
-                // la continuazione di una riga lungawrap inizia a
-                // text_x, non alla sua colonna assoluta nella logica.
-                let row_start = editor.visual_row_start(line, row_in_line);
-                let dim = dim_range
-                    .is_some_and(|(first, last)| line < first as u64 || line > last as u64);
-                let row_column_x =
-                    |column: u64| text_x + column.saturating_sub(row_start) as f32 * cell_w;
-                if line == caret_line {
-                    frame.fill_rectangle(
-                        Point::new(gutter_w, y),
-                        Size::new(bounds.width - gutter_w, row_h),
-                        palette.current_line,
-                    );
-                }
-                if row_in_line == 0 {
-                    for column in editor.indent_guides(line) {
-                        frame.fill_rectangle(
-                            Point::new(row_column_x(column), y),
-                            Size::new(1.0, row_h),
-                            palette.guide,
-                        );
-                    }
-                }
-                if row_in_line == 0 && gutter_w > 0.0 {
-                    if editor.show_git_gutter()
-                        && let Some(kind) = editor.git_marks().kind(line)
-                    {
-                        frame.fill_rectangle(
-                            Point::new(2.0, y + 2.0),
-                            Size::new(3.0, row_h - 4.0),
-                            git_color(kind),
-                        );
-                    }
-                    bookmark_glyph(&mut frame, editor, line, y, row_h);
-                    frame.fill_text(text(
-                        format!("{:>digits$}", line + 1),
-                        metrics.padding,
-                        y,
-                        palette.gutter_text,
-                    ));
-                    if let Some(folded) = fold_state(line) {
-                        frame.fill_text(text(
-                            if folded { "▸" } else { "▾" }.to_string(),
-                            editor.fold_margin_left(),
-                            y,
-                            palette.gutter_text,
-                        ));
-                    }
-                }
-                for &(mark_start, mark_end, kind) in editor.marks() {
-                    let mark = Selection {
-                        anchor: ByteOffset(mark_start),
-                        head: ByteOffset(mark_end),
-                    };
-                    if let Some((first, last)) =
-                        editor.selection_columns_for_row_of(mark, line, row_in_line)
-                    {
-                        let x0 = row_column_x(first);
-                        frame.fill_rectangle(
-                            Point::new(x0, y),
-                            Size::new(row_column_x(last) - x0, row_h),
-                            mark_color(kind),
-                        );
-                    }
-                }
-                for selection in std::iter::once(editor.selection())
-                    .chain(editor.extra_selections().iter().copied())
-                {
-                    if let Some((first, last)) =
-                        editor.selection_columns_for_row_of(selection, line, row_in_line)
-                    {
-                        let x0 = row_column_x(first);
-                        frame.fill_rectangle(
-                            Point::new(x0, y),
-                            Size::new(row_column_x(last) - x0, row_h),
-                            palette.selection,
-                        );
-                    }
-                }
-                let start_column = left.max(editor.visual_row_start(line, row_in_line));
-                #[cfg(feature = "highlight")]
-                let drawn = if let Some(spans) =
-                    highlighted.get((line.saturating_sub(first_highlighted_line)) as usize)
-                    && !spans.is_empty()
-                {
-                    let mut runs = editor
-                        .styled_runs_for_row(line, row_in_line, left as usize, columns + 1, spans)
-                        .into_iter()
-                        .peekable();
-                    while let Some(run) = runs.next() {
-                        let x = row_column_x(run.column);
-                        if let Some(background) = palette.syntax.background(run.class) {
-                            let cells = runs.peek().map_or_else(
-                                || run.text.chars().count() as u64,
-                                |next| next.column.saturating_sub(run.column),
-                            );
-                            if cells > 0 {
-                                frame.fill_rectangle(
-                                    Point::new(x, y),
-                                    Size::new(cells as f32 * cell_w, row_h),
-                                    background,
-                                );
-                            }
-                        }
-                        let run_font = styled_font(
-                            font,
-                            palette.syntax.bold(run.class),
-                            palette.syntax.italic(run.class),
-                        );
-                        frame.fill_text(text_with_font(
-                            run.text,
-                            x,
-                            y,
-                            if dim {
-                                palette.dim_text
-                            } else {
-                                palette.syntax.color(run.class)
-                            },
-                            run_font,
-                        ));
-                    }
-                    true
-                } else {
-                    false
-                };
-                #[cfg(not(feature = "highlight"))]
-                let drawn = false;
-                if !drawn {
-                    let content = editor.visible_segment_for_row(
-                        line,
-                        row_in_line,
-                        left as usize,
-                        columns + 1,
-                    );
-                    if !content.is_empty() {
-                        frame.fill_text(text(
-                            content,
-                            row_column_x(start_column),
-                            y,
-                            if dim { palette.dim_text } else { palette.text },
-                        ));
-                    }
-                }
-                if visual == last_visual_row(line) && (editor.show_eol() || editor.show_git_blame())
-                {
-                    let content_end = editor.line_content_columns(line);
-                    let relative_end = content_end.saturating_sub(row_start);
-                    if editor.show_eol() && relative_end < columns as u64 {
-                        frame.fill_text(text(
-                            "¶".to_string(),
-                            row_column_x(content_end),
-                            y,
-                            palette.subtle,
-                        ));
-                    }
-                    if editor.show_git_blame()
-                        && let Some(author) = editor.blame_author(line)
-                    {
-                        frame.fill_text(text(
-                            author.to_string(),
-                            row_column_x(content_end + 2),
-                            y,
-                            palette.subtle,
-                        ));
-                    }
-                }
-            }
-
-            if state.focused && editor.keyboard_enabled() {
-                for selection in editor.all_selections() {
-                    let (caret_line, column) = editor.cursor_position_of(selection.head);
-                    let visual = editor.visual_row_of(selection.head);
-                    if (top..end).contains(&visual) {
-                        let within = visual - editor.visual_row_for_line(caret_line);
-                        let row_start = editor.visual_row_start(caret_line, within);
-                        let caret_x = text_x + column.saturating_sub(row_start) as f32 * cell_w;
-                        frame.fill_rectangle(
-                            Point::new(caret_x - 1.0, (visual - top) as f32 * row_h),
-                            Size::new(2.0, row_h),
-                            palette.cursor,
-                        );
-                    }
-                }
-            }
-            paint_editor_overlays(editor, &mut frame, bounds, text_x, row_h, cell_w);
-            paint_scrollbars(editor, palette, &mut frame, bounds);
-            crate::bench::draw_done(bench);
-            return vec![frame.into_geometry()];
-        }
-
-        let top = editor.top_line();
-        let left = editor.left_column();
-        let end = (top + rows as u64 + 1).min(editor.line_count());
-        let digits = editor.gutter_digits();
-        #[cfg(feature = "highlight")]
-        let highlighted = if end > top {
-            editor.highlight_lines(top, end - 1)
-        } else {
-            Vec::new()
-        };
-
-        let mut drawn_rows = 0usize;
-        for line in top..end {
-            if editor.is_line_folded(line as usize) {
-                continue;
-            }
-            let y = drawn_rows as f32 * row_h;
-            drawn_rows += 1;
-            let dim =
-                dim_range.is_some_and(|(first, last)| line < first as u64 || line > last as u64);
-            let text_color = if dim { palette.dim_text } else { palette.text };
-            if line == caret_line {
-                frame.fill_rectangle(
-                    Point::new(gutter_w, y),
-                    Size::new(bounds.width - gutter_w, row_h),
-                    palette.current_line,
-                );
-            }
-            for column in editor.indent_guides(line) {
-                if column >= left {
-                    frame.fill_rectangle(
-                        Point::new(column_x(column), y),
-                        Size::new(1.0, row_h),
-                        palette.guide,
-                    );
-                }
-            }
-            for selection in
-                std::iter::once(editor.selection()).chain(editor.extra_selections().iter().copied())
-            {
-                if let Some((first, last)) = editor.selection_columns_of(selection, line)
-                    && last > left
-                {
-                    let x0 = column_x(first);
-                    frame.fill_rectangle(
-                        Point::new(x0, y),
-                        Size::new(column_x(last) - x0, row_h),
-                        palette.selection,
-                    );
-                }
-            }
-            if gutter_w > 0.0 {
-                if editor.show_git_gutter()
-                    && let Some(kind) = editor.git_marks().kind(line)
-                {
-                    frame.fill_rectangle(
-                        Point::new(2.0, y + 2.0),
-                        Size::new(3.0, row_h - 4.0),
-                        git_color(kind),
-                    );
-                }
-                bookmark_glyph(&mut frame, editor, line, y, row_h);
-                frame.fill_text(text(
-                    format!("{:>digits$}", line + 1),
-                    metrics.padding,
-                    y,
-                    palette.gutter_text,
-                ));
-                if let Some(folded) = fold_state(line) {
-                    frame.fill_text(text(
-                        if folded { "▸" } else { "▾" }.to_string(),
-                        editor.fold_margin_left(),
-                        y,
-                        palette.gutter_text,
-                    ));
-                }
-            }
-            #[cfg(feature = "highlight")]
-            let drawn = if let Some(spans) = highlighted.get((line - top) as usize)
-                && !spans.is_empty()
-            {
-                let mut runs = editor
-                    .styled_runs(line, left as usize, columns + 1, spans)
-                    .into_iter()
-                    .peekable();
-                while let Some(run) = runs.next() {
-                    let x = column_x(run.column);
-                    if let Some(background) = palette.syntax.background(run.class) {
-                        let cells = runs.peek().map_or_else(
-                            || run.text.chars().count() as u64,
-                            |next| next.column.saturating_sub(run.column),
-                        );
-                        if cells > 0 {
-                            frame.fill_rectangle(
-                                Point::new(x, y),
-                                Size::new(cells as f32 * cell_w, row_h),
-                                background,
-                            );
-                        }
-                    }
-                    let run_font = styled_font(
-                        font,
-                        palette.syntax.bold(run.class),
-                        palette.syntax.italic(run.class),
-                    );
-                    frame.fill_text(text_with_font(
-                        run.text,
-                        x,
-                        y,
-                        if dim {
-                            palette.dim_text
-                        } else {
-                            palette.syntax.color(run.class)
-                        },
-                        run_font,
-                    ));
-                }
-                true
-            } else {
-                false
-            };
-            #[cfg(not(feature = "highlight"))]
-            let drawn = false;
-            if !drawn {
-                frame.fill_text(text(
-                    editor.visible_segment(line, left as usize, columns + 1),
-                    text_x,
-                    y,
-                    text_color,
-                ));
-            }
-            if editor.show_eol() || editor.show_git_blame() {
-                let content_end = editor.line_content_columns(line);
-                if editor.show_eol() && content_end >= left && content_end < left + columns as u64 {
-                    frame.fill_text(text(
-                        "¶".to_string(),
-                        column_x(content_end),
-                        y,
-                        palette.subtle,
-                    ));
-                }
-                if editor.show_git_blame()
-                    && let Some(author) = editor.blame_author(line)
-                {
-                    frame.fill_text(text(
-                        author.to_string(),
-                        column_x(content_end + 2),
-                        y,
-                        palette.subtle,
-                    ));
-                }
-            }
-        }
-
-        if state.focused && editor.keyboard_enabled() {
-            for selection in editor.all_selections() {
-                let (line, column) = editor.cursor_position_of(selection.head);
-                if (top..end).contains(&line)
-                    && !editor.is_line_folded(line as usize)
-                    && column >= left
-                {
-                    let cursor_y = (top..line)
-                        .filter(|row| !editor.is_line_folded(*row as usize))
-                        .count() as f32
-                        * row_h;
-                    frame.fill_rectangle(
-                        Point::new(column_x(column) - 1.0, cursor_y),
-                        Size::new(2.0, row_h),
-                        palette.cursor,
-                    );
-                }
-            }
-        }
-
-        paint_editor_overlays(editor, &mut frame, bounds, text_x, row_h, cell_w);
-        paint_scrollbars(editor, palette, &mut frame, bounds);
+        let bench = crate::bench::draw_begin();
+        let geometry = state.draw_cache.draw(renderer, bounds.size(), |frame| {
+            self.draw_body(frame, state, bounds, rows, columns);
+        });
         crate::bench::draw_done(bench);
-        vec![frame.into_geometry()]
+        vec![geometry]
     }
 
     fn mouse_interaction(

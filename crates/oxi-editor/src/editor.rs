@@ -72,7 +72,7 @@ pub enum GitMarkKind {
 }
 
 /// Righe modificate rispetto a HEAD, come le calcola `git diff --unified=0`.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 pub struct GitMarks {
     pub added: BTreeSet<u64>,
     pub modified: BTreeSet<u64>,
@@ -178,7 +178,7 @@ fn closing_for(open: char) -> Option<&'static str> {
 }
 
 /// Severità di una diagnostica inline (squiggle nel canvas).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DiagKind {
     Error,
     Warning,
@@ -189,7 +189,7 @@ pub enum DiagKind {
 
 /// Intervallo inline evidenziato (riferimenti non definiti, duplicati,
 /// errori ortografici): offset byte nel buffer.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Diagnostic {
     pub start: u64,
     pub end: u64,
@@ -1055,6 +1055,67 @@ impl Editor {
         self.highlighter
             .borrow_mut()
             .lines(self.whole(), starts, first, last)
+    }
+
+    /// Impronta di tutto ciò che il widget disegna: usata dalla cache del
+    /// canvas per non ricostruire la geometria quando nulla è cambiato.
+    #[must_use]
+    pub fn render_fingerprint(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        self.revision.hash(&mut hasher);
+        self.selection.anchor.0.hash(&mut hasher);
+        self.selection.head.0.hash(&mut hasher);
+        for selection in &self.extra_selections {
+            selection.anchor.0.hash(&mut hasher);
+            selection.head.0.hash(&mut hasher);
+        }
+        self.rectangle
+            .map(|corners| [corners[0].0, corners[0].1, corners[1].0, corners[1].1])
+            .hash(&mut hasher);
+        self.top_line.hash(&mut hasher);
+        self.left_column.hash(&mut hasher);
+        self.word_wrap.hash(&mut hasher);
+        self.wrap_width.get().hash(&mut hasher);
+        let (rows, columns) = self.viewport.get();
+        (rows, columns).hash(&mut hasher);
+        let metrics = self.metrics();
+        metrics.font_family.hash(&mut hasher);
+        metrics.font_size.to_bits().hash(&mut hasher);
+        metrics.row_height.to_bits().hash(&mut hasher);
+        metrics.char_width.to_bits().hash(&mut hasher);
+        metrics.padding.to_bits().hash(&mut hasher);
+        metrics.tab_width.hash(&mut hasher);
+        [
+            self.show_line_numbers,
+            self.show_fold_margin,
+            self.show_whitespace,
+            self.show_eol,
+            self.typewriter_mode,
+            self.show_git_gutter,
+            self.show_git_blame,
+            self.keyboard_enabled,
+            self.paragraph_focus,
+            self.folded_count() > 0,
+        ]
+        .hash(&mut hasher);
+        self.default_eol.hash(&mut hasher);
+        self.edge_column.hash(&mut hasher);
+        self.typewriter_deadzone.hash(&mut hasher);
+        self.marks.hash(&mut hasher);
+        self.folded.hash(&mut hasher);
+        self.diagnostics.hash(&mut hasher);
+        self.match_highlights.hash(&mut hasher);
+        self.word_highlights.hash(&mut hasher);
+        self.find_highlights.hash(&mut hasher);
+        self.git_marks.hash(&mut hasher);
+        self.git_blame.hash(&mut hasher);
+        self.bookmarks.hash(&mut hasher);
+        #[cfg(feature = "highlight")]
+        if let Ok(highlighter) = self.highlighter.try_borrow() {
+            std::mem::discriminant(&highlighter.mode()).hash(&mut hasher);
+        }
+        hasher.finish()
     }
 
     pub fn is_read_only(&self) -> bool {

@@ -108,14 +108,41 @@ pub fn format_bibtex(text: &str, indent: &str, align: bool, trailing_comma: bool
     if entries.is_empty() {
         return text.to_string();
     }
-    let mut result = to_chars(text);
-    for entry in entries.iter().rev() {
-        let formatted: Vec<char> = format_entry(entry, indent, align, trailing_comma)
-            .chars()
-            .collect();
-        result.splice(entry.start..entry.end, formatted);
+    // Un solo passaggio con span in byte: prima si convertiva tutto il
+    // documento in Vec<char> e si faceva splice per voce (O(voci × testo)).
+    let mut positions = Vec::with_capacity(entries.len() * 2);
+    for entry in &entries {
+        positions.push(entry.start);
+        positions.push(entry.end);
     }
-    collect(&result)
+    let mut byte_of = Vec::with_capacity(positions.len());
+    let mut pointer = 0usize;
+    let mut char_index = 0usize;
+    for (byte, _) in text.char_indices() {
+        while pointer < positions.len() && positions[pointer] == char_index {
+            byte_of.push(byte);
+            pointer += 1;
+        }
+        char_index += 1;
+    }
+    while pointer < positions.len() && positions[pointer] == char_index {
+        byte_of.push(text.len());
+        pointer += 1;
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut last = 0usize;
+    for (index, entry) in entries.iter().enumerate() {
+        let start = byte_of[index * 2];
+        let end = byte_of[index * 2 + 1];
+        if start < last || end < start || end > text.len() {
+            continue;
+        }
+        out.push_str(&text[last..start]);
+        out.push_str(&format_entry(entry, indent, align, trailing_comma));
+        last = end;
+    }
+    out.push_str(&text[last..]);
+    out
 }
 
 /// Value of the first field named `name` (case-insensitive), cleaned like the

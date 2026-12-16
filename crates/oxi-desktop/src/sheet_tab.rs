@@ -27,6 +27,8 @@ use super::*;
 pub const GRID_ID: &str = "oxipad-sheet-grid";
 pub const BAR_ID: &str = "oxipad-sheet-bar";
 const ROW_H: f32 = 22.0;
+/// Sopra questa dimensione il foglio si carica in un thread.
+const SYNC_SHEET_BYTES: u64 = 2 * 1024 * 1024;
 const HEAD_H: f32 = 34.0;
 const NUM_W: f32 = 52.0;
 const UNDO_LIMIT: usize = 50;
@@ -608,6 +610,28 @@ pub fn load(state: &mut State, tab: TabId, path: &Path) -> bool {
     }
     if !wanted {
         return false;
+    }
+    let large = fs::metadata(path).is_ok_and(|meta| meta.len() > SYNC_SHEET_BYTES);
+    if large {
+        let mut placeholder = SheetTab::empty(path.to_path_buf());
+        placeholder.status = "Caricamento foglio…".into();
+        state.sheet_tabs.insert(tab, placeholder);
+        let target = path.to_path_buf();
+        let (sender, receiver) = futures::channel::oneshot::channel();
+        std::thread::spawn(move || {
+            let _ = sender.send(SheetTab::open(target));
+        });
+        let path_for_msg = path.to_path_buf();
+        state
+            .background
+            .push(Task::perform(receiver, move |result| {
+                Msg::SheetLoaded(
+                    tab,
+                    path_for_msg.clone(),
+                    Box::new(result.unwrap_or_else(|_| Err("caricamento interrotto".into()))),
+                )
+            }));
+        return true;
     }
     match SheetTab::open(path.to_path_buf()) {
         Ok(sheet) => {

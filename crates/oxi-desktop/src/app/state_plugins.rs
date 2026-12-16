@@ -265,14 +265,46 @@ impl State {
             return Err(format!("plugin sconosciuto: {plugin}"));
         };
         let value = value.map_err(|error| error.to_string())?;
-        if let Some(replacement) = value.get("replacement").and_then(serde_json::Value::as_str) {
-            return Ok(PluginResult::Replacement(replacement.to_string()));
+        plugin_result_from_value(value)
+    }
+
+    /// Applica l'esito di un comando plugin (sincrono o asincrono) allo stato.
+    pub(crate) fn deliver_plugin_result(
+        &mut self,
+        plugin: &str,
+        command: &str,
+        result: Result<PluginResult, String>,
+    ) {
+        let title = self
+            .plugin_command_info(plugin, command)
+            .map_or_else(|| format!("{plugin}: {command}"), |(title, _)| title);
+        match result {
+            Ok(PluginResult::Replacement(replacement)) => {
+                match self.replace_active_selection(&replacement) {
+                    Ok(()) => {
+                        self.status = format!("{title}: applicato");
+                        self.plugin_output.clear();
+                    }
+                    Err(error) => {
+                        self.plugin_output = error.clone();
+                        self.status = error;
+                    }
+                }
+            }
+            Ok(PluginResult::Output(output)) => {
+                self.status = format!("{title}: completato");
+                self.info = Some((title, output.clone()));
+                self.plugin_output = output;
+            }
+            Err(error) => {
+                self.plugin_output = error.clone();
+                self.status = error;
+                if plugin == "oxipad.formatter" {
+                    self.info = Some((format!("{plugin}: {command}"), self.plugin_output.clone()));
+                    self.set_editor_keyboard(false);
+                }
+            }
         }
-        value
-            .get("output")
-            .and_then(serde_json::Value::as_str)
-            .map(|output| PluginResult::Output(output.to_string()))
-            .ok_or_else(|| "il plugin non ha restituito né `replacement` né `output`".to_string())
     }
 
     pub(crate) fn remember_clipboard(&mut self, text: &str) {
@@ -423,4 +455,16 @@ impl State {
             }
         }
     }
+}
+
+/// Converte il JSON restituito da un plugin in [`PluginResult`].
+pub(crate) fn plugin_result_from_value(value: serde_json::Value) -> Result<PluginResult, String> {
+    if let Some(replacement) = value.get("replacement").and_then(serde_json::Value::as_str) {
+        return Ok(PluginResult::Replacement(replacement.to_string()));
+    }
+    value
+        .get("output")
+        .and_then(serde_json::Value::as_str)
+        .map(|output| PluginResult::Output(output.to_string()))
+        .ok_or_else(|| "il plugin non ha restituito né `replacement` né `output`".to_string())
 }

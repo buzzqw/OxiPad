@@ -160,8 +160,9 @@ fn score_prepared(query: &PreparedQuery, candidate: &str) -> Option<(i32, Vec<us
     // One flat matrix (row = query char) instead of one Vec per row.
     let mut parents = vec![-1i32; candidate_len * match_count];
     let mut previous_dp = vec![NEG; candidate_len];
+    let mut current_dp = vec![NEG; candidate_len];
     for (query_index, &query_char) in query.chars.iter().enumerate() {
-        let mut current_dp = vec![NEG; candidate_len];
+        current_dp.fill(NEG);
         // Best (dp_prev[p] + GAP_EXTEND_PENALTY * p, p) over p <= i - 2.
         let mut best_gap: Option<(i32, usize)> = None;
         for index in 0..candidate_len {
@@ -208,7 +209,7 @@ fn score_prepared(query: &PreparedQuery, candidate: &str) -> Option<(i32, Vec<us
                 parents[query_index * candidate_len + index] = parent;
             }
         }
-        previous_dp = current_dp;
+        std::mem::swap(&mut previous_dp, &mut current_dp);
     }
 
     let mut best_index = 0usize;

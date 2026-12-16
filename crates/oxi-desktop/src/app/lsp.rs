@@ -275,7 +275,52 @@ pub(crate) fn same_file_path(a: &Path, b: &Path) -> bool {
         .is_some_and(|(a, b)| a == b)
 }
 
+/// Radice del progetto per il file attivo: marker comuni risalendo le
+/// cartelle; senza marker la cartella del documento.
+fn lsp_workspace_root(path: &Path) -> PathBuf {
+    let start = path.parent().unwrap_or_else(|| Path::new("."));
+    for ancestor in start.ancestors() {
+        if [
+            "Cargo.toml",
+            ".git",
+            "pyproject.toml",
+            "go.mod",
+            "package.json",
+        ]
+        .iter()
+        .any(|marker| ancestor.join(marker).exists())
+        {
+            return ancestor.to_path_buf();
+        }
+    }
+    start.to_path_buf()
+}
+
+/// Un edit LSP su disco deve restare dentro il progetto del documento
+/// attivo: un server compromesso non deve poter riscrivere `~/.bashrc`.
+fn lsp_path_allowed(state: &State, path: &Path) -> bool {
+    let Some(active) = active_path(state) else {
+        return false;
+    };
+    let root = lsp_workspace_root(&active);
+    let canonical = |p: &Path| -> Option<PathBuf> {
+        if p.exists() {
+            return p.canonicalize().ok();
+        }
+        let parent = p.parent()?.canonicalize().ok()?;
+        Some(parent.join(p.file_name()?))
+    };
+    match (canonical(&root), canonical(path)) {
+        (Some(root), Some(target)) => target.starts_with(root),
+        _ => false,
+    }
+}
+
 pub(crate) fn apply_lsp_edits(state: &mut State, path: &Path, edits: &[oxi_lsp::TextEdit]) -> bool {
+    if !lsp_path_allowed(state, path) {
+        state.status = "LSP: modifica fuori dal progetto rifiutata".to_string();
+        return false;
+    }
     let snapshot = state.model.snapshot();
     if let Some(tab) = snapshot
         .tabs

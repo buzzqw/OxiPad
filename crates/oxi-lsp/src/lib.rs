@@ -8,10 +8,12 @@
 
 #![forbid(unsafe_code)]
 
+use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -447,16 +449,125 @@ fn parse_code_actions(result: &Value) -> Vec<LspCodeAction> {
     actions
 }
 
-/// Esegue una sessione one-shot e restituisce il risultato di una richiesta
-/// dopo `didOpen` (completion, hover, ...).
-fn request(
+/// Sessione persistente per workspace: evita di riavviare il server,
+/// ripetere `initialize` e reinviare tutto il documento a ogni richiesta.
+struct PersistentSession {
+    child: Child,
+    stdin: ChildStdin,
+    receiver: mpsc::Receiver<Value>,
+    next_id: i64,
+    documents: HashMap<String, (i64, String)>,
+}
+
+impl Drop for PersistentSession {
+    fn drop(&mut self) {
+        let _ = write_message(
+            &mut self.stdin,
+            &json!({"jsonrpc":"2.0","id":self.next_id,"method":"shutdown","params":null}),
+        );
+        let _ = write_message(&mut self.stdin, &json!({"jsonrpc":"2.0","method":"exit"}));
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+impl PersistentSession {
+    fn request(
+        &mut self,
+        server: &LspServer,
+        path: &Path,
+        text: &str,
+        method: &str,
+        params: Value,
+        timeout: Duration,
+    ) -> Result<Value, LspError> {
+        let file_uri = path_to_uri(path);
+        match self.documents.get_mut(&file_uri) {
+            Some((version, previous)) => {
+                if previous != text {
+                    *version += 1;
+                    let version = *version;
+                    write_message(
+                        &mut self.stdin,
+                        &json!({
+                            "jsonrpc": "2.0",
+                            "method": "textDocument/didChange",
+                            "params": {
+                                "textDocument": {"uri": file_uri, "version": version},
+                                "contentChanges": [{"text": text}]
+                            }
+                        }),
+                    )?;
+                    *previous = text.to_string();
+                }
+            }
+            None => {
+                write_message(
+                    &mut self.stdin,
+                    &json!({
+                        "jsonrpc": "2.0",
+                        "method": "textDocument/didOpen",
+                        "params": {"textDocument": {
+                            "uri": file_uri,
+                            "languageId": server.language_id,
+                            "version": 1,
+                            "text": text
+                        }}
+                    }),
+                )?;
+                self.documents.insert(file_uri, (1, text.to_string()));
+            }
+        }
+        let id = self.next_id;
+        self.next_id += 1;
+        write_message(
+            &mut self.stdin,
+            &json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}),
+        )?;
+        wait_response(&self.receiver, id, timeout)
+    }
+}
+
+type SessionMap = Mutex<HashMap<String, Arc<Mutex<PersistentSession>>>>;
+
+fn sessions() -> &'static SessionMap {
+    static SESSIONS: std::sync::OnceLock<SessionMap> = std::sync::OnceLock::new();
+    SESSIONS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn workspace_root(path: &Path) -> PathBuf {
+    let start = path.parent().unwrap_or_else(|| Path::new("."));
+    for ancestor in start.ancestors() {
+        if [
+            "Cargo.toml",
+            ".git",
+            "pyproject.toml",
+            "go.mod",
+            "package.json",
+        ]
+        .iter()
+        .any(|marker| ancestor.join(marker).exists())
+        {
+            return ancestor.to_path_buf();
+        }
+    }
+    start.to_path_buf()
+}
+
+fn session_key(server: &LspServer, path: &Path) -> String {
+    format!(
+        "{}\x1f{}\x1f{}",
+        server.program,
+        server.args.join("\x1f"),
+        path_to_uri(&workspace_root(path))
+    )
+}
+
+fn spawn_session(
     server: &LspServer,
     path: &Path,
-    text: &str,
-    method: &str,
-    params: Value,
     timeout: Duration,
-) -> Result<Value, LspError> {
+) -> Result<PersistentSession, LspError> {
     let mut child = Command::new(&server.program)
         .args(&server.args)
         .stdin(Stdio::piped())
@@ -482,8 +593,7 @@ fn request(
                 }
             }
         });
-        let file_uri = path_to_uri(path);
-        let root_uri = path_to_uri(path.parent().unwrap_or_else(|| Path::new("/")));
+        let root_uri = path_to_uri(&workspace_root(path));
         write_message(
             &mut stdin,
             &json!({
@@ -518,34 +628,73 @@ fn request(
             &mut stdin,
             &json!({"jsonrpc":"2.0","method":"initialized","params":{}}),
         )?;
-        write_message(
-            &mut stdin,
-            &json!({
-                "jsonrpc": "2.0",
-                "method": "textDocument/didOpen",
-                "params": {"textDocument": {
-                    "uri": file_uri,
-                    "languageId": server.language_id,
-                    "version": 1,
-                    "text": text
-                }}
-            }),
-        )?;
-        write_message(
-            &mut stdin,
-            &json!({"jsonrpc":"2.0","id":3,"method":method,"params":params}),
-        )?;
-        let response = wait_response(&receiver, 3, timeout)?;
-        let _ = write_message(
-            &mut stdin,
-            &json!({"jsonrpc":"2.0","id":2,"method":"shutdown","params":null}),
-        );
-        let _ = write_message(&mut stdin, &json!({"jsonrpc":"2.0","method":"exit"}));
-        Ok(response)
+        Ok((stdin, receiver))
     })();
-    let _ = child.kill();
-    let _ = child.wait();
-    result
+    match result {
+        Ok((stdin, receiver)) => Ok(PersistentSession {
+            child,
+            stdin,
+            receiver,
+            next_id: 2,
+            documents: HashMap::new(),
+        }),
+        Err(error) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            Err(error)
+        }
+    }
+}
+fn request(
+    server: &LspServer,
+    path: &Path,
+    text: &str,
+    method: &str,
+    params: Value,
+    timeout: Duration,
+) -> Result<Value, LspError> {
+    let key = session_key(server, path);
+    for attempt in 0..2 {
+        let existing = sessions()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&key)
+            .cloned();
+        let session = match existing {
+            Some(session) => session,
+            None => {
+                let spawned = Arc::new(Mutex::new(spawn_session(server, path, timeout)?));
+                let mut map = sessions()
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if map.len() >= 8
+                    && let Some(old_key) = map.keys().next().cloned()
+                {
+                    map.remove(&old_key);
+                }
+                map.entry(key.clone()).or_insert(spawned).clone()
+            }
+        };
+        let result = {
+            let mut guard = session
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            guard.request(server, path, text, method, params.clone(), timeout)
+        };
+        match result {
+            Ok(value) => return Ok(value),
+            Err(error) => {
+                sessions()
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .remove(&key);
+                if attempt == 1 {
+                    return Err(error);
+                }
+            }
+        }
+    }
+    unreachable!("loop ritorna")
 }
 
 /// Completioni alla posizione (0-based, colonna UTF-16).

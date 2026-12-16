@@ -99,6 +99,14 @@ struct Rendered {
     handle: image::Handle,
 }
 
+/// Risultato dell'analisi PDF: documento e dimensioni delle pagine.
+type LoadedDocument = Result<(Arc<oxi_pdf::PdfDocument>, Vec<(f32, f32)>), String>;
+/// Caricamento grande PDF in corso in un thread (file > soglia sync).
+type PendingLoad = Arc<std::sync::Mutex<Option<LoadedDocument>>>;
+/// Sotto questa dimensione il PDF si apre subito (file piccoli e test);
+/// sopra, lettura e parsing vanno in un thread.
+const SYNC_PDF_BYTES: u64 = 1_500_000;
+
 pub struct PdfTab {
     pub path: PathBuf,
     stamp: Option<(u64, u64, u64)>,
@@ -150,6 +158,7 @@ pub struct PdfTab {
     /// Testo selezionato col trascinamento (`PdfTextSelector` di upstream).
     pub selection: Option<Selection>,
     generation: u64,
+    pending_load: Option<PendingLoad>,
 }
 
 /// Testo dentro il riquadro trascinato e i rettangoli (in punti, uno per
@@ -263,16 +272,18 @@ impl PdfTab {
             drag: None,
             selection: None,
             generation: 0,
+            pending_load: None,
         };
-        tab.load();
+        let large = fs::metadata(&tab.path).is_ok_and(|meta| meta.len() > SYNC_PDF_BYTES);
+        if large {
+            tab.begin_async_load();
+        } else {
+            tab.load();
+        }
         tab
     }
 
-    /// (Ri)legge il file: azzera immagini e risultati, tiene pagina,
-    /// zoom e modalità.
-    fn load(&mut self) {
-        self.generation = self.generation.wrapping_add(1);
-        self.stamp = pdf_stamp(&self.path);
+    fn clear_loaded(&mut self) {
         self.pages.clear();
         self.pending.clear();
         self.thumbs.clear();
@@ -289,16 +300,23 @@ impl PdfTab {
         self.searching = false;
         self.drag = None;
         self.selection = None;
-        let opened = fs::read(&self.path)
-            .map_err(|error| error.to_string())
-            .and_then(|bytes| oxi_pdf::PdfDocument::open(bytes).map_err(|error| error.to_string()));
-        match opened {
-            Ok(document) => {
-                self.sizes = (0..document.page_count())
-                    .map(|page| document.page_dimensions(page).unwrap_or((595.0, 842.0)))
-                    .collect();
-                self.error = (self.sizes.is_empty()).then(|| "il PDF non ha pagine".to_string());
-                self.document = Some(Arc::new(document));
+    }
+
+    fn read_document(path: &Path) -> LoadedDocument {
+        let bytes = fs::read(path).map_err(|error| error.to_string())?;
+        let document = oxi_pdf::PdfDocument::open(bytes).map_err(|error| error.to_string())?;
+        let sizes: Vec<(f32, f32)> = (0..document.page_count())
+            .map(|page| document.page_dimensions(page).unwrap_or((595.0, 842.0)))
+            .collect();
+        Ok((Arc::new(document), sizes))
+    }
+
+    fn apply_loaded(&mut self, result: LoadedDocument) {
+        match result {
+            Ok((document, sizes)) => {
+                self.error = sizes.is_empty().then(|| "il PDF non ha pagine".to_string());
+                self.sizes = sizes;
+                self.document = Some(document);
             }
             Err(error) => {
                 self.sizes.clear();
@@ -308,6 +326,46 @@ impl PdfTab {
         }
         self.page = self.page.min(self.sizes.len().saturating_sub(1));
         self.page_input = (self.page + 1).to_string();
+    }
+
+    /// (Ri)legge il file: azzera immagini e risultati, tiene pagina,
+    /// zoom e modalità.
+    fn load(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        self.stamp = pdf_stamp(&self.path);
+        self.pending_load = None;
+        self.clear_loaded();
+        let result = Self::read_document(&self.path);
+        self.apply_loaded(result);
+    }
+
+    fn begin_async_load(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        self.stamp = pdf_stamp(&self.path);
+        self.clear_loaded();
+        self.document = None;
+        self.sizes.clear();
+        self.error = Some("Caricamento PDF…".to_string());
+        let slot: PendingLoad = Arc::new(std::sync::Mutex::new(None));
+        self.pending_load = Some(Arc::clone(&slot));
+        let path = self.path.clone();
+        std::thread::spawn(move || {
+            let result = Self::read_document(&path);
+            if let Ok(mut guard) = slot.lock() {
+                *guard = Some(result);
+            }
+        });
+    }
+
+    fn poll_load(&mut self) {
+        let Some(slot) = self.pending_load.clone() else {
+            return;
+        };
+        let ready = slot.lock().ok().and_then(|mut guard| guard.take());
+        if let Some(result) = ready {
+            self.pending_load = None;
+            self.apply_loaded(result);
+        }
     }
 
     /// Riporta la vista dov'era: aprire miniature o ricerca ricrea lo
@@ -540,8 +598,13 @@ pub fn pump(state: &mut State) -> Task<Msg> {
     let Some(pdf) = state.pdf_tabs.get_mut(&tab) else {
         return Task::none();
     };
+    pdf.poll_load();
     if pdf_stamp(&pdf.path) != pdf.stamp && pdf.path.is_file() {
-        pdf.load();
+        if fs::metadata(&pdf.path).is_ok_and(|meta| meta.len() > SYNC_PDF_BYTES) {
+            pdf.begin_async_load();
+        } else {
+            pdf.load();
+        }
         state.status = format!("{}: PDF ricaricato", pdf.path.display());
     }
     let Some(document) = pdf.document.clone() else {

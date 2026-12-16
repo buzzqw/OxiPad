@@ -6,7 +6,6 @@
 //! Le regex hanno la semantica di Python (`oxi_regex::python_compat`),
 //! come upstream; gli offset sono in **byte** dentro la riga.
 
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -160,22 +159,28 @@ impl Matcher {
     /// per riga (tutte le parole presenti, nessuna esclusa), altrimenti una
     /// per occorrenza.
     pub fn columns(&self, line: &str) -> Vec<usize> {
+        let mut out = Vec::new();
+        self.for_each_column(line, |col| out.push(col));
+        out
+    }
+
+    /// Come [`Self::columns`] ma senza allocare un vettore per riga.
+    pub fn for_each_column(&self, line: &str, mut on_column: impl FnMut(usize)) {
         if self.smart {
             if !self.must.iter().all(|re| Self::is_match(re, line))
                 || self.not.iter().any(|re| Self::is_match(re, line))
             {
-                return Vec::new();
+                return;
             }
             let col = self
                 .must
                 .first()
                 .and_then(|re| re.find(line).ok().flatten())
                 .map_or(0, |(start, _)| start);
-            return vec![col];
+            on_column(col);
+            return;
         }
-        let mut out = Vec::new();
-        let _ = self.must[0].find_iter(line, |start, _| out.push(start));
-        out
+        let _ = self.must[0].find_iter(line, |start, _| on_column(start));
     }
 
     /// Occorrenza da evidenziare a partire da `col` (o la prima della riga).
@@ -327,16 +332,20 @@ pub fn search_lines<'a>(
 ) -> Vec<Hit> {
     let mut out = Vec::new();
     for (line, text) in lines {
-        for col in matcher.columns(text) {
-            out.push(Hit {
-                file: file.to_path_buf(),
-                line,
-                col,
-                text: text.to_string(),
-            });
-            if out.len() >= RESULT_LIMIT {
-                return out;
+        let mut hit = false;
+        matcher.for_each_column(text, |col| {
+            if out.len() < RESULT_LIMIT {
+                out.push(Hit {
+                    file: file.to_path_buf(),
+                    line,
+                    col,
+                    text: text.to_string(),
+                });
+                hit = true;
             }
+        });
+        if hit && out.len() >= RESULT_LIMIT {
+            return out;
         }
     }
     out
@@ -388,6 +397,41 @@ pub struct Scope {
     pub glob: String,
     pub recursive: bool,
     pub hidden: bool,
+}
+
+/// Elabora una riga e accoda i risultati; `true` se raggiunto il limite.
+#[allow(clippy::too_many_arguments)]
+fn scan_line(
+    path: &Path,
+    raw: &[u8],
+    index: usize,
+    matcher: &Matcher,
+    limit: usize,
+    outcome: &mut FilesOutcome,
+    batch: &mut Vec<Hit>,
+    on_event: &mut impl FnMut(FilesEvent),
+) -> bool {
+    let raw = raw.strip_suffix(b"\r").unwrap_or(raw);
+    let line = String::from_utf8_lossy(raw);
+    matcher.for_each_column(&line, |col| {
+        if outcome.results >= limit {
+            return;
+        }
+        batch.push(Hit {
+            file: path.to_path_buf(),
+            line: index,
+            col,
+            text: line.to_string(),
+        });
+        outcome.results += 1;
+        if batch.len() >= BATCH_SIZE {
+            on_event(FilesEvent::Batch(std::mem::take(batch)));
+        }
+        if outcome.results >= limit {
+            outcome.limited = true;
+        }
+    });
+    outcome.results >= limit
 }
 
 /// Cerca nei file della base (o nel file indicato), un thread a parte.
@@ -443,35 +487,107 @@ pub fn search_files(
             continue;
         }
         outcome.files += 1;
-        let Ok(mut file) = std::fs::File::open(&path) else {
+        let Ok(file) = std::fs::File::open(&path) else {
             continue;
         };
-        let mut bytes = Vec::new();
-        if file.read_to_end(&mut bytes).is_err() || bytes[..bytes.len().min(8192)].contains(&0) {
+        // Prima 8 KiB per il test binario, poi lettura a righe: prima si
+        // caricava ogni file intero in memoria (più copia lossy).
+        use std::io::BufRead as _;
+        let mut reader = std::io::BufReader::with_capacity(64 * 1024, file);
+        let mut head = Vec::new();
+        while head.len() < 8192 {
+            let Ok(filled) = reader.fill_buf() else {
+                break;
+            };
+            if filled.is_empty() {
+                break;
+            }
+            let take = filled.len().min(8192 - head.len());
+            head.extend_from_slice(&filled[..take]);
+            reader.consume(take);
+        }
+        if head.contains(&0) {
             continue;
         }
-        let text = String::from_utf8_lossy(&bytes);
-        for (index, raw) in text.split('\n').enumerate() {
-            if index % 512 == 511 && cancel.load(Ordering::Relaxed) {
+        let mut index = 0usize;
+        let mut stop = false;
+        // Righe già lette nel prefisso; l'ultima può essere parziale.
+        let mut carry: Vec<u8> = Vec::new();
+        let mut chunks = head.split(|byte| *byte == b'\n').peekable();
+        while let Some(chunk) = chunks.next() {
+            if chunks.peek().is_none() {
+                carry.extend_from_slice(chunk);
+                break;
+            }
+            if scan_line(
+                &path,
+                chunk,
+                index,
+                matcher,
+                limit,
+                &mut outcome,
+                &mut batch,
+                &mut on_event,
+            ) {
+                stop = true;
+                break;
+            }
+            index += 1;
+        }
+        while !stop {
+            if cancel.load(Ordering::Relaxed) {
                 break 'files;
             }
-            let line = raw.strip_suffix('\r').unwrap_or(raw);
-            for col in matcher.columns(line) {
-                batch.push(Hit {
-                    file: path.clone(),
-                    line: index,
-                    col,
-                    text: line.to_string(),
-                });
-                outcome.results += 1;
-                if batch.len() >= BATCH_SIZE {
-                    on_event(FilesEvent::Batch(std::mem::take(&mut batch)));
+            let mut line = std::mem::take(&mut carry);
+            match reader.read_until(b'\n', &mut line) {
+                Ok(0) => {
+                    if !line.is_empty()
+                        && scan_line(
+                            &path,
+                            &line,
+                            index,
+                            matcher,
+                            limit,
+                            &mut outcome,
+                            &mut batch,
+                            &mut on_event,
+                        )
+                    {
+                        stop = true;
+                    }
+                    break;
                 }
-                if outcome.results >= limit {
-                    outcome.limited = true;
-                    break 'files;
+                Ok(_) => {
+                    let had_newline = line.last() == Some(&b'\n');
+                    if had_newline {
+                        line.pop();
+                    }
+                    if scan_line(
+                        &path,
+                        &line,
+                        index,
+                        matcher,
+                        limit,
+                        &mut outcome,
+                        &mut batch,
+                        &mut on_event,
+                    ) {
+                        stop = true;
+                        break;
+                    }
+                    index += 1;
+                    if index % 512 == 511 && cancel.load(Ordering::Relaxed) {
+                        break 'files;
+                    }
+                    if !had_newline {
+                        carry = line;
+                    }
                 }
+                Err(_) => break,
             }
+        }
+        if stop {
+            break 'files;
         }
         if outcome.files % 25 == 0 {
             on_event(FilesEvent::Progress(outcome.files));
@@ -538,10 +654,18 @@ fn replace_file(path: &Path, matcher: &Matcher, replacement: &str) -> Result<usi
     let name = path
         .file_name()
         .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-    let temp = dir.join(format!(".{name}.oxipq{}.tmp", std::process::id()));
+    use std::sync::atomic::AtomicU64;
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let temp = dir.join(format!(
+        ".{name}.oxipq-{}-{}.tmp",
+        std::process::id(),
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
     let write = || -> std::io::Result<()> {
         use std::io::Write;
-        let mut file = std::fs::File::create(&temp)?;
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        let mut file = options.open(&temp)?;
         file.write_all(new_text.as_bytes())?;
         file.sync_all()?;
         std::fs::set_permissions(&temp, link.permissions())

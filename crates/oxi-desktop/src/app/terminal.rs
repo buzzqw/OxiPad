@@ -456,6 +456,7 @@ pub(crate) fn start_terminal_oneshot(state: &mut State) -> Task<Msg> {
         .unwrap_or_else(|| PathBuf::from("."));
     state.terminal_running = true;
     state.terminal_output.push_str(&format!("$ {command}\n"));
+    state.terminal_output_revision = state.terminal_output_revision.wrapping_add(1);
     use futures::StreamExt as _;
     let (sender, receiver) = futures::channel::mpsc::unbounded::<BuildEvent>();
     std::thread::spawn(move || {
@@ -493,10 +494,19 @@ pub(crate) fn terminal_display_lines(state: &State) -> (usize, Vec<String>) {
             ],
         );
     }
+    if let Ok(cache) = state.terminal_plain_cache.lock()
+        && cache.0 == state.terminal_output_revision
+    {
+        return (cache.1, cache.2.clone());
+    }
     let text = terminal_display_text(&state.terminal_output);
     let all: Vec<String> = text.lines().map(str::to_string).collect();
     let start = all.len().saturating_sub(WINDOW);
-    (start, all[start..].to_vec())
+    let rows = all[start..].to_vec();
+    if let Ok(mut cache) = state.terminal_plain_cache.lock() {
+        *cache = (state.terminal_output_revision, start, rows.clone());
+    }
+    (start, rows)
 }
 
 /// Primo riferimento `percorso:riga[:colonna]` in una riga di terminale.

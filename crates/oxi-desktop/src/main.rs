@@ -1334,6 +1334,14 @@ enum Msg {
     Paste(Option<String>),
     ClipboardSeed(Option<String>),
     RunPlugin(String, String),
+    /// Esito asincrono di un plugin esterno (WASM) eseguito fuori dalla UI.
+    ExternalPluginDone {
+        plugin: String,
+        command: String,
+        result: Result<PluginResult, String>,
+    },
+    /// Esito asincrono del caricamento di un foglio di calcolo grande.
+    SheetLoaded(TabId, PathBuf, Box<Result<sheet_tab::SheetTab, String>>),
     /// Esito asincrono del formatter esterno su un intervallo della scheda.
     FormatterDone {
         tab: TabId,
@@ -1654,7 +1662,8 @@ struct Popup {
 
 /// Risultato di un comando plugin: testo che sostituisce la selezione o
 /// resoconto da mostrare (stato git, risposta HTTP, query, ...).
-enum PluginResult {
+#[derive(Debug, Clone)]
+pub(crate) enum PluginResult {
     Replacement(String),
     Output(String),
 }
@@ -2229,6 +2238,9 @@ struct State {
     fmt_saved_on_save: bool,
     fmt_saved_commands: std::collections::HashMap<String, String>,
     terminal_output: String,
+    terminal_output_revision: u64,
+    /// Cache delle ultime righe filtrate ANSI: (revisione, prima riga, righe).
+    terminal_plain_cache: std::sync::Mutex<(u64, usize, Vec<String>)>,
     terminal_running: bool,
     terminal_focused: bool,
     terminal_session: Option<TerminalSession>,
@@ -4139,6 +4151,37 @@ fn run_plugin_message(
         state.set_editor_keyboard(false);
         return operation::focus(PASSWORD_INPUT);
     }
+    // Plugin esterno (WASM): l'esecuzione può durare anche secondi (rete,
+    // processo, AI): gira su un thread e il risultato rientra come messaggio.
+    if let Some(runtime) = state
+        .external_plugins
+        .iter()
+        .find(|entry| entry.manifest.id == plugin)
+        .map(|entry| entry.runtime.clone())
+    {
+        let mut args = state.plugin_args(&text);
+        if let Some(params) = params
+            && let Some(object) = args.as_object_mut()
+        {
+            object.insert("params".to_string(), params);
+        }
+        let plugin_name = plugin.clone();
+        let command_name = command.clone();
+        state.status = format!("{plugin}: in esecuzione…");
+        let (sender, receiver) = futures::channel::oneshot::channel();
+        std::thread::spawn(move || {
+            let result = runtime
+                .call(&command, args)
+                .map_err(|error| error.to_string())
+                .and_then(|call| crate::app::state_plugins::plugin_result_from_value(call.result));
+            let _ = sender.send(result);
+        });
+        return Task::perform(receiver, move |result| Msg::ExternalPluginDone {
+            plugin: plugin_name,
+            command: command_name,
+            result: result.unwrap_or_else(|_| Err("esecuzione interrotta".to_string())),
+        });
+    }
     match state.apply_plugin_command(&plugin, &command, text, params) {
         Ok((message, body)) => {
             state.plugin_output = body.unwrap_or_else(|| message.clone());
@@ -4227,11 +4270,13 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
         Msg::TerminalRestart => {
             stop_terminal_session(state);
             state.terminal_output.clear();
+            state.terminal_output_revision = state.terminal_output_revision.wrapping_add(1);
             return start_terminal(state);
         }
         Msg::TerminalStop => {
             stop_terminal_session(state);
             state.terminal_output.push_str("[processo terminato]\n");
+            state.terminal_output_revision = state.terminal_output_revision.wrapping_add(1);
             // Come «Ferma» upstream: la shell termina e torna il log.
             state.build_terminal = false;
             state.terminal_focused = false;
@@ -4239,6 +4284,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
         }
         Msg::TerminalClear => {
             state.terminal_output.clear();
+            state.terminal_output_revision = state.terminal_output_revision.wrapping_add(1);
             if let Some(emulator) = state.terminal_emu.as_mut() {
                 let (columns, lines) = emulator.size();
                 *emulator = terminal_emu::Emulator::new(columns, lines);

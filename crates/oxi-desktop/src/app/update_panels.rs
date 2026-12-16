@@ -105,6 +105,7 @@ pub(crate) fn update_panels_handles(msg: &Msg) -> bool {
             | Msg::Rest(..)
             | Msg::SettingToggle(..)
             | Msg::Sheet(..)
+            | Msg::SheetLoaded(..)
             | Msg::SheetPicked(..)
             | Msg::TabDragEdge(..)
             | Msg::TabDragStart(..)
@@ -1118,6 +1119,27 @@ pub(crate) fn update_panels(state: &mut State, msg: Msg) -> Task<Msg> {
         Msg::BibEditor(edit) => return bib_editor::update(state, edit),
         Msg::Lt(edit) => return lt_panel::update(state, edit),
         Msg::Sheet(tab, edit) => return sheet_tab::update(state, tab, edit),
+        Msg::SheetLoaded(tab, path, result) => {
+            if state
+                .sheet_tabs
+                .get(&tab)
+                .is_some_and(|sheet| sheet.path == path)
+            {
+                match *result {
+                    Ok(sheet) => {
+                        state.doc_stats.insert(tab, (sheet.rows.len() as u64, 0));
+                        state.sheet_tabs.insert(tab, sheet);
+                    }
+                    Err(error) => {
+                        if let Some(sheet) = state.sheet_tabs.get_mut(&tab) {
+                            sheet.status = format!("Errore caricamento foglio: {error}");
+                        }
+                        state.status = format!("Impossibile aprire il file: {error}");
+                    }
+                }
+            }
+            return Task::none();
+        }
         Msg::CsvOpen(choice) => return sheet_tab::csv_answer(state, choice),
         Msg::CsvRemember(on) => {
             if let Some((_, _, remember)) = &mut state.csv_ask {

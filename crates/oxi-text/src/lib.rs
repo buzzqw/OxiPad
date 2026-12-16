@@ -256,6 +256,9 @@ pub struct TextBuffer {
     undo_group_window: Duration,
     last_group: Option<LastGroup>,
     last_edit_at: Option<Instant>,
+    /// Testo cancellato all'indietro accumulato al contrario per il gruppo
+    /// undo attivo: evita `insert_str(0, ...)` O(n²) a ogni backspace.
+    delete_pending: String,
     /// Test hook: when set inside the crate, [`TextBuffer::now`] returns
     /// this instead of the system clock so grouping tests are
     /// deterministic.  No public setter exists.
@@ -296,6 +299,7 @@ impl TextBuffer {
             undo_group_window: DEFAULT_UNDO_GROUP_WINDOW,
             last_group: None,
             last_edit_at: None,
+            delete_pending: String::new(),
             now_override: None,
         })
     }
@@ -349,6 +353,7 @@ impl TextBuffer {
             undo_group_window: DEFAULT_UNDO_GROUP_WINDOW,
             last_group: None,
             last_edit_at: None,
+            delete_pending: String::new(),
             now_override: None,
         })
     }
@@ -379,8 +384,24 @@ impl TextBuffer {
     /// barriers such as cursor movement or focus changes.  No-op when no
     /// group is open.
     pub fn break_undo_group(&mut self) {
+        self.flush_delete_pending();
         self.last_group = None;
         self.last_edit_at = None;
+    }
+
+    /// Materializza in un'unica `insert_str(0, ...)` il testo cancellato
+    /// all'indietro accumulato al contrario durante il gruppo attivo.
+    fn flush_delete_pending(&mut self) {
+        if self.delete_pending.is_empty() {
+            return;
+        }
+        if let Some(top) = self.undo.last_mut()
+            && top.inverse.len() == 1
+        {
+            let prepend: String = self.delete_pending.chars().rev().collect();
+            top.inverse[0].text.insert_str(0, &prepend);
+        }
+        self.delete_pending.clear();
     }
 
     /// Number of undo steps currently on the undo stack (after grouping).
@@ -459,10 +480,12 @@ impl TextBuffer {
                 }
             }
             GroupKind::DeleteBackward => {
-                // The newly deleted text precedes what the group already
-                // deleted, in both the forward span and the inverse text.
-                // In place: niente stringa nuova a ogni backspace.
-                top.inverse[0].text.insert_str(0, &inverse.text);
+                // Il testo cancellato si accumula al contrario in un buffer
+                // unico (materializzato in una volta a fine gruppo): prima
+                // `insert_str(0, ...)` copiava tutto il gruppo a ogni tasto.
+                for ch in inverse.text.chars().rev() {
+                    self.delete_pending.push(ch);
+                }
                 top.edits[0].start = edit.start;
                 top.inverse[0].start = edit.start;
                 top.inverse[0].end = edit.start;
@@ -797,10 +820,14 @@ impl TextBuffer {
         let now = self.now();
         let merge_kind = self.mergeable_kind(now, &transaction);
 
+        if !matches!(merge_kind, Some(GroupKind::DeleteBackward)) {
+            self.flush_delete_pending();
+        }
         self.redo.clear();
         let result = if let Some(kind) = merge_kind {
             self.last_group = Some(self.merge_into_top(kind, &transaction));
             if want_transaction {
+                self.flush_delete_pending();
                 Some(
                     self.undo
                         .last()
@@ -961,11 +988,13 @@ impl TextBuffer {
     /// After [`Self::undo`], `redo_top().inverse` are the edits just
     /// applied (coordinates in the text before the undo); after
     /// [`Self::redo`], `undo_top().edits` likewise.
-    pub fn undo_top(&self) -> Option<&Transaction> {
+    pub fn undo_top(&mut self) -> Option<&Transaction> {
+        self.flush_delete_pending();
         self.undo.last()
     }
 
-    pub fn redo_top(&self) -> Option<&Transaction> {
+    pub fn redo_top(&mut self) -> Option<&Transaction> {
+        self.flush_delete_pending();
         self.redo.last()
     }
 

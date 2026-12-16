@@ -360,16 +360,24 @@ impl LatexIndex {
             } else {
                 source.byte_line_starts.len()
             };
+            // Stack monotono: la fine di ogni sezione è la prossima a
+            // livello <= (prima O(numero sezioni²)).
+            let mut open: Vec<usize> = Vec::new();
             for i in first_section..index.sections.len() {
                 let level = index.sections[i].level;
-                let mut end = total_lines;
-                for next in &index.sections[i + 1..] {
-                    if next.level <= level {
-                        end = next.line;
+                let line = index.sections[i].line;
+                while let Some(&previous) = open.last() {
+                    if index.sections[previous].level >= level {
+                        index.sections[previous].end_line = line;
+                        open.pop();
+                    } else {
                         break;
                     }
                 }
-                index.sections[i].end_line = end;
+                open.push(i);
+            }
+            for previous in open {
+                index.sections[previous].end_line = total_lines;
             }
             index.packages.extend(spans.packages);
             index

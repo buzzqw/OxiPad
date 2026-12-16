@@ -231,6 +231,8 @@ pub struct WalkOptions {
 /// `os.walk` with the default `onerror=None`.
 pub struct Walker {
     options: WalkOptions,
+    filters: Vec<Vec<char>>,
+    exclude_filters: Vec<Vec<char>>,
     stack: Vec<PathBuf>,
     pending: Vec<PathBuf>,
 }
@@ -239,8 +241,20 @@ impl Walker {
     /// Start at `base`.  `base` itself is always visited; subdirectories only
     /// when [`WalkOptions::recurse`] is true.
     pub fn new(base: impl Into<PathBuf>, options: WalkOptions) -> Self {
+        let filters = options
+            .filters
+            .iter()
+            .map(|pattern| pattern.chars().collect())
+            .collect();
+        let exclude_filters = options
+            .exclude_filters
+            .iter()
+            .map(|pattern| pattern.chars().collect())
+            .collect();
         Self {
             options,
+            filters,
+            exclude_filters,
             stack: vec![base.into()],
             pending: Vec::new(),
         }
@@ -267,19 +281,19 @@ impl Walker {
                         }
                     }
                     Ok(_) => {
-                        if !self.options.filters.is_empty()
-                            && !self.options.filters.iter().any(|pattern| {
-                                fnmatch(pattern, &name, self.options.case_insensitive)
+                        // Pattern già in Vec<char>, nome convertito una volta:
+                        // prima ogni pattern ricreava entrambi i vettori.
+                        let name_chars: Vec<char> = name.chars().collect();
+                        if !self.filters.is_empty()
+                            && !self.filters.iter().any(|pattern| {
+                                fnmatch_chars(pattern, &name_chars, self.options.case_insensitive)
                             })
                         {
                             continue;
                         }
-                        if self
-                            .options
-                            .exclude_filters
-                            .iter()
-                            .any(|pattern| fnmatch(pattern, &name, self.options.case_insensitive))
-                        {
+                        if self.exclude_filters.iter().any(|pattern| {
+                            fnmatch_chars(pattern, &name_chars, self.options.case_insensitive)
+                        }) {
                             continue;
                         }
                         // `metadata` follows symlinks, like Python's `stat()`.
@@ -336,6 +350,10 @@ impl Iterator for Walker {
 pub fn fnmatch(pattern: &str, name: &str, case_insensitive: bool) -> bool {
     let pattern: Vec<char> = pattern.chars().collect();
     let name: Vec<char> = name.chars().collect();
+    fnmatch_chars(&pattern, &name, case_insensitive)
+}
+
+fn fnmatch_chars(pattern: &[char], name: &[char], case_insensitive: bool) -> bool {
     let (mut pattern_index, mut name_index) = (0usize, 0usize);
     // (index after the last `*`, name index when that `*` was tried)
     let mut star: Option<(usize, usize)> = None;

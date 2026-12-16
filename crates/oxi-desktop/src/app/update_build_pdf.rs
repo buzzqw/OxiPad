@@ -134,6 +134,7 @@ pub(crate) fn update_build_pdf(state: &mut State, msg: Msg) -> Task<Msg> {
         Msg::TerminalStream(BuildEvent::Partial(chunk)) => {
             // Trascrizione grezza (limitata) per «file:riga» e i test.
             state.terminal_output.push_str(&chunk);
+            state.terminal_output_revision = state.terminal_output_revision.wrapping_add(1);
             if state.terminal_output.len() > 400_000 {
                 let mut cut = state.terminal_output.len() - 300_000;
                 while !state.terminal_output.is_char_boundary(cut) {
@@ -209,6 +210,7 @@ pub(crate) fn update_build_pdf(state: &mut State, msg: Msg) -> Task<Msg> {
                 }
                 Err(error) => {
                     state.terminal_output.push_str(&format!("{error}\n"));
+                    state.terminal_output_revision = state.terminal_output_revision.wrapping_add(1);
                     state.status = format!("Comando non avviato: {error}");
                 }
             }

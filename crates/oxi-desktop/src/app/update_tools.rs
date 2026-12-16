@@ -69,6 +69,7 @@ pub(crate) fn update_tools_handles(msg: &Msg) -> bool {
             | Msg::QuickSearchStep(..)
             | Msg::QuickSearchSubmit
             | Msg::RunPlugin(..)
+            | Msg::ExternalPluginDone { .. }
             | Msg::FormatterDone { .. }
             | Msg::RunAuxDone { .. }
             | Msg::ChktexSaved(..)
@@ -234,6 +235,14 @@ pub(crate) fn update_tools(state: &mut State, msg: Msg) -> Task<Msg> {
                 return Task::none();
             }
             return run_plugin_message(state, plugin, command, None);
+        }
+        Msg::ExternalPluginDone {
+            plugin,
+            command,
+            result,
+        } => {
+            state.deliver_plugin_result(&plugin, &command, result);
+            return Task::none();
         }
         Msg::ToolbarEdit(edit) => customize_toolbar::update(state, edit),
         Msg::ToolbarContextMenu => {
