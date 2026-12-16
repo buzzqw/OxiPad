@@ -618,24 +618,19 @@ pub(crate) fn update_search_lsp(state: &mut State, msg: Msg) -> Task<Msg> {
                     state.info = Some(("Controlla aggiornamenti".to_string(), body));
                 }
                 Ok((tag, url, Some((asset_url, size, sha_url)))) => {
-                    let body = format!(
-                        "OxiPad {versione}: disponibile la release {tag}.\n\n\
-                         Puoi aggiornare subito: scarica il nuovo binario e sostituisci \
-                         quello in esecuzione (serve riavviare dopo).\n\n{url}"
-                    );
-                    state.info = Some(("Controlla aggiornamenti".to_string(), body));
                     state.pending_update = Some((tag.clone(), asset_url, size, sha_url));
                     state.prompt = Some(Prompt {
                         title: format!("Aggiornamento {tag} disponibile"),
-                        hint: "Scrivi INSTALLA e Invio per scaricare e applicare, \
-                               oppure qualsiasi altro testo per annullare"
-                            .to_string(),
+                        hint: format!(
+                            "OxiPad {versione}: scarica il nuovo binario e sostituisci \
+                             quello in esecuzione. Al termine riavvia l'app.\n\n{url}"
+                        ),
                         value: String::new(),
                         kind: PromptKind::UpdateInstall,
                     });
                     state.set_editor_keyboard(false);
                     state.status = format!("Aggiornamento {tag} disponibile");
-                    return operation::focus(PROMPT_INPUT);
+                    return Task::none();
                 }
                 Ok((tag, url, None)) => {
                     let body = format!(

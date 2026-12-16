@@ -55,9 +55,7 @@ pub(crate) fn update_build_pdf_handles(msg: &Msg) -> bool {
             | Msg::ProfilesSave
             | Msg::ProfilesSelect(..)
             | Msg::ProfilesSetActive
-            | Msg::SyncTexBackward
             | Msg::SyncTexBackwardDone(..)
-            | Msg::SyncTexForward
             | Msg::SyncTexForwardDone(..)
             | Msg::TerminalArea(..)
             | Msg::TerminalCopy
@@ -706,7 +704,6 @@ pub(crate) fn update_build_pdf(state: &mut State, msg: Msg) -> Task<Msg> {
         Msg::ExternalDone(message) => {
             state.status = message;
         }
-        Msg::SyncTexForward => return sync_tex_forward(state),
         Msg::SyncTexForwardDone(tab, result) => match result {
             Ok(hit) => {
                 if let Some(preview) = state.pdf_previews.get_mut(&tab) {
@@ -726,7 +723,6 @@ pub(crate) fn update_build_pdf(state: &mut State, msg: Msg) -> Task<Msg> {
             }
             Err(error) => state.status = error,
         },
-        Msg::SyncTexBackward => return sync_tex_backward(state),
         Msg::SyncTexBackwardDone(_tab, result) => match result {
             Ok(hit) => {
                 if state.open_path_at(hit.file.clone(), hit.line as u64, 1) {

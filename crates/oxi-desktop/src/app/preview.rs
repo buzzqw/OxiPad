@@ -346,45 +346,6 @@ pub(crate) fn sync_tex_forward(state: &mut State) -> Task<Msg> {
     )
 }
 
-pub(crate) fn sync_tex_backward(state: &mut State) -> Task<Msg> {
-    let Some(tab) = state.active() else {
-        state.status = "Nessun documento attivo".to_string();
-        return Task::none();
-    };
-    let Some(path) = active_path(state) else {
-        state.status = "Nessun documento attivo".to_string();
-        return Task::none();
-    };
-    if path
-        .extension()
-        .and_then(OsStr::to_str)
-        .is_none_or(|extension| {
-            !matches!(
-                extension.to_ascii_lowercase().as_str(),
-                "tex" | "ltx" | "latex"
-            )
-        })
-    {
-        state.status = "SyncTeX è disponibile per i file .tex/.ltx/.latex".to_string();
-        return Task::none();
-    }
-    let Some(pdf) = project_pdf_path(state) else {
-        state.status = format!("PDF non trovato per {}", path.display());
-        return Task::none();
-    };
-    let (page, _) = state.pdf_views.get(&tab).copied().unwrap_or((0, 1.5));
-    state.status = "SyncTeX: cerco la riga...".to_string();
-    Task::perform(
-        async move {
-            let (width, height) = pdf_page_size(&pdf, page)?;
-            SyncTex::new(path, pdf)
-                .pdf_to_tex(page + 1, width / 2.0, height / 2.0)
-                .ok_or_else(|| "nessun risultato SyncTeX per questa pagina".to_string())
-        },
-        move |result| Msg::SyncTexBackwardDone(tab, result),
-    )
-}
-
 pub(crate) fn sync_tex_click(
     state: &mut State,
     page: usize,
@@ -750,32 +711,9 @@ pub(crate) fn preview_view<'a>(state: &'a State) -> Element<'a, Msg> {
                         Msg::PdfToggleSyncHighlight,
                         Some(
                             "Mostra un segno sulla pagina nel punto trovato da SyncTeX \
-                             (TeX→PDF); senza, la posizione viene cercata ma non \
-                             evidenziata graficamente. ● = attivo."
-                                .to_string(),
-                        ),
-                    ),
-                    preview_button(
-                        c,
-                        "TeX→PDF",
-                        Msg::SyncTexForward,
-                        Some(
-                            "Cerca con SyncTeX il punto del PDF corrispondente alla \
-                             posizione corrente del cursore nel sorgente (solo .tex \
-                             compilato con -synctex=1), passa a quella pagina e la \
-                             evidenzia se l'evidenziazione è attiva."
-                                .to_string(),
-                        ),
-                    ),
-                    preview_button(
-                        c,
-                        "PDF→TeX",
-                        Msg::SyncTexBackward,
-                        Some(
-                            "Cerca con SyncTeX la riga del sorgente che corrisponde al \
-                             centro della pagina PDF corrente (solo .tex) e vi sposta il \
-                             cursore, aprendo anche il file se è un altro. Per un punto \
-                             preciso fai clic sul PDF con «Inverso» attivo."
+                             quando il cursore viene seguito nel PDF; senza, la \
+                             posizione viene cercata ma non evidenziata \
+                             graficamente. ● = attivo."
                                 .to_string(),
                         ),
                     ),

@@ -1273,9 +1273,7 @@ enum Msg {
     PdfClick(usize, f32, f32),
     PdfLinkOpen(Option<String>, Option<usize>),
     PdfToggleLinks,
-    SyncTexForward,
     SyncTexForwardDone(TabId, Result<TexToPdf, String>),
-    SyncTexBackward,
     SyncTexBackwardDone(TabId, Result<PdfToTex, String>),
     SearchInput(String),
     SearchDebounce(u64),
@@ -1497,7 +1495,7 @@ enum PromptKind {
     AutobackupDir,
     /// «Directory CWL»: separate da `;` o `:`.
     CwlDirs,
-    /// Conferma aggiornamento online: scrivere INSTALLA per applicarlo.
+    /// Conferma aggiornamento online: il pulsante «Aggiorna» lo applica.
     UpdateInstall,
     /// File browser: nome del nuovo file nella cartella target.
     FileNewFile,

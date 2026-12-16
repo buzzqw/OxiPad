@@ -459,10 +459,7 @@ pub(crate) fn update_menus(state: &mut State, msg: Msg) -> Task<Msg> {
                     );
                 }
                 PromptKind::UpdateInstall => {
-                    if !prompt.value.trim().eq_ignore_ascii_case("installa") {
-                        state.pending_update = None;
-                        state.status = "Aggiornamento annullato".to_string();
-                    } else if std::env::var_os("OXIPAD_NO_UPDATE_CHECK").is_some() {
+                    if std::env::var_os("OXIPAD_NO_UPDATE_CHECK").is_some() {
                         state.pending_update = None;
                         state.status =
                             "Aggiornamento simulato nei test (rete disabilitata)".to_string();
@@ -684,6 +681,13 @@ pub(crate) fn update_menus(state: &mut State, msg: Msg) -> Task<Msg> {
         }
         Msg::ColumnDialog(edit) => return column_dialog::update(state, edit),
         Msg::PromptClose => {
+            if matches!(
+                state.prompt.as_ref().map(|prompt| prompt.kind),
+                Some(PromptKind::UpdateInstall)
+            ) {
+                state.pending_update = None;
+                state.status = "Aggiornamento annullato".to_string();
+            }
             state.prompt = None;
             state.bib_wizard = None;
             state.set_editor_keyboard(true);

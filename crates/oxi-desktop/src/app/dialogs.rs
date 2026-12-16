@@ -1091,7 +1091,16 @@ pub(crate) fn prompt_overlay(state: &State) -> Element<'_, Msg> {
     let Some(prompt) = &state.prompt else {
         return Space::new().into();
     };
-    let input: Element<'_, Msg> = {
+    // L'aggiornamento non chiede testo: niente campo (il cui placeholder
+    // troncava il messaggio), hint come testo a capo e pulsante Aggiorna.
+    let is_update = prompt.kind == PromptKind::UpdateInstall;
+    let input: Element<'_, Msg> = if is_update {
+        text(prompt.hint.clone())
+            .size(12)
+            .color(c.text)
+            .width(Length::Fill)
+            .into()
+    } else {
         let field = text_input(&prompt.hint, &prompt.value)
             .style(qt_line_edit_style(c))
             .id(PROMPT_INPUT)
@@ -1127,7 +1136,11 @@ pub(crate) fn prompt_overlay(state: &State) -> Element<'_, Msg> {
             row![
                 Space::new().width(Length::Fill),
                 settings_button(c, "Annulla", Msg::PromptClose),
-                settings_button(c, "OK", Msg::PromptSubmit),
+                settings_button(
+                    c,
+                    if is_update { "Aggiorna" } else { "OK" },
+                    Msg::PromptSubmit,
+                ),
             ]
             .spacing(8),
         ]

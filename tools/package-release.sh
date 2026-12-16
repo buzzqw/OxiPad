@@ -3,8 +3,12 @@
 # tarball con eseguibile e documentazione per l'installazione manuale.
 #
 # Uso (dalla root del repo):
-#   PROFILE=release ./install.sh          # build release (fat LTO)
-#   ./tools/package-release.sh [tag]      # default: v$(cat VERSION)
+#   ./tools/release.sh [tag]              # SOLO build Docker (glibc 2.35): percorso release
+#   ./tools/package-release.sh [tag] [binario]
+#                                         # default: v$(cat VERSION), target/release/oxipad
+# Il secondo argomento è il sorgente del binario (release.sh passa quello
+# buildato in Docker). Senza, si usa la build locale: su distri rolling il
+# gate GLIBC qui sotto blocca la pubblicazione, come deve essere.
 # Output in dist/:
 #   oxipad-<tag>-linux-<arch>                 binario grezzo (updater)
 #   oxipad-<tag>-linux-<arch>.sha256          checksum del binario
@@ -20,16 +24,33 @@ cd "$root"
 
 tag="${1:-v$(cat VERSION)}"
 arch=$(uname -m)
-bin="target/release/oxipad"
-[[ -x "$bin" ]] || { echo "binario assente: $bin (builda prima con PROFILE=release ./install.sh)"; exit 1; }
+bin="${2:-target/release/oxipad}"
+glibc_max="${OXIPAD_GLIBC_MAX:-2.35}"
+[[ -x "$bin" ]] || { echo "binario assente: $bin (per le release usa ./tools/release.sh)"; exit 1; }
+
+# Gate GLIBC: un binario buildato su distro rolling richiede glibc troppo
+# nuove per gli utenti. Tetto default 2.35 (Ubuntu 22.04).
+if command -v objdump >/dev/null; then
+    max=$(objdump -T "$bin" | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -n 1 | sed 's/^GLIBC_//')
+    if [[ -z "$max" || "$(printf '%s\n%s\n' "$max" "$glibc_max" | sort -V | tail -n 1)" != "$glibc_max" ]]; then
+        echo "ERRORE: $bin richiede GLIBC $max (tetto $glibc_max): non pubblicabile." >&2
+        echo "Usa ./tools/release.sh (build Docker ubuntu:22.04)." >&2
+        exit 1
+    fi
+    echo "gate GLIBC ok: $bin richiede <= $max (tetto $glibc_max)"
+else
+    echo "ATTENZIONE: objdump assente, gate GLIBC saltato" >&2
+fi
 
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 mkdir -p dist "$stage/pkg"
 
 raw="dist/oxipad-$tag-linux-$arch"
-cp "$bin" "$raw"
-chmod +x "$raw"
+# release.sh passa come sorgente lo stesso path già in dist/: niente cp.
+[[ "$bin" != "$raw" ]] && cp "$bin" "$raw"
+# Il binario da Docker arriva di root ma già 0755: chmod solo se serve.
+[[ -x "$raw" ]] || chmod +x "$raw"
 (cd dist && sha256sum "$(basename "$raw")" > "$(basename "$raw").sha256")
 
 install -m755 "$bin" "$stage/pkg/oxipad"

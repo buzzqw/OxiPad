@@ -4034,8 +4034,8 @@ fn profile_actions_change_overrides() {
     let _ = fs::remove_dir_all(&env.root);
 }
 
-/// Aggiornamento online: nei test la rete è isolata, quindi la conferma
-/// INSTALLA si ferma alla simulazione senza scaricare nulla.
+/// Aggiornamento online: nei test la rete è isolata, quindi il pulsante
+/// «Aggiorna» (PromptSubmit senza testo) si ferma alla simulazione.
 #[test]
 fn release_asset_matches_linux_and_windows_conventions() {
     let assets = vec![
@@ -4073,8 +4073,8 @@ fn update_install_confirm_is_simulated_in_tests() {
     ));
     state.prompt = Some(Prompt {
         title: "Aggiornamento v99.0.0 disponibile".to_string(),
-        hint: "Scrivi INSTALLA".to_string(),
-        value: "installa".to_string(),
+        hint: "Scarica il nuovo binario e sostituisci quello in esecuzione.".to_string(),
+        value: String::new(),
         kind: PromptKind::UpdateInstall,
     });
     let _ = update(&mut state, Msg::PromptSubmit);
@@ -4085,6 +4085,22 @@ fn update_install_confirm_is_simulated_in_tests() {
     );
     assert!(state.pending_update.is_none(), "aggiornamento consumato");
     assert!(state.prompt.is_none(), "prompt chiuso");
+    // «Annulla» scarta l'aggiornamento in attesa, non lo lascia lì.
+    state.pending_update = Some((
+        "v99.0.0".to_string(),
+        "https://127.0.0.1:9/oxipad".to_string(),
+        1,
+        None,
+    ));
+    state.prompt = Some(Prompt {
+        title: "Aggiornamento v99.0.0 disponibile".to_string(),
+        hint: "Scarica il nuovo binario e sostituisci quello in esecuzione.".to_string(),
+        value: String::new(),
+        kind: PromptKind::UpdateInstall,
+    });
+    let _ = update(&mut state, Msg::PromptClose);
+    assert!(state.pending_update.is_none(), "aggiornamento annullato");
+    assert_eq!(state.status, "Aggiornamento annullato");
     let _ = fs::remove_dir_all(&env.root);
 }
 

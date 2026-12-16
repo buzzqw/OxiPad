@@ -249,6 +249,53 @@ fn latex_preview_without_pdf_shows_the_structure() {
     );
 }
 
+/// La sincronizzazione PDF↔sorgente passa dai toggle «Sync» (il cursore
+/// seguito nella preview) e «Inverso» (clic nel PDF → sorgente): i pulsanti
+/// espliciti TeX→PDF/PDF→TeX non devono tornare sulla barra.
+#[test]
+fn pdf_preview_toolbar_keeps_sync_toggles_without_synctex_buttons() {
+    isolate_network();
+    let env = Env::new("vista-sync");
+    let (mut state, _) = fresh(&env, 1, Doc::Tex);
+    fs::write(env.file("doc.pdf"), oxi_pdf::text_pdf("pagina di prova")).unwrap();
+    let tab = state.active().unwrap();
+    state.pdf_previews.insert(
+        tab,
+        PdfPreview {
+            stamp: (0, 0, 0),
+            page: 0,
+            pages: 1,
+            zoom: 1.0,
+            handles: vec![None],
+            page_size: (595.0, 842.0),
+            sync_marker: None,
+            continuous: false,
+            crop: (0.0, 0.0, 0.0, 0.0),
+            crop_requested: (0.0, 0.0, 0.0, 0.0),
+            crops: Vec::new(),
+            links: vec![Vec::new()],
+        },
+    );
+    state.panels.right_open = true;
+    let _ = update(&mut state, Msg::Nothing);
+    assert!(
+        visible(&state, "● Sync").is_some(),
+        "il toggle «Sync» (cursore seguito nel PDF) non è visibile"
+    );
+    assert!(
+        visible(&state, "● Inverso").is_some(),
+        "il toggle «Inverso» (clic nel PDF → sorgente) non è visibile"
+    );
+    for label in ["TeX→PDF", "PDF→TeX"] {
+        assert_eq!(
+            visible(&state, label),
+            None,
+            "il pulsante «{label}» ridondante è tornato sulla barra"
+        );
+    }
+    let _ = fs::remove_dir_all(&env.root);
+}
+
 /// Riferimento esportato dal upstream vivo (`tools/npq_export.py`).
 const NPQ_MENU: &str = include_str!("../../../fixtures/ui/npq_menu.tsv");
 
@@ -1119,6 +1166,50 @@ fn prompt_dialog_is_centered_in_the_window() {
         (panel_left - expected).abs() <= 2.0,
         "prompt non centrato: pannello a {panel_left}, atteso {expected}"
     );
+}
+
+/// Il prompt di aggiornamento mostra il messaggio per intero (a capo,
+/// non troncato in un campo) e il pulsante «Aggiorna», non «OK».
+#[test]
+fn update_prompt_shows_aggiorna_button_and_wrapped_hint() {
+    isolate_network();
+    let env = Env::new("vista-aggiorna");
+    let (mut state, _) = fresh(&env, 1, Doc::Tex);
+    let hint = "OxiPad 1.0.0: scarica il nuovo binario e sostituisci quello in \
+                esecuzione. Al termine riavvia l'app."
+        .to_string();
+    state.pending_update = Some((
+        "v9.9.9".to_string(),
+        "https://example.test/oxipad".to_string(),
+        1,
+        None,
+    ));
+    state.prompt = Some(Prompt {
+        title: "Aggiornamento v9.9.9 disponibile".into(),
+        hint: hint.clone(),
+        value: String::new(),
+        kind: PromptKind::UpdateInstall,
+    });
+    let _ = update(&mut state, Msg::Nothing);
+    assert!(
+        visible(&state, "Aggiorna").is_some(),
+        "il pulsante «Aggiorna» non è visibile"
+    );
+    assert_eq!(
+        visible(&state, "OK"),
+        None,
+        "il prompt di aggiornamento non deve chiedere testo"
+    );
+    let bounds = visible(&state, &hint).expect("il messaggio di aggiornamento non è visibile");
+    assert!(
+        bounds.height > 30.0,
+        "messaggio troncato su una riga sola: {bounds:?}"
+    );
+    assert!(
+        bounds.width <= PROMPT_W,
+        "messaggio fuori dal pannello: {bounds:?}"
+    );
+    let _ = fs::remove_dir_all(&env.root);
 }
 
 /// Le zone di drop della vista divisa partono sotto la striscia delle

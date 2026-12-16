@@ -1,35 +1,81 @@
 # Build riproducibile dell'asset Linux per le release GitHub.
 #
-# Uso (dalla root del repo):
+# Uso (dalla root del repo) — preferire tools/release.sh, che fa anche
+# build locale del tarball e verifica GLIBC sull'host:
+#   ./tools/release.sh [tag]        # default: v$(cat VERSION)
+# Manuale:
 #   docker build -f docker/Dockerfile.release --build-arg TAG=v1.0.0 -t oxipad-release .
 #   mkdir -p dist && docker run --rm -v "$PWD/dist:/out" oxipad-release
 # Produce in dist/: oxipad-<TAG>-linux-x86_64 (+ .sha256), la convenzione
 # che l'updater in-app riconosce. Vedi docs/RELEASE.md.
 #
-# Nota rete: il build scarica i crate da crates.io; in ambienti con
-# proxy serve passare le env HTTPS_PROXY/SSL_CERT_FILE al docker build.
-FROM rust:1.97-slim-bookworm
+# Base Ubuntu 22.04 (glibc 2.35): la glibc più bassa che copre ancora una
+# distro supportata e diffusa (Ubuntu 22.04 LTS, Debian 12+, Fedora 37+).
+# Scendere a 2.31 significherebbe puntare solo a sistemi fuori supporto.
+# Un RUN di verifica a fine build fallisce se il binario chiede di più
+# del tetto (argomento GLIBC_MAX, default 2.35).
+# NON pubblicare mai binari buildati sulla macchina locale (distro rolling
+# = glibc troppo nuova per gli utenti): per le release usare solo questo.
+# Le build interne/di sviluppo locali restano libere di usare la glibc
+# dell'host (./install.sh), non finiscono in dist/.
+#
+# Nota rete: il build scarica i crate da crates.io e rustup da static.rust-lang.org.
+FROM ubuntu:22.04
 
-# Stesse librerie di sistema del workflow CI (.github/workflows/tests.yml).
-RUN apt-get update -qq && apt-get install -y --no-install-recommends \
+ENV DEBIAN_FRONTEND=noninteractive
+
+# Stesse librerie di sistema del workflow CI (.github/workflows/tests.yml,
+# che gira già su ubuntu-22.04), più il bootstrap della toolchain
+# (curl/ca-certificates/build-essential per rustup e i crate *-sys) e
+# binutils (objdump per il gate GLIBC qui sotto).
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      ca-certificates curl build-essential pkg-config binutils \
       libegl1 libgl1 libxkbcommon-x11-0 libdbus-1-3 \
       libfontconfig1 libfreetype6 libxcb-cursor0 libxcb-icccm4 \
       libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 \
       libxcb-shape0 libxcb-xfixes0 libxcb-xkb1 libxkbcommon0 \
       libxcomposite1 libxdamage1 libxrandr2 libasound2 \
-      libxtst6 libxi6 pkg-config \
+      libxtst6 libxi6 \
   && rm -rf /var/lib/apt/lists/*
+
+# Rust 1.97 via rustup. La probe di versione fa fallire il layer se la
+# toolchain stessa non gira su glibc 2.35.
+RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs -o /tmp/rustup-init.sh && \
+    sh /tmp/rustup-init.sh -y --profile minimal --default-toolchain 1.97 && \
+    rm -f /tmp/rustup-init.sh
+ENV PATH="/root/.cargo/bin:${PATH}"
+RUN rustc --version && cargo --version
+
+# Velocità solo per le build Docker: codegen parallelo + LTO thin (le env
+# vincono sul profilo release del manifest; le build locali restano sul
+# profilo del manifest). Il tempo di build cala molto, a fronte di un
+# piccolo delta di dimensione/prestazioni.
+ENV CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 \
+    CARGO_PROFILE_RELEASE_LTO=thin
 
 WORKDIR /src
 COPY . .
 
 ARG TAG=dev
 ENV TAG=$TAG
+# Tetto GLIBC ammesso per il binario pubblicato (Ubuntu 22.04 = 2.35).
+ARG GLIBC_MAX=2.35
 # Chiave pubblica plugin (opzionale): --build-arg PUBKEY=<hex> la incorpora
 # nel binario (option_env OXIPAD_PLUGIN_PUBKEY in oxi-plugin).
 ARG PUBKEY=""
 ENV OXIPAD_PLUGIN_PUBKEY=$PUBKEY
 
-RUN cargo build --release -p oxi-desktop
+# I cache mount mantengono registry e target/ tra rebuild della stessa
+# macchina (le dipendenze non ricompilano se cambiano solo i nostri
+# sorgenti). Il contenuto dei cache mount NON entra nel layer dell'immagine,
+# da qui /release come destinazione intermedia.
+RUN --mount=type=cache,target=/root/.cargo/registry \
+    --mount=type=cache,target=/src/target,sharing=locked \
+    cargo build --release --locked -p oxi-desktop && \
+    mkdir -p /release && cp target/release/oxipad /release/oxipad && \
+    max=$(objdump -T /release/oxipad | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -n 1 | sed 's/^GLIBC_//') && \
+    echo "gate GLIBC: binario richiede <= $max (tetto: $GLIBC_MAX)" && \
+    [ -n "$max" ] && \
+    [ "$(printf '%s\n%s\n' "$max" "$GLIBC_MAX" | sort -V | tail -n 1)" = "$GLIBC_MAX" ]
 
-CMD ["sh", "-c", "mkdir -p /out && cp target/release/oxipad /out/oxipad-$TAG-linux-x86_64 && cd /out && sha256sum oxipad-$TAG-linux-x86_64 > oxipad-$TAG-linux-x86_64.sha256 && ls -l /out"]
+CMD ["sh", "-c", "mkdir -p /out && cp /release/oxipad /out/oxipad-$TAG-linux-x86_64 && cd /out && sha256sum oxipad-$TAG-linux-x86_64 > oxipad-$TAG-linux-x86_64.sha256 && ls -l /out"]

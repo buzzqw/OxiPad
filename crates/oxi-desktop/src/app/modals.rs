@@ -205,6 +205,13 @@ impl State {
                 self.set_editor_keyboard(true);
             }
             Modal::Prompt => {
+                if matches!(
+                    self.prompt.as_ref().map(|prompt| prompt.kind),
+                    Some(PromptKind::UpdateInstall)
+                ) {
+                    self.pending_update = None;
+                    self.status = "Aggiornamento annullato".to_string();
+                }
                 self.prompt = None;
                 self.bib_wizard = None;
                 self.set_editor_keyboard(true);

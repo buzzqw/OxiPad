@@ -676,6 +676,16 @@ pub(crate) fn update_editor(state: &mut State, msg: Msg) -> Task<Msg> {
                     match state.top_modal() {
                         Some(Modal::Recovery) => return update(state, Msg::RecoveryAccept),
                         Some(top @ (Modal::Info | Modal::Help)) => return state.close_modal(top),
+                        // Il prompt di aggiornamento non ha campo: Invio
+                        // vale come il pulsante «Aggiorna».
+                        Some(Modal::Prompt)
+                            if matches!(
+                                state.prompt.as_ref().map(|prompt| prompt.kind),
+                                Some(PromptKind::UpdateInstall)
+                            ) =>
+                        {
+                            return update(state, Msg::PromptSubmit);
+                        }
                         _ => {}
                     }
                 }
