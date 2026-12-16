@@ -9565,9 +9565,69 @@ fn spell_done_for_another_tab_is_ignored() {
     state.spell_words = vec!["keep".into()];
     let _ = update(
         &mut state,
-        Msg::SpellDone(other, Ok("parola estranea\n".to_string())),
+        Msg::SpellDone(other, Ok("parola estranea\n".to_string()), true),
     );
     assert_eq!(state.spell_words, ["keep"]);
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+#[test]
+fn spell_diagnostics_apply_to_untitled_document() {
+    isolate_network();
+    let env = Env::new("spell-untitled");
+    let (mut state, mut rt) = fresh(&env, 2, Doc::Md);
+    let task = run_action(&mut state, Action::New);
+    drive(&mut state, task, &mut rt);
+    state.settings.toggle_spell_check();
+    set_text(&mut state, "mammma");
+    state.spell_words = vec!["mammma".to_string()];
+    state.spell_last_run = None;
+    state.update_editor_diagnostics();
+    let editor = state.active_editor().expect("editor attivo");
+    assert!(
+        editor.diagnostics().iter().any(|diag| diag.start == 0
+            && diag.end == 6
+            && diag.kind == oxi_editor::DiagKind::Warning),
+        "diagnostiche: {:?}",
+        editor.diagnostics()
+    );
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+#[test]
+fn spell_check_rechecks_after_typing() {
+    isolate_network();
+    let Ok(unknown) = crate::spell::check(&["casa".to_string(), "mammma".to_string()], "it") else {
+        return;
+    };
+    if !unknown.contains_key("mammma") {
+        return;
+    }
+    let env = Env::new("spell-typing");
+    let (mut state, mut rt) = fresh(&env, 3, Doc::Md);
+    let task = run_action(&mut state, Action::New);
+    drive(&mut state, task, &mut rt);
+    let task = run_action(&mut state, Action::ToggleSpellCheck);
+    drive(&mut state, task, &mut rt);
+    assert!(state.settings.spell_check());
+    set_text(&mut state, "mammma");
+    // Un messaggio qualsiasi chiude l'update: il wrapper programma il
+    // ricontrollo debounced dopo la modifica.
+    let task = update(&mut state, Msg::CloseMenus);
+    drive(&mut state, task, &mut rt);
+    assert!(
+        state.spell_words.iter().any(|word| word == "mammma"),
+        "parole: {:?}",
+        state.spell_words
+    );
+    let editor = state.active_editor().expect("editor attivo");
+    assert!(
+        editor.diagnostics().iter().any(|diag| diag.start == 0
+            && diag.end == 6
+            && diag.kind == oxi_editor::DiagKind::Warning),
+        "diagnostiche: {:?}",
+        editor.diagnostics()
+    );
     let _ = fs::remove_dir_all(&env.root);
 }
 

@@ -363,6 +363,8 @@ impl State {
             snippet_stop_index: 0,
             calltip_text: String::new(),
             spell_words: Vec::new(),
+            spell_checked_revision: None,
+            spell_edit_generation: 0,
             spell_review: None,
             incremental: None,
             print: None,

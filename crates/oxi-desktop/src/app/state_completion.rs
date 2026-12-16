@@ -84,18 +84,13 @@ impl State {
     /// hunspell, come il checker di TeXstudio.
     pub(crate) fn update_editor_diagnostics(&mut self) {
         let Some(tab) = self.active() else { return };
-        let Some(active_path) = active_path(self) else {
-            // Documento senza nome: solo i suggerimenti LanguageTool.
-            let grammar = lt_grammar(lt_panel::current(self, tab));
-            if let Some(editor) = self.documents.get_mut(&tab) {
-                editor.set_diagnostics(grammar);
-            }
-            return;
-        };
+        let active_path = active_path(self);
         // Un `canonicalize` per file distinto e uno per il documento attivo:
         // prima erano due chiamate di sistema per ogni riferimento/citazione
         // del progetto a ogni aggiornamento.
-        let active_canonical = active_path.canonicalize().ok();
+        let active_canonical = active_path
+            .as_ref()
+            .and_then(|path| path.canonicalize().ok());
         let canonical: std::cell::RefCell<HashMap<PathBuf, Option<PathBuf>>> =
             std::cell::RefCell::new(HashMap::new());
         let same_file = |file: &Option<PathBuf>| match (file, &active_canonical) {
@@ -111,10 +106,11 @@ impl State {
         };
         let mut diags: Vec<oxi_editor::Diagnostic> = Vec::new();
         let spell_enabled = self.settings.spell_check();
-        if self
-            .documents
-            .get(&tab)
-            .is_some_and(|editor| editor.highlight_mode() == HighlightMode::Latex)
+        if active_path.is_some()
+            && self
+                .documents
+                .get(&tab)
+                .is_some_and(|editor| editor.highlight_mode() == HighlightMode::Latex)
             && let Some(index) = self.completion_latex_index(tab)
         {
             for item in &index.undefined {
@@ -239,6 +235,35 @@ impl State {
         if let Some(editor) = self.documents.get_mut(&tab) {
             editor.set_diagnostics(diags);
         }
+    }
+
+    /// Programma il ricontrollo ortografico dopo una modifica (debounce).
+    /// La generazione invalida i timer precedenti; nessuna chiamata se la
+    /// revisione non è cambiata o il controllo è disattivo.
+    pub(crate) fn schedule_spell_refresh(&mut self) -> Task<Msg> {
+        if !self.settings.spell_check() {
+            self.spell_checked_revision = None;
+            return Task::none();
+        }
+        let Some(tab) = self.active() else {
+            return Task::none();
+        };
+        let Some(revision) = self.documents.get(&tab).map(Editor::revision) else {
+            return Task::none();
+        };
+        if self.spell_checked_revision == Some((tab, revision)) {
+            return Task::none();
+        }
+        self.spell_checked_revision = Some((tab, revision));
+        self.spell_edit_generation = self.spell_edit_generation.wrapping_add(1);
+        let generation = self.spell_edit_generation;
+        Task::perform(
+            async move {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                generation
+            },
+            Msg::SpellRefresh,
+        )
     }
 
     /// Evidenzia la coppia (parentesi/ambiente) sotto il cursore.

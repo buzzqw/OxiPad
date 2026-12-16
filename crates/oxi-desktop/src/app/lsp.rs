@@ -636,8 +636,19 @@ pub(crate) fn languagetool_entries_at(
 }
 
 pub(crate) fn spell_task(state: &mut State) -> Task<Msg> {
+    spell_task_with(state, true)
+}
+
+/// Controllo in background dopo una modifica: non tocca la status bar.
+pub(crate) fn spell_task_background(state: &mut State) -> Task<Msg> {
+    spell_task_with(state, false)
+}
+
+fn spell_task_with(state: &mut State, announce: bool) -> Task<Msg> {
     let Some(editor) = state.active_editor() else {
-        state.status = "Nessun documento attivo".to_string();
+        if announce {
+            state.status = "Nessun documento attivo".to_string();
+        }
         return Task::none();
     };
     // Tutto fuori dal thread UI: scansione LaTeX, dedup (su un documento
@@ -646,10 +657,15 @@ pub(crate) fn spell_task(state: &mut State) -> Task<Msg> {
     // comandi, chiavi e matematica non si controllano.
     let tab = state.active().expect("editor attivo");
     let full_text = editor.text().to_string();
+    let revision = editor.revision();
     let user_words: std::collections::HashSet<String> =
         state.settings.spell_user_words().into_iter().collect();
     let language = state.settings.dictionary_language().to_string();
-    state.status = "Controllo ortografico…".to_string();
+    state.spell_checked_revision = Some((tab, revision));
+    state.spell_edit_generation = state.spell_edit_generation.wrapping_add(1);
+    if announce {
+        state.status = "Controllo ortografico…".to_string();
+    }
     Task::perform(
         async move {
             lsp_blocking(move || {
@@ -699,7 +715,7 @@ pub(crate) fn spell_task(state: &mut State) -> Task<Msg> {
             })
             .await
         },
-        move |result| Msg::SpellDone(tab, result),
+        move |result| Msg::SpellDone(tab, result, announce),
     )
 }
 

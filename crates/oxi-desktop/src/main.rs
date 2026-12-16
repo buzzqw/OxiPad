@@ -1133,6 +1133,8 @@ enum Msg {
     ProfilesMove(isize),
     /// Scadenza del debounce «Compila durante la modifica».
     BuildEditDebounce(u64),
+    /// Scadenza del controllo ortografico dopo una modifica.
+    SpellRefresh(u64),
     LspStart,
     LspDone(Result<Vec<LspDiagnostic>, String>),
     LspCompletionDone(Result<Vec<CompletionItem>, String>),
@@ -1147,7 +1149,7 @@ enum Msg {
     LspReferencesDone(Result<Vec<oxi_lsp::LspLocation>, String>),
     LspRenameDone(Result<Vec<(PathBuf, Vec<oxi_lsp::TextEdit>)>, String>),
     LspFormatDone(PathBuf, Result<Vec<oxi_lsp::TextEdit>, String>),
-    SpellDone(TabId, Result<String, String>),
+    SpellDone(TabId, Result<String, String>, bool),
     Spell(spell::Edit),
     ExternalChange(ExternalEdit),
     Incremental(incremental::Edit),
@@ -2116,6 +2118,10 @@ struct State {
     calltip_text: String,
     /// Parole hunspell non riconosciute (squiggle ortografici).
     spell_words: Vec<String>,
+    /// `(scheda, revisione)` per cui è stato programmato o avviato l'ultimo controllo.
+    spell_checked_revision: Option<(TabId, u64)>,
+    /// Generazione del debounce del controllo ortografico.
+    spell_edit_generation: u64,
     spell_review: Option<spell::Review>,
     incremental: Option<incremental::Bar>,
     print: Option<print::Dialog>,
@@ -3667,7 +3673,8 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
     state.update_depth -= 1;
     if state.update_depth == 0 {
         pointer_track::set_tracking(pointer_followers_active(state));
-        Task::batch([task, state.take_background()])
+        let spell = state.schedule_spell_refresh();
+        Task::batch([task, state.take_background(), spell])
     } else {
         task
     }

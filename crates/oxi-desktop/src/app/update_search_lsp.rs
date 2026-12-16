@@ -11,6 +11,7 @@ pub(crate) fn update_search_lsp_handles(msg: &Msg) -> bool {
     matches!(
         msg,
         Msg::BuildEditDebounce(..)
+            | Msg::SpellRefresh(..)
             | Msg::ClipboardSeed(..)
             | Msg::CompletionPick(..)
             | Msg::DiagnosticFix(..)
@@ -742,12 +743,17 @@ pub(crate) fn update_search_lsp(state: &mut State, msg: Msg) -> Task<Msg> {
                 state.status = format!("Scaricamento aggiornamento fallito: {error}");
             }
         },
+        Msg::SpellRefresh(generation) => {
+            if generation == state.spell_edit_generation && state.settings.spell_check() {
+                return spell_task_background(state);
+            }
+        }
         Msg::Spell(edit) => return spell::update(state, edit),
         Msg::Incremental(edit) => incremental::update(state, edit),
-        Msg::SpellDone(tab, result) => match result {
-            Ok(words) if state.active() != Some(tab) => {
-                // Risultato di una scheda non più attiva: scartato, non
-                // applicato alla scheda sbagliata.
+        Msg::SpellDone(tab, result, announce) => match result {
+            Ok(words) if state.active() != Some(tab) || !state.settings.spell_check() => {
+                // Risultato di una scheda non più attiva o controllo ormai
+                // disattivato: scartato.
                 let _ = words;
             }
             Ok(words) => {
@@ -774,14 +780,19 @@ pub(crate) fn update_search_lsp(state: &mut State, msg: Msg) -> Task<Msg> {
                     *seen.entry(word.to_string()).or_insert(0) += 1;
                 }
                 state.spell_words = seen.keys().cloned().collect();
-                state.status = match seen.len() {
-                    0 => "Ortografia: nessun errore".to_string(),
-                    total => format!("Ortografia: {total} parole da rivedere"),
-                };
+                if announce {
+                    state.status = match seen.len() {
+                        0 => "Ortografia: nessun errore".to_string(),
+                        total => format!("Ortografia: {total} parole da rivedere"),
+                    };
+                }
+                // I nuovi verdeti devono comparire subito, senza aspettare
+                // la finestra di throttle della scansione diagnostica.
+                state.spell_last_run = None;
                 state.update_editor_diagnostics();
             }
             Err(error) => {
-                if state.active() == Some(tab) {
+                if state.active() == Some(tab) && announce {
                     state.status = format!("Ortografia: {error}");
                 }
             }
