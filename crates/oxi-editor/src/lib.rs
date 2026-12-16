@@ -37,6 +37,7 @@ pub mod highlight;
 mod line_index;
 #[cfg(feature = "view")]
 mod view;
+mod wrap_index;
 
 pub use editor::{
     DEFAULT_COLUMNS, DEFAULT_ROWS, DiagKind, Diagnostic, Editor, GitMarkKind, GitMarks, Key,

@@ -14,6 +14,7 @@ use oxi_text::{BufferError, ByteOffset, Edit, TextBuffer};
 
 use crate::highlight::{HighlightClass, HighlightMode, HighlightSpan, Highlighter, StyledRun};
 use crate::line_index::LineIndex;
+use crate::wrap_index::WrapIndex;
 
 /// Righe del viewport prima che il widget misuri lo spazio reale.
 pub const DEFAULT_ROWS: usize = 50;
@@ -697,11 +698,7 @@ pub struct Editor {
     left_column: usize,
     word_wrap: bool,
     wrap_width: Cell<usize>,
-    wrap_prefix: RefCell<Vec<u64>>,
-    /// Colonne di inizio delle righe visuali, per riga logica:
-    /// parallelo a `line_starts`. Le voci vuote sono le righe sporche
-    /// (una riga valida ha sempre almeno la partenza `0`).
-    wrap_rows: RefCell<Vec<Vec<usize>>>,
+    wrap_index: RefCell<WrapIndex>,
     wrap_dirty: Cell<WrapDirty>,
     wheel_rest: f32,
     /// `(righe, colonne)` interamente visibili; aggiornato dal widget.
@@ -834,8 +831,7 @@ impl Editor {
             left_column: 0,
             word_wrap: false,
             wrap_width: Cell::new(0),
-            wrap_prefix: RefCell::new(Vec::new()),
-            wrap_rows: RefCell::new(Vec::new()),
+            wrap_index: RefCell::new(WrapIndex::default()),
             wrap_dirty: Cell::new(WrapDirty::All),
             wheel_rest: 0.0,
             viewport: Cell::new((DEFAULT_ROWS, DEFAULT_COLUMNS)),
@@ -1978,7 +1974,7 @@ impl Editor {
     pub fn visual_line_count(&self) -> u64 {
         self.ensure_wrap_index();
         if self.word_wrap {
-            *self.wrap_prefix.borrow().last().unwrap_or(&0)
+            self.wrap_index.borrow().total()
         } else {
             self.line_count()
         }
@@ -1990,11 +1986,7 @@ impl Editor {
             return line;
         }
         self.ensure_wrap_index();
-        let prefix = self.wrap_prefix.borrow();
-        prefix
-            .get(line as usize)
-            .copied()
-            .unwrap_or_else(|| *prefix.last().unwrap_or(&0))
+        self.wrap_index.borrow().line_prefix(line as usize)
     }
 
     /// Riga visuale `visual` -> `(riga logica, riga visuale interna)`.
@@ -2003,13 +1995,8 @@ impl Editor {
             return (visual, 0);
         }
         self.ensure_wrap_index();
-        let prefix = self.wrap_prefix.borrow();
-        let line = match prefix.binary_search(&visual) {
-            Ok(index) => index,
-            Err(index) => index.saturating_sub(1),
-        }
-        .min(self.line_starts.len().saturating_sub(1));
-        let start = prefix.get(line).copied().unwrap_or(0);
+        let (line, start) = self.wrap_index.borrow().line_at_visual(visual);
+        let line = line.min(self.line_starts.len().saturating_sub(1));
         (line as u64, visual.saturating_sub(start))
     }
 
@@ -2029,8 +2016,11 @@ impl Editor {
         }
         self.ensure_wrap_index();
         let line = self.clamp_line(line);
-        let rows = self.wrap_rows.borrow();
-        match rows.get(line).and_then(|starts| starts.get(row as usize)) {
+        let index = self.wrap_index.borrow();
+        match index
+            .rows_of(line)
+            .and_then(|starts| starts.get(row as usize))
+        {
             Some(start) => *start as u64,
             None => self.display_column(line, self.line_end(line)) as u64 + 1,
         }
@@ -2043,9 +2033,9 @@ impl Editor {
         }
         self.ensure_wrap_index();
         let line = self.clamp_line(line);
-        let rows = self.wrap_rows.borrow();
-        match rows
-            .get(line)
+        let index = self.wrap_index.borrow();
+        match index
+            .rows_of(line)
             .and_then(|starts| starts.get(row as usize + 1))
         {
             Some(start) => *start as u64,
@@ -2085,8 +2075,8 @@ impl Editor {
         }
         self.ensure_wrap_index();
         let column = self.display_column(line, byte);
-        let rows = self.wrap_rows.borrow();
-        let slice: &[usize] = rows.get(line).map(Vec::as_slice).unwrap_or(&[]);
+        let index = self.wrap_index.borrow();
+        let slice: &[usize] = index.rows_of(line).map(Vec::as_slice).unwrap_or(&[]);
         let row = match slice.binary_search(&column) {
             Ok(index) => index,
             Err(index) => index.saturating_sub(1),
@@ -2101,25 +2091,19 @@ impl Editor {
         // Niente un Vec per riga finché il wrap non serve: su un file
         // da 100M+ righe sarebbero GB di vettori vuoti anche a wrap
         // spento. `ensure_wrap_index` ricostruisce da `WrapDirty::All`.
-        *self.wrap_rows.borrow_mut() = Vec::new();
-        self.wrap_prefix.borrow_mut().clear();
+        self.wrap_index.borrow_mut().clear();
         self.wrap_dirty.set(WrapDirty::All);
     }
 
     /// Ricalcola la cache di wrap di tutte le righe e i prefissi.
     fn rebuild_wrap_all(&self, width: usize) {
-        let mut prefix = Vec::with_capacity(self.line_starts.len() + 1);
-        let mut rows = Vec::with_capacity(self.line_starts.len());
-        prefix.push(0);
-        let mut total = 0_u64;
-        for line in 0..self.line_starts.len() {
-            let starts = self.word_wrap_starts(line, width);
-            total += starts.len() as u64;
-            prefix.push(total);
-            rows.push(starts);
-        }
-        *self.wrap_rows.borrow_mut() = rows;
-        *self.wrap_prefix.borrow_mut() = prefix;
+        let line_count = self.line_starts.len();
+        let mut index = WrapIndex::default();
+        index.rebuild(
+            line_count,
+            (0..line_count).map(|line| self.word_wrap_starts(line, width)),
+        );
+        *self.wrap_index.borrow_mut() = index;
         self.wrap_dirty.set(WrapDirty::Clean);
     }
 
@@ -2139,53 +2123,27 @@ impl Editor {
                 }
                 let first = first.min(line_count - 1);
                 let last = last.min(line_count - 1);
-                // Invariante attesa: cache parallela a `line_starts`,
-                // prefissi allineati e righe fuori intervallo valide
-                // (non vuote). Se salta, si ricade sul ricalcolo pieno.
-                // Prima si verificavano tutte le righe fuori intervallo
-                // (O(righe) a ogni tasto): l'invariante la mantiene
-                // `splice_wrap_for_edit`, qui bastano le lunghezze e le
-                // righe confinanti con il segmento sporco.
                 let valid = first <= last && {
-                    let rows = self.wrap_rows.borrow();
-                    let prefix = self.wrap_prefix.borrow();
-                    rows.len() == line_count
-                        && prefix.len() == line_count + 1
-                        && (first == 0 || !rows[first - 1].is_empty())
-                        && rows.get(last + 1).is_none_or(|starts| !starts.is_empty())
+                    let index = self.wrap_index.borrow();
+                    index.len() == line_count
+                        && (first == 0
+                            || index
+                                .rows_of(first - 1)
+                                .is_some_and(|rows| !rows.is_empty()))
+                        && index.rows_of(last + 1).is_none_or(|rows| !rows.is_empty())
                 };
                 if !valid {
                     self.rebuild_wrap_all(width);
                     return;
                 }
                 // Solo le righe sporche pagano il wrap carattere per
-                // carattere; le altre riusano la cache per-riga.
+                // carattere; il resto resta nei blocchi.
                 let new_rows: Vec<Vec<usize>> = (first..=last)
                     .map(|line| self.word_wrap_starts(line, width))
                     .collect();
-                let counts: Vec<u64> = new_rows.iter().map(|starts| starts.len() as u64).collect();
-                let stored_total = {
-                    let prefix = self.wrap_prefix.borrow();
-                    prefix[last + 1] - prefix[first]
-                };
-                let new_total: u64 = counts.iter().sum();
-                let delta = new_total as i64 - stored_total as i64;
-                self.wrap_rows
+                self.wrap_index
                     .borrow_mut()
-                    .splice(first..last + 1, new_rows);
-                {
-                    let mut prefix = self.wrap_prefix.borrow_mut();
-                    let mut cumulative = prefix[first];
-                    for (index, count) in counts.iter().enumerate() {
-                        cumulative += *count;
-                        prefix[first + 1 + index] = cumulative;
-                    }
-                    if delta != 0 {
-                        for entry in &mut prefix[last + 2..] {
-                            *entry = (*entry as i64 + delta) as u64;
-                        }
-                    }
-                }
+                    .replace_rows(first, last + 1, new_rows);
                 self.wrap_dirty.set(WrapDirty::Clean);
             }
         }
@@ -2198,27 +2156,15 @@ impl Editor {
     /// `start`/`end`/`inserted` sono in coordinate pre-edit. Siano
     /// `f`/`l` le righe logiche che contengono `start`/`end` e `m` i
     /// newline inseriti: le righe sostituite `f..=l` diventano `m + 1`
-    /// placeholder vuoti `f..=f + m` (come lo splice di `line_starts`,
-    /// che scarta gli inizi `f + 1..=l` e ne aggiunge `m`). L'intervallo
-    /// sporco si trasforma di conseguenza e si fonde col segmento.
-    ///
-    /// Se lo stato non è `All`, `wrap_prefix` riflette le somme dei
-    /// conteggi correnti per le righe pulite e dei conteggi-segnaposto
-    /// per quelle sporche (prima riga del segmento: il vecchio conteggio,
-    /// righe aggiunte: `1`): lo splice dei prefissi sposta la coda di
-    /// conseguenza, così a `ensure_wrap_index` basta riallineare il
-    /// segmento sporco e shiftare la coda del delta reale.
+    /// segnaposto vuoti; `ensure_wrap_index` ricalcola solo il segmento
+    /// sporco (e lo fonde con eventuali dirty precedenti).
     fn splice_wrap_for_edit(&self, start: usize, end: usize, inserted: &str) {
         let line_count = self.line_starts.len();
-        if line_count == 0 || self.wrap_rows.borrow().len() != line_count {
+        if line_count == 0 || self.wrap_index.borrow().len() != line_count {
             self.mark_wrap_all();
             return;
         }
         let dirty_before = self.wrap_dirty.get();
-        if dirty_before != WrapDirty::All && self.wrap_prefix.borrow().len() != line_count + 1 {
-            self.mark_wrap_all();
-            return;
-        }
         let first = self.line_of(start).min(line_count - 1);
         let last = self.line_of(end).min(line_count - 1).max(first);
         let newlines = inserted.bytes().filter(|byte| *byte == b'\n').count();
@@ -2248,26 +2194,9 @@ impl Editor {
             }
         };
         self.wrap_dirty.set(new_dirty);
-        self.wrap_rows
+        self.wrap_index
             .borrow_mut()
-            .splice(first..last + 1, vec![Vec::new(); newlines + 1]);
-        if dirty_before != WrapDirty::All {
-            let mut prefix = self.wrap_prefix.borrow_mut();
-            let kept_count = prefix[first + 1] - prefix[first];
-            let old_segment = prefix[last + 1] - prefix[first];
-            let new_segment = kept_count + newlines as u64;
-            let delta = new_segment as i64 - old_segment as i64;
-            if delta != 0 {
-                for entry in &mut prefix[last + 2..] {
-                    *entry = (*entry as i64 + delta) as u64;
-                }
-            }
-            let base = prefix[first];
-            let segment: Vec<u64> = (0..=newlines as u64)
-                .map(|steps| base + kept_count + steps)
-                .collect();
-            prefix.splice(first + 1..last + 2, segment);
-        }
+            .replace_rows(first, last + 1, vec![Vec::new(); newlines + 1]);
     }
 
     /// Colonne di inizio delle righe visuali di una riga logica.
@@ -4863,9 +4792,8 @@ impl Editor {
         // sostituiscono le sole righe toccate con placeholder vuoti.
         // Se l'allineamento cache/`line_starts` è rotto si ricade su
         // `All` (ricalcolo completo alla prossima misura).
-        if self.wrap_rows.borrow().len() != self.line_starts.len()
-            || (self.wrap_dirty.get() != WrapDirty::All
-                && self.wrap_prefix.borrow().len() != self.line_starts.len() + 1)
+        if self.wrap_dirty.get() != WrapDirty::All
+            && self.wrap_index.borrow().len() != self.line_starts.len()
         {
             self.mark_wrap_all();
         }

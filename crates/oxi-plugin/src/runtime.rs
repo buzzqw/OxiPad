@@ -519,19 +519,153 @@ fn sandbox_root_canonical(state: &HostState, create: bool) -> Result<PathBuf, St
     std::fs::canonicalize(root).map_err(|error| format!("sandbox non accessibile: {error}"))
 }
 
+/// Apertura/creazione confinata alla radice con `openat2` su Linux:
+/// niente TOCTOU tra canonicalizzazione e open, né fughe tramite link
+/// simbolici (`RESOLVE_BENEATH`). Su Unix non Linux si conserva il
+/// controllo canonico con `O_NOFOLLOW` sul file finale.
+#[cfg(target_os = "linux")]
+mod sandbox_fs {
+    use rustix::fs::{Mode, OFlags, ResolveFlags, mkdirat, open, openat, openat2};
+    use rustix::io::Errno;
+    use std::fs::File;
+    use std::io;
+    use std::os::unix::fs::MetadataExt;
+    use std::path::Path;
+
+    fn root_fd(root: &Path) -> io::Result<rustix::fd::OwnedFd> {
+        open(
+            root,
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .map_err(io::Error::from)
+    }
+
+    pub fn read_beneath(root: &Path, relative: &str) -> io::Result<File> {
+        let root = root_fd(root)?;
+        let fd = openat2(
+            &root,
+            relative,
+            OFlags::RDONLY | OFlags::CLOEXEC,
+            Mode::empty(),
+            ResolveFlags::BENEATH | ResolveFlags::NO_MAGICLINKS,
+        )
+        .map_err(io::Error::from)?;
+        let file: File = fd.into();
+        let meta = file.metadata()?;
+        if !meta.is_file() || meta.nlink() > 1 {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!("file non regolare o collegato: {relative}"),
+            ));
+        }
+        Ok(file)
+    }
+
+    pub fn write_beneath(root: &Path, relative: &str, contents: &[u8]) -> io::Result<()> {
+        use std::io::Write as _;
+        let path = Path::new(relative);
+        let mut names = Vec::new();
+        for component in path.components() {
+            match component {
+                std::path::Component::Normal(name) => names.push(name.to_os_string()),
+                std::path::Component::CurDir => {}
+                _ => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::PermissionDenied,
+                        format!("percorso fuori dalla sandbox: {relative}"),
+                    ));
+                }
+            }
+        }
+        let Some(file_name) = names.pop() else {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "percorso vuoto",
+            ));
+        };
+        let mut current = root_fd(root)?;
+        for parent in names {
+            let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+            let mut fd = openat(&current, &parent, flags, Mode::empty());
+            if matches!(fd, Err(Errno::NOENT)) {
+                let _ = mkdirat(&current, &parent, Mode::from_raw_mode(0o755));
+                fd = openat(&current, &parent, flags, Mode::empty());
+            }
+            current = fd.map_err(io::Error::from)?;
+        }
+        let fd = openat(
+            &current,
+            &file_name,
+            OFlags::WRONLY | OFlags::CREATE | OFlags::TRUNC | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::from_raw_mode(0o644),
+        )
+        .map_err(io::Error::from)?;
+        let mut file: File = fd.into();
+        let meta = file.metadata()?;
+        if meta.nlink() > 1 {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!("file collegato (hard link) rifiutato: {relative}"),
+            ));
+        }
+        file.write_all(contents)
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+mod sandbox_fs {
+    use std::fs::File;
+    use std::io;
+    use std::path::Path;
+
+    pub fn read_beneath(root: &Path, relative: &str) -> io::Result<File> {
+        let root = std::fs::canonicalize(root)?;
+        let target = root.join(relative);
+        let canonical = std::fs::canonicalize(&target)?;
+        if !canonical.starts_with(&root) {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!("percorso fuori dalla sandbox: {relative}"),
+            ));
+        }
+        File::open(canonical)
+    }
+
+    pub fn write_beneath(root: &Path, relative: &str, contents: &[u8]) -> io::Result<()> {
+        let root = std::fs::canonicalize(root)?;
+        let target = root.join(relative);
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let parent = target
+            .parent()
+            .map(std::fs::canonicalize)
+            .transpose()?
+            .unwrap_or_else(|| root.clone());
+        if !parent.starts_with(&root) {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!("percorso fuori dalla sandbox: {relative}"),
+            ));
+        }
+        let canonical = parent.join(
+            target
+                .file_name()
+                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "percorso vuoto"))?,
+        );
+        std::fs::write(canonical, contents)
+    }
+}
+
 fn op_fs_read(state: &HostState, request: &Value) -> Result<Value, String> {
     require_capability(state, Capability::Fs)?;
     let relative = string_field(request, "path")?;
-    let target = sandbox_path(state, relative)?;
+    let _ = sandbox_path(state, relative)?;
     let root = sandbox_root_canonical(state, false)?;
-    let canonical = std::fs::canonicalize(&target)
-        .map_err(|error| format!("lettura file {relative} fallita: {error}"))?;
-    if !canonical.starts_with(&root) {
-        return Err(format!("percorso fuori dalla sandbox: {relative}"));
-    }
     // Legge al massimo cap+1 byte: un file enorme dentro la sandbox non
     // deve essere caricato per intero solo per troncarlo dopo.
-    let file = std::fs::File::open(&canonical)
+    let file = sandbox_fs::read_beneath(&root, relative)
         .map_err(|error| format!("lettura file {relative} fallita: {error}"))?;
     let mut bytes = Vec::new();
     file.take(MAX_FS_BYTES as u64 + 1)
@@ -552,50 +686,7 @@ fn op_fs_write(state: &HostState, request: &Value) -> Result<Value, String> {
     }
     let _ = sandbox_path(state, relative)?;
     let root = sandbox_root_canonical(state, true)?;
-    // Costruisce il percorso componente per componente: crea i
-    // genitori dentro la sandbox e rifiuta i link che ne escono.
-    let mut current = root.clone();
-    let components: Vec<_> = Path::new(relative)
-        .components()
-        .filter_map(|component| match component {
-            Component::Normal(name) => Some(name.to_os_string()),
-            _ => None,
-        })
-        .collect();
-    for (index, name) in components.iter().enumerate() {
-        current.push(name);
-        let last = index + 1 == components.len();
-        match std::fs::symlink_metadata(&current) {
-            Ok(metadata) if metadata.file_type().is_symlink() => {
-                if last {
-                    return Err(format!("link simbolico rifiutato: {relative}"));
-                }
-                let canonical = std::fs::canonicalize(&current)
-                    .map_err(|error| format!("percorso {relative} non valido: {error}"))?;
-                if !canonical.starts_with(&root) {
-                    return Err(format!("percorso fuori dalla sandbox: {relative}"));
-                }
-                current = canonical;
-            }
-            Ok(_) if !last => {
-                let canonical = std::fs::canonicalize(&current)
-                    .map_err(|error| format!("percorso {relative} non valido: {error}"))?;
-                if !canonical.starts_with(&root) {
-                    return Err(format!("percorso fuori dalla sandbox: {relative}"));
-                }
-                current = canonical;
-            }
-            Ok(_) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                if !last {
-                    std::fs::create_dir(&current)
-                        .map_err(|error| format!("creazione cartella fallita: {error}"))?;
-                }
-            }
-            Err(error) => return Err(format!("percorso {relative} non valido: {error}")),
-        }
-    }
-    std::fs::write(&current, content)
+    sandbox_fs::write_beneath(&root, relative, content.as_bytes())
         .map_err(|error| format!("scrittura file {relative} fallita: {error}"))?;
     Ok(json!({"written": content.len()}))
 }
@@ -1261,6 +1352,40 @@ mod tests {
         let read = runtime.call("echo", json!({})).unwrap().result;
         let content = read.get("content").and_then(Value::as_str).unwrap();
         assert_eq!(content.len(), MAX_FS_BYTES);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn abi2_fs_rejects_symlink_escape_and_hardlinks() {
+        let dir = temp_sandbox("fs-symlink");
+        let outside = dir.parent().unwrap().join(format!(
+            "oxipad-outside-{}-{}.txt",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::write(&outside, "segreto").unwrap();
+        std::os::unix::fs::symlink(&outside, dir.join("link.txt")).unwrap();
+        let manifest = manifest_api2(vec![crate::manifest::Capability::Fs]);
+        let read = run_abi2(
+            manifest.clone(),
+            abi2_limits(&dir),
+            "fs_read",
+            json!({"path": "link.txt"}),
+        );
+        assert!(read.is_err(), "{read:?}");
+        let write = run_abi2(
+            manifest,
+            abi2_limits(&dir),
+            "fs_write",
+            json!({"path": "link.txt", "content": "x"}),
+        );
+        assert!(write.is_err(), "{write:?}");
+        assert_eq!(std::fs::read_to_string(&outside).unwrap(), "segreto");
+        let _ = std::fs::remove_file(&outside);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

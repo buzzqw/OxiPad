@@ -4992,6 +4992,7 @@ dependencies = [
  "quick-xml 0.42.0",
  "regex",
  "ring",
+ "rustix 1.1.6",
  "serde",
  "serde_json",
  "similar",

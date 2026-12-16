@@ -782,26 +782,7 @@ impl TextBuffer {
             delta += new_len as i64 - (edit.end.0 - edit.start.0) as i64;
         }
 
-        let mut new_pieces = Vec::new();
-        let mut cursor = 0u64;
-        for edit in &edits {
-            self.emit_range(&mut new_pieces, cursor, edit.start.0);
-            if !edit.text.is_empty() {
-                let start = self.edit_bytes.len() as u64;
-                self.edit_bytes.extend_from_slice(edit.text.as_bytes());
-                push_piece(
-                    &mut new_pieces,
-                    Piece {
-                        source: Source::Edit,
-                        start,
-                        len: edit.text.len() as u64,
-                    },
-                );
-            }
-            cursor = edit.end.0;
-        }
-        self.emit_range(&mut new_pieces, cursor, self.byte_len);
-        self.set_pieces(new_pieces);
+        self.splice_pieces(&edits);
         self.compact_edit_bytes();
         // Maintain the cache incrementally when it exists; when it is
         // `None` it stays `None` and the next line query builds it once
@@ -852,6 +833,103 @@ impl TextBuffer {
         };
         self.last_edit_at = Some(now);
         Ok(result)
+    }
+
+    /// Applica un batch ordinato non sovrapposto aggiornando solo la
+    /// finestra di pezzi toccata: prima ogni edit ricostruiva tutti i pezzi
+    /// e l'indice degli estremi. Gli estremi successivi slittano del delta.
+    fn splice_pieces(&mut self, edits: &[Edit]) {
+        if edits.is_empty() {
+            return;
+        }
+        let first_start = edits[0].start.0;
+        let last_end = edits[edits.len() - 1].end.0;
+        let old_len = self.pieces.len();
+        let start_piece = if old_len == 0 || first_start >= self.byte_len {
+            old_len
+        } else {
+            self.piece_index(first_start)
+        };
+        let mut end_piece = if old_len == 0 || last_end >= self.byte_len {
+            old_len
+        } else {
+            let index = self.piece_index(last_end);
+            if self.piece_start(index) == last_end {
+                index
+            } else {
+                (index + 1).min(old_len)
+            }
+        };
+        if end_piece < start_piece {
+            end_piece = start_piece;
+        }
+        let (span_start, span_end) = if end_piece == start_piece {
+            (first_start, first_start)
+        } else {
+            let span_start = if start_piece == old_len {
+                first_start
+            } else {
+                self.piece_start(start_piece)
+            };
+            let span_end = if end_piece == 0 {
+                last_end
+            } else {
+                self.piece_ends[end_piece - 1]
+            };
+            (span_start, span_end)
+        };
+        let mut inserted: Vec<(u64, u64)> = Vec::with_capacity(edits.len());
+        for edit in edits {
+            if edit.text.is_empty() {
+                inserted.push((0, 0));
+            } else {
+                let start = self.edit_bytes.len() as u64;
+                self.edit_bytes.extend_from_slice(edit.text.as_bytes());
+                inserted.push((start, edit.text.len() as u64));
+            }
+        }
+        let mut replacement = Vec::new();
+        let mut cursor = span_start;
+        for (edit, (start, len)) in edits.iter().zip(inserted) {
+            self.emit_range(&mut replacement, cursor, edit.start.0);
+            if len > 0 {
+                push_piece(
+                    &mut replacement,
+                    Piece {
+                        source: Source::Edit,
+                        start,
+                        len,
+                    },
+                );
+            }
+            cursor = edit.end.0;
+        }
+        self.emit_range(&mut replacement, cursor, span_end);
+
+        let new_count = replacement.len();
+        self.pieces.splice(start_piece..end_piece, replacement);
+        // Fondu i pezzi adiacenti alla giunzione (es. digitazione ripetuta
+        // allo stesso confine) e riallinea gli estremi dal primo toccato.
+        let from = start_piece.saturating_sub(1);
+        let to = (start_piece + new_count + 1).min(self.pieces.len());
+        if from < to {
+            let mut merged = Vec::with_capacity(to - from);
+            for piece in &self.pieces[from..to] {
+                push_piece(&mut merged, *piece);
+            }
+            self.pieces.splice(from..to, merged);
+        }
+        self.piece_ends.truncate(from);
+        let mut end = if from == 0 {
+            0
+        } else {
+            self.piece_ends[from - 1]
+        };
+        for piece in &self.pieces[from..] {
+            end += piece.len;
+            self.piece_ends.push(end);
+        }
+        self.byte_len = end;
     }
 
     fn emit_range(&self, out: &mut Vec<Piece>, start: u64, end: u64) {
@@ -909,18 +987,6 @@ impl TextBuffer {
             }
         }
         self.edit_bytes = compacted;
-    }
-
-    /// Install a new piece list and its offset index.
-    fn set_pieces(&mut self, pieces: Vec<Piece>) {
-        self.piece_ends.clear();
-        let mut end = 0u64;
-        for piece in &pieces {
-            end += piece.len;
-            self.piece_ends.push(end);
-        }
-        self.pieces = pieces;
-        self.byte_len = end;
     }
 
     /// Index of the piece holding `offset` (the last piece for `offset ==
@@ -1030,26 +1096,7 @@ impl TextBuffer {
         // Reuse `apply` without touching the undo stack.
         let mut sorted = edits.to_vec();
         sorted.sort_by_key(|edit| (edit.start, edit.end));
-        let mut new_pieces = Vec::new();
-        let mut cursor = 0u64;
-        for edit in &sorted {
-            self.emit_range(&mut new_pieces, cursor, edit.start.0);
-            if !edit.text.is_empty() {
-                let start = self.edit_bytes.len() as u64;
-                self.edit_bytes.extend_from_slice(edit.text.as_bytes());
-                push_piece(
-                    &mut new_pieces,
-                    Piece {
-                        source: Source::Edit,
-                        start,
-                        len: edit.text.len() as u64,
-                    },
-                );
-            }
-            cursor = edit.end.0;
-        }
-        self.emit_range(&mut new_pieces, cursor, self.byte_len);
-        self.set_pieces(new_pieces);
+        self.splice_pieces(&sorted);
         self.compact_edit_bytes();
         // Undo/redo restore the index by the same delta splice, using
         // the inverse/forward edit spans (coordinates in the text being
