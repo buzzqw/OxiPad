@@ -646,7 +646,11 @@ impl Highlighter {
         for line in first..=last {
             let (spans, next) = markdown_line_text(text, line_starts, line, fenced);
             fenced = next;
-            self.markdown_fences.insert(line + 1, fenced);
+            // Un punto di ripresa ogni 64 righe: prima si inseriva una voce
+            // per ogni riga visibile a ogni frame, crescendo senza limite.
+            if (line + 1) % 64 == 0 {
+                self.markdown_fences.insert(line + 1, fenced);
+            }
             lines.push(spans);
         }
         lines

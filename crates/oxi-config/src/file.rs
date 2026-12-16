@@ -274,7 +274,15 @@ impl SettingsFile {
     /// # Errors
     /// Errori di I/O; in caso di errore il file temporaneo viene rimosso.
     pub fn save(&self, path: impl AsRef<Path>) -> Result<(), SettingsError> {
-        write_atomic(path.as_ref(), self.to_toml().as_bytes())?;
+        write_atomic(path.as_ref(), self.to_toml().as_bytes(), false)?;
+        Ok(())
+    }
+
+    /// Come [`Self::save`], ma il file nasce già 0600 (per `secrets.toml`:
+    /// prima il temporaneo era 0644 e i permessi si stringevano dopo il
+    /// rename, lasciando una finestra in cui il segreto era leggibile).
+    pub fn save_private(&self, path: impl AsRef<Path>) -> Result<(), SettingsError> {
+        write_atomic(path.as_ref(), self.to_toml().as_bytes(), true)?;
         Ok(())
     }
 
@@ -293,11 +301,28 @@ impl SettingsFile {
     /// versioni più nuove o scritte a mano): conservate, ma da segnalare.
     #[must_use]
     pub fn unknown_keys(&self) -> Vec<String> {
-        self.values
+        let mut keys: Vec<String> = self
+            .values
             .keys()
             .filter(|key| schema::spec(key).is_none())
             .cloned()
-            .collect()
+            .collect();
+        // Le chiavi sconosciute lette dal TOML stanno in `extra` (le note
+        // dentro una sezione sono una sotto-tabella): senza questo la
+        // funzione restituiva sempre vuoto sui file caricati.
+        for (name, value) in &self.extra {
+            match value {
+                toml::Value::Table(entries) if schema::SECTIONS.contains(&name.as_str()) => {
+                    for field in entries.keys() {
+                        keys.push(format!("{name}/{field}"));
+                    }
+                }
+                _ => keys.push(name.clone()),
+            }
+        }
+        keys.sort();
+        keys.dedup();
+        keys
     }
 
     /// Valore impostato, altrimenti `fallback` (che sostituisce il default
@@ -509,7 +534,7 @@ static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// Scrittura atomica: temporaneo nella stessa directory + `fsync` + `rename`
 /// (+ `fsync` della directory su Unix). Conserva i permessi del file esistente.
-fn write_atomic(path: &Path, data: &[u8]) -> io::Result<()> {
+fn write_atomic(path: &Path, data: &[u8], private: bool) -> io::Result<()> {
     let dir = match path.parent() {
         Some(p) if !p.as_os_str().is_empty() => p,
         _ => Path::new("."),
@@ -526,12 +551,29 @@ fn write_atomic(path: &Path, data: &[u8]) -> io::Result<()> {
     ));
 
     let result = (|| {
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&tmp)?;
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        if private {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(&tmp)?;
         if let Ok(meta) = fs::metadata(path) {
-            file.set_permissions(meta.permissions())?;
+            let permissions = if private {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    fs::Permissions::from_mode(0o600)
+                }
+                #[cfg(not(unix))]
+                {
+                    meta.permissions()
+                }
+            } else {
+                meta.permissions()
+            };
+            file.set_permissions(permissions)?;
         }
         file.write_all(data)?;
         file.sync_all()?;

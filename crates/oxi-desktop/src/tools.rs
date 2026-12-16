@@ -165,13 +165,17 @@ pub fn hex_encode(text: &str) -> Result<String, String> {
 
 pub fn hex_decode(text: &str) -> Result<String, String> {
     let clean: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+    if !clean.is_ascii() {
+        return Err("esadecimale non valido: carattere non ASCII".to_string());
+    }
     if !clean.len().is_multiple_of(2) {
         return Err("numero di cifre esadecimali dispari".to_string());
     }
     let mut out = Vec::with_capacity(clean.len() / 2);
-    for index in (0..clean.len()).step_by(2) {
+    for pair in clean.as_bytes().chunks_exact(2) {
+        let pair = std::str::from_utf8(pair).expect("ASCII filtrato");
         out.push(
-            u8::from_str_radix(&clean[index..index + 2], 16)
+            u8::from_str_radix(pair, 16)
                 .map_err(|error| format!("esadecimale non valido: {error}"))?,
         );
     }
@@ -408,21 +412,22 @@ impl ColumnStats {
 pub fn parse_color_input(input: &str) -> Option<(u8, u8, u8)> {
     let text = input.trim();
     if let Some(hex) = text.strip_prefix('#') {
-        let channels = |pair: &str| u8::from_str_radix(pair, 16).ok();
-        return match hex.len() {
-            3 => {
-                let mut parts = [0u8; 3];
-                for (index, ch) in hex.chars().enumerate() {
-                    parts[index] = channels(&ch.to_string().repeat(2))?;
-                }
-                Some((parts[0], parts[1], parts[2]))
-            }
-            6 => {
-                let red = channels(&hex[0..2])?;
-                let green = channels(&hex[2..4])?;
-                let blue = channels(&hex[4..6])?;
-                Some((red, green, blue))
-            }
+        if !hex.is_ascii() {
+            return None;
+        }
+        let digit = |byte: u8| (byte as char).to_digit(16).map(|d| d as u8);
+        let bytes = hex.as_bytes();
+        return match bytes.len() {
+            3 => Some((
+                digit(bytes[0])? * 17,
+                digit(bytes[1])? * 17,
+                digit(bytes[2])? * 17,
+            )),
+            6 => Some((
+                digit(bytes[0])? * 16 + digit(bytes[1])?,
+                digit(bytes[2])? * 16 + digit(bytes[3])?,
+                digit(bytes[4])? * 16 + digit(bytes[5])?,
+            )),
             _ => None,
         };
     }
@@ -1754,5 +1759,17 @@ mod table_tests {
     #[test]
     fn wraps_at_word_boundaries() {
         assert_eq!(wrap_text("uno due tre quattro", 9), "uno due\ntre\nquattro");
+    }
+}
+
+#[cfg(test)]
+mod panic_regression_tests {
+    use super::{hex_decode, parse_color_input};
+
+    #[test]
+    fn non_ascii_hex_and_color_inputs_do_not_panic() {
+        assert!(hex_decode("aéa").is_err());
+        assert_eq!(parse_color_input("#aééa"), None);
+        assert_eq!(parse_color_input("#ff0000"), Some((255, 0, 0)));
     }
 }

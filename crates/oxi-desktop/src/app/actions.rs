@@ -1182,14 +1182,26 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
                 && let Some(dir) = active_path(state)
                     .and_then(|path| path.parent().map(std::path::Path::to_path_buf))
             {
-                let command = external.replace("{DIR}", &dir.display().to_string());
+                let dir_text = dir.display().to_string();
+                let Some(mut parts) = oxi_build::profiles::split_tokens(&external) else {
+                    state.status =
+                        "Terminale esterno: comando non valido (virgolette aperte)".to_string();
+                    return Task::none();
+                };
+                parts = parts
+                    .into_iter()
+                    .map(|part| part.replace("{DIR}", &dir_text))
+                    .collect();
+                if parts.is_empty() {
+                    return Task::none();
+                }
+                let command = parts.join(" ");
                 state.terminal_dir = Some(dir.clone());
                 state.status = format!("Terminale esterno: {command}");
                 return Task::perform(
                     async move {
-                        let mut parts = command.split_whitespace();
-                        let program = parts.next().unwrap_or_default().to_string();
-                        let args: Vec<String> = parts.map(str::to_string).collect();
+                        let program = parts[0].clone();
+                        let args = parts[1..].to_vec();
                         std::process::Command::new(&program)
                             .args(&args)
                             .current_dir(&dir)

@@ -210,8 +210,24 @@ fn work<T: Send + 'static>(
     let cancel = state.ftp.cancel.clone();
     let (sender, receiver) = futures::channel::oneshot::channel();
     std::thread::spawn(move || {
-        let mut guard = conn.lock().expect("connessione");
-        let result = guard.as_mut().map(|conn| job(conn, &cancel));
+        // La connessione si prende dalla mutex e si rilascia subito: tenere
+        // il lock durante la rete bloccava la UI (Disconnect) e non
+        // permetteva di annullare l'operazione.
+        let mut taken = conn.lock().ok().and_then(|mut slot| slot.take());
+        let result = taken.as_mut().map(|connection| job(connection, &cancel));
+        if let Some(connection) = taken {
+            let mut connection = Some(connection);
+            let restored = match conn.lock() {
+                Ok(mut slot) if !cancel.load(Ordering::Relaxed) && slot.is_none() => {
+                    *slot = connection.take();
+                    true
+                }
+                _ => false,
+            };
+            if !restored && let Some(connection) = connection {
+                connection.close();
+            }
+        }
         let _ = sender.send(result);
     });
     Task::perform(receiver, move |result| match result {
@@ -364,20 +380,28 @@ pub fn update(state: &mut State, edit: Edit) -> Task<Msg> {
             }
             let known = known_hosts(state);
             let conn = state.ftp.conn.clone();
+            let cancel = state.ftp.cancel.clone();
+            cancel.store(false, Ordering::Relaxed);
             if let Some(old) = conn.lock().expect("connessione").take() {
                 old.close();
             }
             state.ftp.connected = Some(profile.clone());
             let (sender, receiver) = futures::channel::oneshot::channel();
             std::thread::spawn(move || {
-                let result = Connection::connect(&profile, &password, &known).map(|c| {
+                let result = Connection::connect(&profile, &password, &known).and_then(|c| {
                     let start = if profile.remote_dir.trim().is_empty() {
                         c.home.clone()
                     } else {
                         profile.remote_dir.trim().to_string()
                     };
-                    *conn.lock().expect("connessione") = Some(c);
-                    start
+                    let mut slot = conn.lock().map_err(|_| "connessione".to_string())?;
+                    if cancel.load(Ordering::Relaxed) {
+                        drop(slot);
+                        c.close();
+                        return Err("connessione annullata".to_string());
+                    }
+                    *slot = Some(c);
+                    Ok(start)
                 });
                 let _ = sender.send(result);
             });
@@ -388,14 +412,17 @@ pub fn update(state: &mut State, edit: Edit) -> Task<Msg> {
             });
         }
         Edit::Disconnect => {
-            if let Some(conn) = state.ftp.conn.lock().expect("connessione").take() {
-                conn.close();
-            }
+            state.ftp.cancel.store(true, Ordering::Relaxed);
+            let taken = state.ftp.conn.lock().expect("connessione").take();
             let ftp = &mut state.ftp;
             ftp.connected = None;
             ftp.entries.clear();
             ftp.dir.clear();
+            ftp.busy = false;
             ftp.status = "Disconnesso".into();
+            if let Some(conn) = taken {
+                conn.close();
+            }
         }
         Edit::Up => {
             if state.ftp.connected.is_some() {
@@ -688,7 +715,10 @@ fn finished(state: &mut State, done: Done) -> Task<Msg> {
     state.ftp.busy = false;
     match done {
         Done::Connected(Ok(start)) => {
-            let profile = state.ftp.connected.clone().expect("profilo in connessione");
+            let Some(profile) = state.ftp.connected.clone() else {
+                state.ftp.status = "Connessione annullata".into();
+                return Task::none();
+            };
             state.ftp.status = format!(
                 "✓ Connesso a {}@{}:{}",
                 profile.user, profile.host, profile.port

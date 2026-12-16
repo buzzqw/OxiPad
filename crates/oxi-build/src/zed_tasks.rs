@@ -598,6 +598,8 @@ fn path_display(path: &Path) -> String {
 
 enum TokenOutcome {
     Value(String),
+    /// Unknown variable left for the shell to expand (never quoted).
+    Literal(String),
     /// A required known variable had no value and no default.
     Skip,
 }
@@ -624,14 +626,11 @@ fn token_value(
     if let Some(value) = ctx.env.get(name) {
         return TokenOutcome::Value(value.clone());
     }
-    if let Ok(value) = std::env::var(name) {
-        return TokenOutcome::Value(value);
-    }
     if let Some(default) = default {
         return substitute_into(default, ctx, values)
             .map_or(TokenOutcome::Skip, TokenOutcome::Value);
     }
-    TokenOutcome::Value(literal.to_string())
+    TokenOutcome::Literal(literal.to_string())
 }
 
 fn utf8_len(first: u8) -> usize {
@@ -653,15 +652,69 @@ fn substitute_into(
     ctx: &TaskContext,
     values: &BTreeMap<String, String>,
 ) -> Option<String> {
+    substitute_into_mode(input, ctx, values, false)
+}
+
+fn track_quote_state(text: &str, quote: &mut Option<u8>) {
+    let bytes = text.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let byte = bytes[i];
+        match *quote {
+            Some(active) => {
+                if byte == b'\\' && active == b'"' {
+                    i += 1;
+                } else if byte == active {
+                    *quote = None;
+                }
+            }
+            None => match byte {
+                b'\'' | b'"' => *quote = Some(byte),
+                b'\\' => i += 1,
+                _ => {}
+            },
+        }
+        i += 1;
+    }
+}
+
+fn quote_for_shell(text: &str, quote: Option<u8>) -> String {
+    match quote {
+        Some(b'\'') => text.replace('\'', "'\\''"),
+        Some(b'"') => {
+            let mut out = String::with_capacity(text.len());
+            for ch in text.chars() {
+                if matches!(ch, '\\' | '"' | '$' | '`') {
+                    out.push('\\');
+                }
+                out.push(ch);
+            }
+            out
+        }
+        _ => crate::quote_shell_value(text, false),
+    }
+}
+
+fn substitute_into_mode(
+    input: &str,
+    ctx: &TaskContext,
+    values: &BTreeMap<String, String>,
+    quote_values: bool,
+) -> Option<String> {
     let bytes = input.as_bytes();
     let mut out = String::with_capacity(input.len());
     let mut i = 0usize;
+    let mut shell_quote: Option<u8> = None;
     while i < bytes.len() {
         if bytes[i] != b'$' {
             let len = utf8_len(bytes[i]).min(bytes.len() - i);
             // `len` is a char boundary because `$`/names are ASCII and we
             // always advance over whole UTF-8 chars here.
-            out.push_str(&input[i..i + len]);
+            let piece = &input[i..i + len];
+            if quote_values {
+                track_quote_state(piece, &mut shell_quote);
+            }
+            out.push_str(piece);
             i += len;
             continue;
         }
@@ -680,10 +733,25 @@ fn substitute_into(
             };
             let literal = &input[i..=close];
             if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+                if quote_values {
+                    track_quote_state(literal, &mut shell_quote);
+                }
                 out.push_str(literal);
             } else {
                 match token_value(name, default, literal, ctx, values) {
-                    TokenOutcome::Value(text) => out.push_str(&text),
+                    TokenOutcome::Value(text) => {
+                        if quote_values {
+                            out.push_str(&quote_for_shell(&text, shell_quote));
+                        } else {
+                            out.push_str(&text);
+                        }
+                    }
+                    TokenOutcome::Literal(text) => {
+                        if quote_values {
+                            track_quote_state(&text, &mut shell_quote);
+                        }
+                        out.push_str(&text);
+                    }
                     TokenOutcome::Skip => return None,
                 }
             }
@@ -703,10 +771,25 @@ fn substitute_into(
             let literal = &input[i..=close];
             if is_known(name) {
                 match token_value(name, None, literal, ctx, values) {
-                    TokenOutcome::Value(text) => out.push_str(&text),
+                    TokenOutcome::Value(text) => {
+                        if quote_values {
+                            out.push_str(&quote_for_shell(&text, shell_quote));
+                        } else {
+                            out.push_str(&text);
+                        }
+                    }
+                    TokenOutcome::Literal(text) => {
+                        if quote_values {
+                            track_quote_state(&text, &mut shell_quote);
+                        }
+                        out.push_str(&text);
+                    }
                     TokenOutcome::Skip => return None,
                 }
             } else {
+                if quote_values {
+                    track_quote_state(literal, &mut shell_quote);
+                }
                 out.push_str(literal);
             }
             i = close + 1;
@@ -724,7 +807,19 @@ fn substitute_into(
             let name = &input[i + 1..j];
             let literal = &input[i..j];
             match token_value(name, None, literal, ctx, values) {
-                TokenOutcome::Value(text) => out.push_str(&text),
+                TokenOutcome::Value(text) => {
+                    if quote_values {
+                        out.push_str(&quote_for_shell(&text, shell_quote));
+                    } else {
+                        out.push_str(&text);
+                    }
+                }
+                TokenOutcome::Literal(text) => {
+                    if quote_values {
+                        track_quote_state(&text, &mut shell_quote);
+                    }
+                    out.push_str(&text);
+                }
                 TokenOutcome::Skip => return None,
             }
             i = j;
@@ -783,7 +878,7 @@ pub fn resolve(template: &TaskTemplate, ctx: &TaskContext) -> Option<ResolvedTas
     };
     Some(ResolvedTask {
         label: sub(&template.label)?,
-        command: sub(&template.command)?,
+        command: substitute_into_mode(&template.command, ctx, &values, true)?,
         args: template
             .args
             .iter()

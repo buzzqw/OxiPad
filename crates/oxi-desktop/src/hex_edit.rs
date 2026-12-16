@@ -151,11 +151,18 @@ impl ByteDoc {
         if remove == 0 && bytes.is_empty() {
             return;
         }
-        self.undo.push((self.pieces.clone(), self.len));
+        let saved = (self.pieces.clone(), self.len);
+        self.apply_replace(at, remove, bytes);
+        self.undo.push(saved);
         if self.undo.len() > HISTORY {
             self.undo.remove(0);
         }
         self.redo.clear();
+    }
+
+    /// Applica la sostituzione senza toccare la cronologia: il chiamante
+    /// salva lo stato prima (per `replace_all` una sola voce di undo).
+    fn apply_replace(&mut self, at: u64, remove: u64, bytes: &[u8]) {
         let inserted = (!bytes.is_empty()).then(|| {
             let piece = Piece {
                 from: From::Added,
@@ -269,9 +276,15 @@ impl ByteDoc {
         with: &[u8],
         cancel: &AtomicBool,
     ) -> Result<usize, String> {
+        const MAX_REPLACE_HITS: usize = 100_000;
         let mut hits = Vec::new();
         let mut from = 0;
         while let Some(at) = self.find(needle, from, cancel)? {
+            if hits.len() >= MAX_REPLACE_HITS {
+                return Err(format!(
+                    "troppe occorrenze (massimo {MAX_REPLACE_HITS}): restringi la ricerca"
+                ));
+            }
             hits.push(at);
             from = at + needle.len() as u64;
         }
@@ -279,12 +292,16 @@ impl ByteDoc {
             return Ok(0);
         }
         let saved = (self.pieces.clone(), self.len);
-        // Dalla fine: gli offset precedenti restano validi.
+        // Dalla fine: gli offset precedenti restano validi. Nessuna copia
+        // della cronologia per ogni occorrenza (prima era quadratica).
         for at in hits.iter().rev() {
-            self.replace(*at, needle.len() as u64, with);
-            self.undo.pop();
+            self.apply_replace(*at, needle.len() as u64, with);
         }
         self.undo.push(saved);
+        if self.undo.len() > HISTORY {
+            self.undo.remove(0);
+        }
+        self.redo.clear();
         Ok(hits.len())
     }
 

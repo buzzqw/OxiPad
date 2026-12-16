@@ -173,7 +173,11 @@ fn is_escaped(text: &[u8], pos: usize) -> bool {
 ///
 /// Returns the end offset and the ASCII name (letters, `@`, `*`).
 fn parse_command(text: &[u8], pos: usize) -> Option<(usize, &str)> {
-    let n = text.len();
+    parse_command_limited(text, pos, text.len())
+}
+
+fn parse_command_limited(text: &[u8], pos: usize, limit: usize) -> Option<(usize, &str)> {
+    let n = text.len().min(limit);
     let mut i = pos + 1;
     if i >= n || !is_command_first(text[i]) {
         return None;
@@ -197,12 +201,12 @@ enum EnvironmentKind {
 
 fn environment_token_any(
     text: &[u8],
-    pos: usize,
+    _pos: usize,
     command: Option<(usize, &str)>,
 ) -> Option<(usize, bool, String, EnvironmentKind)> {
     let (cmd_end, cmd_name) = match command {
-        Some(c) => c,
-        None => parse_command(text, pos)?,
+        Some(command) => command,
+        None => parse_command(text, _pos)?,
     };
     if cmd_name != "begin" && cmd_name != "end" {
         return None;
@@ -249,8 +253,13 @@ fn verbatim_environment_token(
 ///
 /// Returns the offset just after the closing delimiter, or `None` when the
 /// command is not a valid `\verb` start.
+#[cfg(test)]
 fn verb_inline_span(text: &[u8], pos: usize) -> Option<usize> {
-    let n = text.len();
+    verb_inline_span_limited(text, pos, text.len())
+}
+
+fn verb_inline_span_limited(text: &[u8], pos: usize, limit: usize) -> Option<usize> {
+    let n = text.len().min(limit);
     let i = if starts_with_at(text, pos + 1, b"verb*") {
         pos + 6
     } else if starts_with_at(text, pos + 1, b"verb") {
@@ -319,27 +328,26 @@ pub fn scan_state(
                 continue;
             }
             if b == B_BACKSLASH {
-                let command = parse_command(text, i);
-                if let Some((after, is_begin, name)) = math_environment_token(text, i, command) {
-                    if is_begin {
-                        mode = Mode::Environment;
-                        envs.push(name);
-                        i = after;
-                        continue;
-                    }
-                }
-                if let Some((after, is_begin, name)) = verbatim_environment_token(text, i, command)
+                let command = parse_command_limited(text, i, offset);
+                if command.is_some()
+                    && let Some((after, true, name)) = math_environment_token(text, i, command)
                 {
-                    if is_begin {
-                        mode = Mode::Verbatim;
-                        envs.push(name);
-                        i = after;
-                        continue;
-                    }
+                    mode = Mode::Environment;
+                    envs.push(name);
+                    i = after;
+                    continue;
+                }
+                if command.is_some()
+                    && let Some((after, true, name)) = verbatim_environment_token(text, i, command)
+                {
+                    mode = Mode::Verbatim;
+                    envs.push(name);
+                    i = after;
+                    continue;
                 }
                 if let Some((_, name)) = command {
                     if name == "verb" || name == "verb*" {
-                        if let Some(end) = verb_inline_span(text, i) {
+                        if let Some(end) = verb_inline_span_limited(text, i, offset) {
                             i = end;
                             continue;
                         }
@@ -374,8 +382,10 @@ pub fn scan_state(
             continue;
         }
         if mode == Mode::Environment && b == B_BACKSLASH {
-            let command = parse_command(text, i);
-            if let Some((after, is_begin, name)) = math_environment_token(text, i, command) {
+            let command = parse_command_limited(text, i, offset);
+            if command.is_some()
+                && let Some((after, is_begin, name)) = math_environment_token(text, i, command)
+            {
                 if is_begin {
                     envs.push(name);
                 } else if envs.last() == Some(&name) {
@@ -400,7 +410,7 @@ pub fn scan_state(
                 i = stop;
                 continue;
             }
-            let command = parse_command(text, i);
+            let command = parse_command_limited(text, i, offset);
             if let Some((after, is_begin, name)) = verbatim_environment_token(text, i, command) {
                 if !is_begin && envs.last() == Some(&name) {
                     envs.pop();
@@ -507,7 +517,6 @@ pub fn style(text: &[u8], start: usize, end: usize, mode: Mode, envs: &[String])
     // Roughly one line every 64 bytes on real documents; reserving avoids
     // repeated reallocations while collecting tens of thousands of lines.
     let mut checkpoints: Vec<Checkpoint> = Vec::with_capacity((hard_end - safe) / 64 + 16);
-    let tlen = length;
     let mut pos = safe;
 
     while pos < hard_end {
@@ -557,29 +566,28 @@ pub fn style(text: &[u8], start: usize, end: usize, mode: Mode, envs: &[String])
                     pos += 2;
                     continue;
                 }
-                let command = parse_command(text, pos);
-                if let Some((after, is_begin, name, kind)) =
-                    environment_token_any(text, pos, command)
+                let command = parse_command_limited(text, pos, hard_end);
+                if command.is_some()
+                    && let Some((after, true, name, kind)) =
+                        environment_token_any(text, pos, command)
                 {
-                    if is_begin {
-                        match kind {
-                            EnvironmentKind::Math => {
-                                painter.paint(pos, after, S_MATH);
-                                mode = Mode::Environment;
-                            }
-                            EnvironmentKind::Verbatim => {
-                                painter.paint(pos, after, S_STRUCTURE);
-                                mode = Mode::Verbatim;
-                            }
+                    match kind {
+                        EnvironmentKind::Math => {
+                            painter.paint(pos, after, S_MATH);
+                            mode = Mode::Environment;
                         }
-                        envs.push(name);
-                        pos = after;
-                        continue;
+                        EnvironmentKind::Verbatim => {
+                            painter.paint(pos, after, S_STRUCTURE);
+                            mode = Mode::Verbatim;
+                        }
                     }
+                    envs.push(name);
+                    pos = after;
+                    continue;
                 }
                 let verb_end = match command {
                     Some((_, name)) if name == "verb" || name == "verb*" => {
-                        verb_inline_span(text, pos)
+                        verb_inline_span_limited(text, pos, hard_end)
                     }
                     _ => None,
                 };
@@ -616,7 +624,7 @@ pub fn style(text: &[u8], start: usize, end: usize, mode: Mode, envs: &[String])
                 if CommandTables::get().is_reference(last_cmd) {
                     let mut i = pos;
                     let mut depth: i32 = 1;
-                    let arg_limit = tlen.min(pos + MAX_REF_ARG_LOOKAHEAD);
+                    let arg_limit = hard_end.min(pos + MAX_REF_ARG_LOOKAHEAD);
                     while i < arg_limit && depth != 0 {
                         if text[i] == B_BACKSLASH && i + 1 < arg_limit {
                             i += 2;
@@ -638,8 +646,8 @@ pub fn style(text: &[u8], start: usize, end: usize, mode: Mode, envs: &[String])
             }
             if b == B_LBRACKET {
                 painter.paint(pos, pos + 1, S_BRACE);
-                let close = find_byte(text, pos + 1, tlen, B_RBRACKET);
-                let newline = find_byte(text, pos + 1, tlen, B_NEWLINE);
+                let close = find_byte(text, pos + 1, hard_end, B_RBRACKET);
+                let newline = find_byte(text, pos + 1, hard_end, B_NEWLINE);
                 match close {
                     Some(close) if newline.is_none_or(|nl| close < nl) => {
                         painter.paint(pos + 1, close, S_OPTION);
@@ -678,8 +686,10 @@ pub fn style(text: &[u8], start: usize, end: usize, mode: Mode, envs: &[String])
         }
 
         if mode == Mode::Environment && b == B_BACKSLASH {
-            let command = parse_command(text, pos);
-            if let Some((after, is_begin, name)) = math_environment_token(text, pos, command) {
+            let command = parse_command_limited(text, pos, hard_end);
+            if command.is_some()
+                && let Some((after, is_begin, name)) = math_environment_token(text, pos, command)
+            {
                 painter.paint(pos, after, S_MATH);
                 if is_begin {
                     envs.push(name);
@@ -707,8 +717,8 @@ pub fn style(text: &[u8], start: usize, end: usize, mode: Mode, envs: &[String])
                 pos = stop;
                 continue;
             }
-            let command = parse_command(text, pos);
-            match verbatim_environment_token(text, pos, command) {
+            let command = parse_command_limited(text, pos, hard_end);
+            match command.and_then(|command| verbatim_environment_token(text, pos, Some(command))) {
                 Some((after, false, name)) if envs.last() == Some(&name) => {
                     painter.paint(pos, after, S_STRUCTURE);
                     envs.pop();

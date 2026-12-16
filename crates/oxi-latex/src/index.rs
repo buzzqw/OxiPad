@@ -663,6 +663,11 @@ fn load_bibliographies(
         return;
     };
     for name in references {
+        // Rifiuta percorsi assoluti (es. \bibliography{/etc/passwd}) e
+        // limita la lettura dei .bib a 16 MiB.
+        if Path::new(name).is_absolute() {
+            continue;
+        }
         let candidate = base.join(name);
         let mut candidates = vec![candidate.clone()];
         if candidate
@@ -675,6 +680,10 @@ fn load_bibliographies(
         for path in candidates {
             if !path.is_file() {
                 continue;
+            }
+            const MAX_BIB_BYTES: u64 = 16 * 1024 * 1024;
+            if fs::metadata(&path).is_ok_and(|meta| meta.len() > MAX_BIB_BYTES) {
+                break;
             }
             if let Ok(bytes) = fs::read(&path) {
                 let text = String::from_utf8_lossy(&bytes);

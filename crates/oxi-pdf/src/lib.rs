@@ -402,9 +402,34 @@ impl PdfDocument {
         let dpi = (72.0 * scale.clamp(0.1, 8.0)).max(1.0);
         static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |duration| duration.as_nanos());
+        let mut dir = None;
+        for _ in 0..32 {
+            let candidate = std::env::temp_dir().join(format!(
+                "oxipad-pdftoppm-{}-{}-{}-{seq}",
+                std::process::id(),
+                nanos,
+                SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            ));
+            let mut builder = std::fs::DirBuilder::new();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::DirBuilderExt;
+                builder.mode(0o700);
+            }
+            match builder.create(&candidate) {
+                Ok(()) => {
+                    dir = Some(candidate);
+                    break;
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(error) => return Err(PdfError::Render(error.to_string())),
+            }
+        }
         let dir =
-            std::env::temp_dir().join(format!("oxipad-pdftoppm-{}-{seq}", std::process::id()));
-        std::fs::create_dir_all(&dir).map_err(|e| PdfError::Render(e.to_string()))?;
+            dir.ok_or_else(|| PdfError::Render("cartella temporanea non disponibile".into()))?;
         let prefix = dir.join("page");
         let result = (|| -> Result<Vec<RenderedPage>, PdfError> {
             let output = std::process::Command::new("pdftoppm")

@@ -302,6 +302,11 @@ pub fn parse(markdown: &str) -> Vec<Block> {
                     if let Some(Container::Paragraph { runs, image }) = stack.pop() {
                         if let Some((url, alt)) = image {
                             push_block(&mut stack, Block::Image { url, alt });
+                            // Testo dopo un'immagine all'inizio del paragrafo:
+                            // prima veniva scartato insieme ai run.
+                            if !runs_text(&runs).trim().is_empty() {
+                                push_block(&mut stack, Block::Paragraph(runs));
+                            }
                         } else if !runs_text(&runs).trim().is_empty() {
                             push_block(&mut stack, Block::Paragraph(runs));
                         }
@@ -593,17 +598,26 @@ impl EmbeddedImage {
 /// (cartella del documento sorgente; senza base, la directory corrente).
 /// Formati incorporabili: png/jpeg/gif/bmp/webp con dimensioni leggibili.
 fn load_embedded_image(url: &str, base: Option<&Path>) -> Option<EmbeddedImage> {
+    const MAX_IMAGE_BYTES: u64 = 64 * 1024 * 1024;
     let url = url.trim();
     if url.is_empty() || (url.contains("://") && !url.starts_with("file://")) {
         return None;
     }
     let local = url.strip_prefix("file://").unwrap_or(url);
     let rel = Path::new(local);
-    let path = if rel.is_absolute() {
+    let base_dir = base.unwrap_or_else(|| Path::new("."));
+    let base_canonical = std::fs::canonicalize(base_dir).ok()?;
+    let candidate = if rel.is_absolute() {
         rel.to_path_buf()
     } else {
-        base.map_or_else(|| rel.to_path_buf(), |dir| dir.join(rel))
+        base_dir.join(rel)
     };
+    // Un Markdown ostile non deve poter incorporare immagini da /etc o
+    // camminare fuori dalla cartella del documento.
+    let path = std::fs::canonicalize(&candidate).ok()?;
+    if !path.starts_with(&base_canonical) {
+        return None;
+    }
     let ext = path.extension()?.to_string_lossy().to_ascii_lowercase();
     let ext = match ext.as_str() {
         "jpeg" => "jpg",
@@ -611,7 +625,19 @@ fn load_embedded_image(url: &str, base: Option<&Path>) -> Option<EmbeddedImage> 
         _ => return None,
     }
     .to_string();
-    let bytes = std::fs::read(&path).ok()?;
+    let metadata = std::fs::metadata(&path).ok()?;
+    if metadata.len() > MAX_IMAGE_BYTES {
+        return None;
+    }
+    let file = std::fs::File::open(&path).ok()?;
+    let mut bytes = Vec::new();
+    use std::io::Read as _;
+    file.take(MAX_IMAGE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() as u64 > MAX_IMAGE_BYTES {
+        return None;
+    }
     let (width_px, height_px) = image::ImageReader::new(Cursor::new(&bytes))
         .with_guessed_format()
         .ok()?
@@ -739,7 +765,17 @@ impl DocxWriter {
         }
     }
 
-    fn list(&mut self, ordered: bool, start: u64, items: &[Vec<Block>], level: usize) {
+    fn list(
+        &mut self,
+        ordered: bool,
+        start: u64,
+        items: &[Vec<Block>],
+        level: usize,
+        depth: usize,
+    ) {
+        if depth > 128 {
+            return;
+        }
         let num_id = if ordered {
             self.ordered_starts.push(start.max(1));
             self.ordered_starts.len() + 1
@@ -761,9 +797,9 @@ impl DocxWriter {
                         ordered,
                         start,
                         items,
-                    } => self.list(*ordered, *start, items, level + 1),
+                    } => self.list(*ordered, *start, items, level + 1, depth + 1),
                     Block::Code { text, .. } => self.code(text),
-                    other => self.block(other, level),
+                    other => self.block(other, level, depth + 1),
                 }
                 first = false;
             }
@@ -816,7 +852,10 @@ impl DocxWriter {
         self.body.push_str("</w:tr>");
     }
 
-    fn block(&mut self, block: &Block, level: usize) {
+    fn block(&mut self, block: &Block, level: usize, depth: usize) {
+        if depth > 128 {
+            return;
+        }
         match block {
             Block::Heading { level, runs } => {
                 self.paragraph(Some(&format!("Heading{}", (*level).clamp(1, 6))), runs);
@@ -832,7 +871,7 @@ impl DocxWriter {
                 for block in blocks {
                     match block {
                         Block::Paragraph(runs) => self.paragraph(Some("Quote"), runs),
-                        other => self.block(other, level),
+                        other => self.block(other, level, depth + 1),
                     }
                 }
             }
@@ -841,7 +880,7 @@ impl DocxWriter {
                 ordered,
                 start,
                 items,
-            } => self.list(*ordered, *start, items, level),
+            } => self.list(*ordered, *start, items, level, depth + 1),
             Block::Table { header, rows } => self.table(header, rows),
             Block::Image { url, alt } => {
                 if let Some((rid, cx, cy, index)) = self.embed_image(url) {
@@ -1020,7 +1059,7 @@ pub fn write_docx_in(markdown: &str, path: &Path, base: Option<&Path>) -> Result
     let blocks = parse(markdown);
     let mut writer = DocxWriter::new(base);
     for block in &blocks {
-        writer.block(block, 0);
+        writer.block(block, 0, 0);
     }
     let document = writer.finish();
     let numbering = writer.numbering();
@@ -1194,7 +1233,10 @@ impl OdtImages {
     }
 }
 
-fn odt_blocks(blocks: &[Block], out: &mut String, images: &mut OdtImages) {
+fn odt_blocks(blocks: &[Block], out: &mut String, images: &mut OdtImages, depth: usize) {
+    if depth > 128 {
+        return;
+    }
     for block in blocks {
         match block {
             Block::Heading { level, runs } => {
@@ -1209,7 +1251,7 @@ fn odt_blocks(blocks: &[Block], out: &mut String, images: &mut OdtImages) {
                 for block in blocks {
                     match block {
                         Block::Paragraph(runs) => out.push_str(&odt_paragraph(Some("Quote"), runs)),
-                        other => odt_blocks(std::slice::from_ref(other), out, images),
+                        other => odt_blocks(std::slice::from_ref(other), out, images, depth + 1),
                     }
                 }
             }
@@ -1225,7 +1267,7 @@ fn odt_blocks(blocks: &[Block], out: &mut String, images: &mut OdtImages) {
                 out.push_str(&format!("<text:list text:style-name=\"{style}\">"));
                 for item in items {
                     out.push_str("<text:list-item>");
-                    odt_blocks(item, out, images);
+                    odt_blocks(item, out, images, depth + 1);
                     out.push_str("</text:list-item>");
                 }
                 out.push_str("</text:list>");
@@ -1345,7 +1387,7 @@ pub fn write_odt_in(markdown: &str, path: &Path, base: Option<&Path>) -> Result<
     let blocks = parse(markdown);
     let mut body = String::new();
     let mut images = OdtImages::new(base);
-    odt_blocks(&blocks, &mut body, &mut images);
+    odt_blocks(&blocks, &mut body, &mut images, 0);
     let content = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\
          <office:document-content xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" \
@@ -1450,7 +1492,10 @@ fn tex_runs(runs: &[Run]) -> String {
     out
 }
 
-fn tex_blocks(blocks: &[Block], out: &mut String, indent: usize) {
+fn tex_blocks(blocks: &[Block], out: &mut String, indent: usize, depth: usize) {
+    if depth > 128 {
+        return;
+    }
     let pad = " ".repeat(indent);
     for block in blocks {
         match block {
@@ -1469,7 +1514,7 @@ fn tex_blocks(blocks: &[Block], out: &mut String, indent: usize) {
             }
             Block::Quote(blocks) => {
                 out.push_str(&format!("{pad}\\begin{{quote}}\n"));
-                tex_blocks(blocks, out, indent + 2);
+                tex_blocks(blocks, out, indent + 2, depth + 1);
                 out.push_str(&format!("{pad}\\end{{quote}}\n\n"));
             }
             Block::Code { text, .. } => {
@@ -1500,13 +1545,14 @@ fn tex_blocks(blocks: &[Block], out: &mut String, indent: usize) {
                                     }],
                                     out,
                                     indent + 2,
+                                    depth + 1,
                                 );
                             }
                             other => {
                                 if first {
                                     out.push_str(&format!("{pad}  \\item\n"));
                                 }
-                                tex_blocks(std::slice::from_ref(other), out, indent + 4);
+                                tex_blocks(std::slice::from_ref(other), out, indent + 4, depth + 1);
                             }
                         }
                         first = false;
@@ -1569,7 +1615,7 @@ fn tex_blocks(blocks: &[Block], out: &mut String, indent: usize) {
 pub fn markdown_to_latex(markdown: &str) -> String {
     let blocks = parse(markdown);
     let mut out = String::new();
-    tex_blocks(&blocks, &mut out, 0);
+    tex_blocks(&blocks, &mut out, 0, 0);
     out.trim_end().to_string() + "\n"
 }
 

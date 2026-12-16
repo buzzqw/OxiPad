@@ -158,9 +158,13 @@ pub fn parse_needle(query: &str) -> Option<Vec<u8>> {
     if digits.is_empty() || !digits.len().is_multiple_of(2) {
         return None;
     }
-    (0..digits.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(&digits[i..i + 2], 16).ok())
+    let bytes = digits.as_bytes();
+    if !bytes.iter().all(u8::is_ascii_hexdigit) {
+        return None;
+    }
+    bytes
+        .chunks_exact(2)
+        .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok())
         .collect()
 }
 
@@ -482,25 +486,28 @@ fn save(state: &mut State) {
             "⚠ Il file ha modifiche non salvate nell'editor: salvale o annullale prima".to_string();
         return;
     }
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
     let temp = path.with_file_name(format!(
-        ".{}.oxipad-hex-{}",
+        ".{}.oxipad-hex-{}-{}",
         path.file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_default(),
-        std::process::id()
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
     ));
     let permissions = fs::metadata(&path).ok().map(|meta| meta.permissions());
     let result = (|| -> std::io::Result<()> {
-        let file = fs::File::create(&temp)?;
+        let file = oxi_build::temp::create_private(&temp)?;
+        if let Some(permissions) = &permissions {
+            fs::set_permissions(&temp, permissions.clone())?;
+        }
         let mut writer = std::io::BufWriter::new(file);
         doc.write_to(&mut writer)?;
         let file = writer
             .into_inner()
             .map_err(std::io::IntoInnerError::into_error)?;
         file.sync_all()?;
-        if let Some(permissions) = permissions {
-            fs::set_permissions(&temp, permissions)?;
-        }
         fs::rename(&temp, &path)
     })();
     if let Err(error) = result {
@@ -844,5 +851,16 @@ mod tests {
             "{}",
             state.hex_view.info
         );
+    }
+}
+
+#[cfg(test)]
+mod panic_regression_tests {
+    use super::parse_needle;
+
+    #[test]
+    fn non_ascii_needle_is_rejected_without_panicking() {
+        assert_eq!(parse_needle("aéa"), None);
+        assert_eq!(parse_needle("0x4D5a"), Some(vec![0x4d, 0x5a]));
     }
 }

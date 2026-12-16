@@ -398,8 +398,17 @@ pub fn collect_included_files(root_file: &Path, max_depth: usize) -> Vec<PathBuf
         return Vec::new();
     }
 
-    fn resolve_include(base_dir: &Path, reference: &str) -> Option<PathBuf> {
-        let candidate = base_dir.join(reference.trim());
+    let root_dir = root.parent().map(resolved);
+    fn resolve_include(
+        base_dir: &Path,
+        reference: &str,
+        root_dir: Option<&Path>,
+    ) -> Option<PathBuf> {
+        let reference = reference.trim();
+        if reference.is_empty() {
+            return None;
+        }
+        let candidate = base_dir.join(reference);
         let mut options = vec![candidate.clone()];
         if candidate.extension().is_none() {
             for extension in TEX_EXTENSIONS {
@@ -408,7 +417,17 @@ pub fn collect_included_files(root_file: &Path, max_depth: usize) -> Vec<PathBuf
         }
         options.into_iter().find_map(|option| {
             let resolved = resolved(&option);
-            resolved.is_file().then_some(resolved)
+            if !resolved.is_file() {
+                return None;
+            }
+            // Nessun include fuori dalla cartella del progetto (es.
+            // `\input{/etc/passwd}` o `../../../segreto`).
+            if let Some(root_dir) = root_dir
+                && !resolved.starts_with(root_dir)
+            {
+                return None;
+            }
+            Some(resolved)
         })
     }
 
@@ -416,6 +435,7 @@ pub fn collect_included_files(root_file: &Path, max_depth: usize) -> Vec<PathBuf
         path: &Path,
         depth: usize,
         max_depth: usize,
+        root_dir: Option<&Path>,
         visited: &mut HashSet<PathBuf>,
         result: &mut Vec<PathBuf>,
     ) {
@@ -444,15 +464,22 @@ pub fn collect_included_files(root_file: &Path, max_depth: usize) -> Vec<PathBuf
                     reference.as_str(),
                 )
             };
-            if let Some(included) = resolve_include(&directory, reference) {
-                collect(&included, depth + 1, max_depth, visited, result);
+            if let Some(included) = resolve_include(&directory, reference, root_dir) {
+                collect(&included, depth + 1, max_depth, root_dir, visited, result);
             }
         }
     }
 
     let mut visited = HashSet::new();
     let mut result = Vec::new();
-    collect(&root, 0, max_depth, &mut visited, &mut result);
+    collect(
+        &root,
+        0,
+        max_depth,
+        root_dir.as_deref(),
+        &mut visited,
+        &mut result,
+    );
     result
 }
 

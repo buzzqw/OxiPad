@@ -250,10 +250,14 @@ fn query_system_dark() -> Option<bool> {
 
 /// Primo tema incorporato con la luminosità chiesta (nome).
 pub fn first_theme_with_dark(dark: bool) -> Option<String> {
-    load_all()
-        .into_iter()
+    // Usa la cache già caricata: prima rileggeva e riparsava il JSON dei
+    // temi (e il file utente) a ogni frame quando «segui sistema» era attivo.
+    themes()
+        .lock()
+        .unwrap()
+        .iter()
         .find(|def| def.dark == dark)
-        .map(|def| def.name)
+        .map(|def| def.name.clone())
 }
 
 pub fn theme_named(name: &str) -> Option<Arc<ThemeDef>> {
@@ -355,20 +359,22 @@ fn persist_custom() -> Result<(), String> {
 #[must_use]
 pub fn parse_hex_color(value: &str) -> Option<(u8, u8, u8)> {
     let hex = value.trim().strip_prefix('#')?;
-    let channels = |pair: &str| u8::from_str_radix(pair, 16).ok();
-    match hex.len() {
+    if !hex.is_ascii() {
+        return None;
+    }
+    let digit = |byte: u8| (byte as char).to_digit(16).map(|d| d as u8);
+    let bytes = hex.as_bytes();
+    match bytes.len() {
         6 => Some((
-            channels(&hex[0..2])?,
-            channels(&hex[2..4])?,
-            channels(&hex[4..6])?,
+            digit(bytes[0])? * 16 + digit(bytes[1])?,
+            digit(bytes[2])? * 16 + digit(bytes[3])?,
+            digit(bytes[4])? * 16 + digit(bytes[5])?,
         )),
-        3 => {
-            let mut rgb = [0u8; 3];
-            for (index, ch) in hex.chars().enumerate() {
-                rgb[index] = channels(&ch.to_string().repeat(2))?;
-            }
-            Some((rgb[0], rgb[1], rgb[2]))
-        }
+        3 => Some((
+            digit(bytes[0])? * 17,
+            digit(bytes[1])? * 17,
+            digit(bytes[2])? * 17,
+        )),
         _ => None,
     }
 }
@@ -745,5 +751,16 @@ mod tests {
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod panic_regression_themes {
+    use super::parse_hex_color;
+
+    #[test]
+    fn non_ascii_hex_color_is_rejected_without_panicking() {
+        assert_eq!(parse_hex_color("#aééa"), None);
+        assert_eq!(parse_hex_color("#abc"), Some((0xaa, 0xbb, 0xcc)));
     }
 }

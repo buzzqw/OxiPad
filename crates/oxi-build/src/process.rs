@@ -14,6 +14,14 @@ use std::time::{Duration, Instant};
 #[cfg(unix)]
 use std::os::unix::process::CommandExt;
 
+/// Tetto della cattura stdout/stderr per processo: un tool impazzito non
+/// deve poter esaurire la memoria dell'editor. La pipe continua a essere
+/// drenata (scartando l'eccesso) per non bloccare il figlio.
+const MAX_CAPTURE_BYTES: usize = 16 * 1024 * 1024;
+/// Tetto di una singola riga in streaming (strumento che non stampa mai
+/// un newline).
+const MAX_LINE_BYTES: usize = 1024 * 1024;
+
 /// Maniglia condivisa per annullare il processo in corso.
 ///
 /// Il figlio è capo di un gruppo di processi: [`CancelHandle::cancel`] uccide
@@ -103,6 +111,7 @@ pub fn run(
     #[cfg(unix)]
     command.process_group(0);
     let mut child = command.spawn()?;
+    let pgid = child.id();
     let stdout = child.stdout.take().expect("stdout piped");
     let stderr = child.stderr.take().expect("stderr piped");
     let stdout_reader = thread::spawn(move || read_all(stdout));
@@ -110,8 +119,15 @@ pub fn run(
 
     let mut timed_out = false;
     let status = loop {
-        if let Some(status) = child.try_wait()? {
-            break Some(status);
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) => {}
+            Err(error) => {
+                kill_tree(&mut child);
+                let _ = child.wait();
+                let _ = finish_readers(stdout_reader, stderr_reader, pgid);
+                return Err(error);
+            }
         }
         if started.elapsed() >= timeout {
             timed_out = true;
@@ -121,8 +137,7 @@ pub fn run(
         thread::sleep(Duration::from_millis(20));
     };
 
-    let stdout = stdout_reader.join().unwrap_or_else(|_| Ok(String::new()))?;
-    let stderr = stderr_reader.join().unwrap_or_else(|_| Ok(String::new()))?;
+    let (stdout, stderr) = finish_readers(stdout_reader, stderr_reader, pgid)?;
     Ok(ProcessOutput {
         program: program.to_string(),
         args: args.to_vec(),
@@ -160,6 +175,7 @@ pub fn run_cancellable(
     #[cfg(unix)]
     command.process_group(0);
     let mut child = command.spawn()?;
+    let pgid = child.id();
     let stdout = child.stdout.take().expect("stdout piped");
     let stderr = child.stderr.take().expect("stderr piped");
     let stdout_reader = thread::spawn(move || read_all(stdout));
@@ -178,25 +194,34 @@ pub fn run_cancellable(
         if handle.is_cancelled() {
             cancelled = true;
             kill_tree(child);
-            break child.wait().ok();
+            let status = child.wait().ok();
+            *slot = None;
+            break status;
         }
         match child.try_wait() {
-            Ok(Some(status)) => break Some(status),
+            Ok(Some(status)) => {
+                // Reaped: togli subito dal handle così un cancel concorrente
+                // non può colpire un PID/ gruppo ormai riciclato.
+                *slot = None;
+                break Some(status);
+            }
             Ok(None) => {}
             Err(error) => {
                 kill_tree(child);
                 let _ = child.wait();
+                *slot = None;
                 drop(slot);
-                let _ = stdout_reader.join();
-                let _ = stderr_reader.join();
-                let _ = handle.child.lock().map(|mut slot| slot.take());
+                let _ = join_reader_bounded(stdout_reader, pgid);
+                let _ = join_reader_bounded(stderr_reader, pgid);
                 return Err(error);
             }
         }
         if started.elapsed() >= timeout {
             timed_out = true;
             kill_tree(child);
-            break child.wait().ok();
+            let status = child.wait().ok();
+            *slot = None;
+            break status;
         }
         drop(slot);
         thread::sleep(Duration::from_millis(20));
@@ -205,8 +230,7 @@ pub fn run_cancellable(
         *slot = None;
     }
 
-    let stdout = stdout_reader.join().unwrap_or_else(|_| Ok(String::new()))?;
-    let stderr = stderr_reader.join().unwrap_or_else(|_| Ok(String::new()))?;
+    let (stdout, stderr) = finish_readers(stdout_reader, stderr_reader, pgid)?;
     Ok(ProcessOutput {
         program: program.to_string(),
         args: args.to_vec(),
@@ -274,6 +298,7 @@ pub fn run_cancellable_with_env(
     #[cfg(unix)]
     command.process_group(0);
     let mut child = command.spawn()?;
+    let pgid = child.id();
     let stdout = child.stdout.take().expect("stdout piped");
     let stderr = child.stderr.take().expect("stderr piped");
     let stdout_reader = thread::spawn(move || read_all(stdout));
@@ -292,25 +317,34 @@ pub fn run_cancellable_with_env(
         if handle.is_cancelled() {
             cancelled = true;
             kill_tree(child);
-            break child.wait().ok();
+            let status = child.wait().ok();
+            *slot = None;
+            break status;
         }
         match child.try_wait() {
-            Ok(Some(status)) => break Some(status),
+            Ok(Some(status)) => {
+                // Reaped: togli subito dal handle così un cancel concorrente
+                // non può colpire un PID/ gruppo ormai riciclato.
+                *slot = None;
+                break Some(status);
+            }
             Ok(None) => {}
             Err(error) => {
                 kill_tree(child);
                 let _ = child.wait();
+                *slot = None;
                 drop(slot);
-                let _ = stdout_reader.join();
-                let _ = stderr_reader.join();
-                let _ = handle.child.lock().map(|mut slot| slot.take());
+                let _ = join_reader_bounded(stdout_reader, pgid);
+                let _ = join_reader_bounded(stderr_reader, pgid);
                 return Err(error);
             }
         }
         if started.elapsed() >= timeout {
             timed_out = true;
             kill_tree(child);
-            break child.wait().ok();
+            let status = child.wait().ok();
+            *slot = None;
+            break status;
         }
         drop(slot);
         thread::sleep(Duration::from_millis(20));
@@ -319,8 +353,7 @@ pub fn run_cancellable_with_env(
         *slot = None;
     }
 
-    let stdout = stdout_reader.join().unwrap_or_else(|_| Ok(String::new()))?;
-    let stderr = stderr_reader.join().unwrap_or_else(|_| Ok(String::new()))?;
+    let (stdout, stderr) = finish_readers(stdout_reader, stderr_reader, pgid)?;
     Ok(ProcessOutput {
         program: program.to_string(),
         args: args.to_vec(),
@@ -366,6 +399,7 @@ where
     #[cfg(unix)]
     command.process_group(0);
     let mut child = command.spawn()?;
+    let pgid = child.id();
     let stdout_pipe = child.stdout.take().expect("stdout piped");
     let stderr_pipe = child.stderr.take().expect("stderr piped");
     let (sender, receiver) = std::sync::mpsc::channel::<(bool, String)>();
@@ -383,14 +417,18 @@ where
     let mut timed_out = false;
     let mut cancelled = false;
     let mut status: Option<std::process::ExitStatus> = None;
+    let mut drain_deadline: Option<Instant> = None;
     loop {
         match receiver.recv_timeout(Duration::from_millis(10)) {
             Ok((is_stderr, line)) => {
-                if is_stderr {
-                    stderr_text.push_str(&line);
-                } else {
-                    stdout_text.push_str(&line);
-                }
+                push_capped(
+                    if is_stderr {
+                        &mut stderr_text
+                    } else {
+                        &mut stdout_text
+                    },
+                    &line,
+                );
                 on_chunk(&line);
             }
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
@@ -405,29 +443,46 @@ where
                 cancelled = true;
                 kill_tree(child);
                 status = child.wait().ok();
+                *slot = None;
+                drain_deadline = Some(Instant::now() + Duration::from_millis(500));
             } else {
                 match child.try_wait() {
-                    Ok(Some(exited)) => status = Some(exited),
+                    Ok(Some(exited)) => {
+                        status = Some(exited);
+                        *slot = None;
+                        drain_deadline = Some(Instant::now() + Duration::from_millis(500));
+                    }
                     Ok(None) => {
                         if started.elapsed() >= timeout {
                             timed_out = true;
                             kill_tree(child);
                             status = child.wait().ok();
+                            *slot = None;
+                            drain_deadline = Some(Instant::now() + Duration::from_millis(500));
                         }
                     }
                     Err(error) => {
                         kill_tree(child);
                         let _ = child.wait();
+                        *slot = None;
                         drop(slot);
                         for reader in readers.drain(..) {
-                            let _ = reader.join();
-                        }
-                        if let Ok(mut slot) = handle.child.lock() {
-                            *slot = None;
+                            join_writer_bounded(reader, pgid);
                         }
                         return Err(error);
                     }
                 }
+            }
+        } else {
+            if handle.is_cancelled() && !cancelled {
+                cancelled = true;
+                kill_group_id(pgid);
+            }
+            if drain_deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+                // Un discendente tiene ancora aperta la pipe dopo l'uscita:
+                // chiudi il gruppo e non bloccare oltre.
+                kill_group_id(pgid);
+                break;
             }
         }
     }
@@ -440,23 +495,32 @@ where
             match child.try_wait() {
                 Ok(Some(exited)) => {
                     status = Some(exited);
+                    *slot = None;
                     break;
                 }
                 Ok(None) => {
+                    if handle.is_cancelled() {
+                        cancelled = true;
+                        kill_tree(child);
+                        status = child.wait().ok();
+                        *slot = None;
+                        break;
+                    }
                     if started.elapsed() >= timeout {
                         timed_out = true;
                         kill_tree(child);
                         status = child.wait().ok();
+                        *slot = None;
                         break;
                     }
                 }
                 Err(error) => {
+                    kill_tree(child);
+                    let _ = child.wait();
+                    *slot = None;
                     drop(slot);
                     for reader in readers.drain(..) {
-                        let _ = reader.join();
-                    }
-                    if let Ok(mut slot) = handle.child.lock() {
-                        *slot = None;
+                        join_writer_bounded(reader, pgid);
                     }
                     return Err(error);
                 }
@@ -469,7 +533,7 @@ where
         *slot = None;
     }
     for reader in readers {
-        let _ = reader.join();
+        join_writer_bounded(reader, pgid);
     }
     Ok(ProcessOutput {
         program: program.to_string(),
@@ -492,7 +556,12 @@ fn spawn_line_reader<R: Read + Send + 'static>(
         let mut source = BufReader::new(reader);
         loop {
             let mut line = Vec::new();
-            match source.read_until(b'\n', &mut line) {
+            // `take` limita ogni lettura: una riga senza newline non cresce
+            // in memoria senza fine, viene spezzata in blocchi da 1 MiB.
+            match (&mut source)
+                .take(MAX_LINE_BYTES as u64)
+                .read_until(b'\n', &mut line)
+            {
                 Ok(0) | Err(_) => break,
                 Ok(_) => {
                     if sender
@@ -533,6 +602,7 @@ pub fn run_with_stdin(
         use std::io::Write;
         let _ = stdin.write_all(input_owned.as_bytes());
     });
+    let pgid = child.id();
     let stdout_pipe = child.stdout.take().expect("stdout piped");
     let stderr_pipe = child.stderr.take().expect("stderr piped");
     let stdout_reader = thread::spawn(move || read_all(stdout_pipe));
@@ -540,8 +610,16 @@ pub fn run_with_stdin(
 
     let mut timed_out = false;
     let status = loop {
-        if let Some(status) = child.try_wait()? {
-            break Some(status);
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) => {}
+            Err(error) => {
+                kill_tree(&mut child);
+                let _ = child.wait();
+                join_writer_bounded(writer, pgid);
+                let _ = finish_readers(stdout_reader, stderr_reader, pgid);
+                return Err(error);
+            }
         }
         if started.elapsed() >= timeout {
             timed_out = true;
@@ -550,9 +628,8 @@ pub fn run_with_stdin(
         }
         thread::sleep(Duration::from_millis(10));
     };
-    let _ = writer.join();
-    let stdout = stdout_reader.join().unwrap_or_else(|_| Ok(String::new()))?;
-    let stderr = stderr_reader.join().unwrap_or_else(|_| Ok(String::new()))?;
+    join_writer_bounded(writer, pgid);
+    let (stdout, stderr) = finish_readers(stdout_reader, stderr_reader, pgid)?;
     Ok(ProcessOutput {
         program: program.to_string(),
         args: args.to_vec(),
@@ -570,6 +647,7 @@ fn collect(
     started: Instant,
     timeout: Duration,
 ) -> io::Result<ProcessOutput> {
+    let pgid = child.id();
     let stdout = child.stdout.take().expect("stdout piped");
     let stderr = child.stderr.take().expect("stderr piped");
     let stdout_reader = thread::spawn(move || read_all(stdout));
@@ -577,8 +655,15 @@ fn collect(
 
     let mut timed_out = false;
     let status = loop {
-        if let Some(status) = child.try_wait()? {
-            break Some(status);
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) => {}
+            Err(error) => {
+                kill_tree(child);
+                let _ = child.wait();
+                let _ = finish_readers(stdout_reader, stderr_reader, pgid);
+                return Err(error);
+            }
         }
         if started.elapsed() >= timeout {
             timed_out = true;
@@ -588,8 +673,7 @@ fn collect(
         thread::sleep(Duration::from_millis(20));
     };
 
-    let stdout = stdout_reader.join().unwrap_or_else(|_| Ok(String::new()))?;
-    let stderr = stderr_reader.join().unwrap_or_else(|_| Ok(String::new()))?;
+    let (stdout, stderr) = finish_readers(stdout_reader, stderr_reader, pgid)?;
     Ok(ProcessOutput {
         program: String::new(),
         args: Vec::new(),
@@ -600,6 +684,67 @@ fn collect(
         cancelled: false,
         duration: started.elapsed(),
     })
+}
+
+/// Uccide l'intero gruppo di processi `pgid` (usato per chiudere anche i
+/// discendenti che tengono aperti stdout/stderr dopo l'uscita del figlio).
+fn kill_group_id(pgid: u32) {
+    #[cfg(unix)]
+    {
+        let _ = nix::sys::signal::kill(
+            nix::unistd::Pid::from_raw(-(pgid as i32)),
+            nix::sys::signal::Signal::SIGKILL,
+        );
+    }
+    #[cfg(not(unix))]
+    let _ = pgid;
+}
+
+/// Attende un lettore di pipe al massimo mezzo secondo; se un discendente
+/// tiene ancora la pipe aperta, uccide il gruppo e lascia il thread
+/// staccato invece di bloccare il chiamante per sempre.
+fn join_reader_bounded(
+    handle: thread::JoinHandle<io::Result<String>>,
+    pgid: u32,
+) -> io::Result<String> {
+    let deadline = Instant::now() + Duration::from_millis(500);
+    while !handle.is_finished() {
+        if Instant::now() >= deadline {
+            kill_group_id(pgid);
+            break;
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    if handle.is_finished() {
+        handle.join().unwrap_or_else(|_| Ok(String::new()))
+    } else {
+        drop(handle);
+        Ok(String::new())
+    }
+}
+
+fn join_writer_bounded(handle: thread::JoinHandle<()>, pgid: u32) {
+    let deadline = Instant::now() + Duration::from_millis(500);
+    while !handle.is_finished() {
+        if Instant::now() >= deadline {
+            kill_group_id(pgid);
+            break;
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    if handle.is_finished() {
+        let _ = handle.join();
+    }
+}
+
+fn finish_readers(
+    stdout: thread::JoinHandle<io::Result<String>>,
+    stderr: thread::JoinHandle<io::Result<String>>,
+    pgid: u32,
+) -> io::Result<(String, String)> {
+    let out = join_reader_bounded(stdout, pgid)?;
+    let err = join_reader_bounded(stderr, pgid)?;
+    Ok((out, err))
 }
 
 fn kill_tree(child: &mut std::process::Child) {
@@ -616,10 +761,47 @@ fn kill_tree(child: &mut std::process::Child) {
     let _ = child.kill();
 }
 
+fn push_capped(text: &mut String, line: &str) {
+    if text.len() >= MAX_CAPTURE_BYTES {
+        return;
+    }
+    let remaining = MAX_CAPTURE_BYTES - text.len();
+    if line.len() <= remaining {
+        text.push_str(line);
+    } else {
+        let mut end = remaining;
+        while end > 0 && !line.is_char_boundary(end) {
+            end -= 1;
+        }
+        text.push_str(&line[..end]);
+    }
+}
+
 fn read_all(mut reader: impl Read) -> io::Result<String> {
     let mut bytes = Vec::new();
-    reader.read_to_end(&mut bytes)?;
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
+    let mut chunk = [0u8; 8192];
+    let mut truncated = false;
+    loop {
+        let read = reader.read(&mut chunk)?;
+        if read == 0 {
+            break;
+        }
+        let room = MAX_CAPTURE_BYTES.saturating_sub(bytes.len());
+        if room == 0 {
+            truncated = true;
+            continue;
+        }
+        let take = read.min(room);
+        bytes.extend_from_slice(&chunk[..take]);
+        if take < read {
+            truncated = true;
+        }
+    }
+    let mut text = String::from_utf8_lossy(&bytes).into_owned();
+    if truncated {
+        text.push_str("\n… (output troncato)\n");
+    }
+    Ok(text)
 }
 
 #[cfg(test)]

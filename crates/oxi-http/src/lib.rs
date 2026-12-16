@@ -51,8 +51,7 @@ pub fn get(url: &str, timeout: Duration) -> Result<HttpResponse, HttpError> {
         .build();
     let response = agent.get(url).call().map_err(|error| match error {
         ureq::Error::Status(status, response) => {
-            let body = response.into_string().unwrap_or_default();
-            HttpError::Status(status, body.chars().take(500).collect())
+            HttpError::Status(status, error_body(response, 500))
         }
         ureq::Error::Transport(error) => HttpError::Network(error.to_string()),
     })?;
@@ -85,8 +84,7 @@ pub fn post_form(
         .send_string(&body)
         .map_err(|error| match error {
             ureq::Error::Status(status, response) => {
-                let body = response.into_string().unwrap_or_default();
-                HttpError::Status(status, body.chars().take(500).collect())
+                HttpError::Status(status, error_body(response, 500))
             }
             ureq::Error::Transport(error) => HttpError::Network(error.to_string()),
         })?;
@@ -115,12 +113,26 @@ pub fn post_json(
     }
     let response = request.send_string(body).map_err(|error| match error {
         ureq::Error::Status(status, response) => {
-            let body = response.into_string().unwrap_or_default();
-            HttpError::Status(status, body.chars().take(500).collect())
+            HttpError::Status(status, error_body(response, 500))
         }
         ureq::Error::Transport(error) => HttpError::Network(error.to_string()),
     })?;
     read_response(response)
+}
+
+/// Corpo breve di una risposta di errore, letto con un tetto (prima
+/// `into_string()` leggeva l'intero corpo, anche se poi se ne tenevano
+/// solo 500 caratteri: un server ostile poteva far allocare gigabyte).
+fn error_body(response: ureq::Response, limit: usize) -> String {
+    let mut bytes = Vec::new();
+    let _ = response
+        .into_reader()
+        .take(64 * 1024)
+        .read_to_end(&mut bytes);
+    String::from_utf8_lossy(&bytes)
+        .chars()
+        .take(limit)
+        .collect()
 }
 
 fn read_response(response: ureq::Response) -> Result<HttpResponse, HttpError> {
@@ -176,8 +188,7 @@ pub fn get_with_headers(
     }
     let response = request.call().map_err(|error| match error {
         ureq::Error::Status(status, response) => {
-            let body = response.into_string().unwrap_or_default();
-            HttpError::Status(status, body.chars().take(500).collect())
+            HttpError::Status(status, error_body(response, 500))
         }
         ureq::Error::Transport(error) => HttpError::Network(error.to_string()),
     })?;
@@ -212,8 +223,7 @@ pub fn post_json_lines(
     }
     let response = request.send_string(body).map_err(|error| match error {
         ureq::Error::Status(status, response) => {
-            let body = response.into_string().unwrap_or_default();
-            HttpError::Status(status, body.chars().take(800).collect())
+            HttpError::Status(status, error_body(response, 800))
         }
         ureq::Error::Transport(error) => HttpError::Network(error.to_string()),
     })?;
@@ -279,12 +289,15 @@ fn read_lines_capped(
 
 /// Percent-encoding per i parametri di query.
 pub fn encode_query(value: &str) -> String {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
     let mut out = String::with_capacity(value.len());
     for byte in value.bytes() {
         if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
             out.push(byte as char);
         } else {
-            out.push_str(&format!("%{byte:02X}"));
+            out.push('%');
+            out.push(HEX[(byte >> 4) as usize] as char);
+            out.push(HEX[(byte & 0x0f) as usize] as char);
         }
     }
     out

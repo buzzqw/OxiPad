@@ -767,7 +767,7 @@ impl BuiltinPlugin for FormatterPlugin {
 
     fn call(&self, command: &str, args: &Value) -> Result<Value, PluginError> {
         use oxi_build::process;
-        use std::time::{Duration, SystemTime, UNIX_EPOCH};
+        use std::time::Duration;
 
         if command == "format" {
             return format_generic(args);
@@ -807,14 +807,10 @@ impl BuiltinPlugin for FormatterPlugin {
             .extension()
             .and_then(|value| value.to_str())
             .unwrap_or("rs");
-        let stamp = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |time| time.as_nanos());
-        let temporary = std::env::temp_dir().join(format!(
-            "oxi-format-{}-{stamp}.{extension}",
-            std::process::id()
-        ));
-        std::fs::write(&temporary, text)
+        let work = oxi_build::temp::TempDir::new("oxi-format")
+            .map_err(|error| PluginError::Protocol(format!("file temporaneo: {error}")))?;
+        let temporary = work
+            .write_file(&format!("input.{extension}"), text)
             .map_err(|error| PluginError::Protocol(format!("file temporaneo: {error}")))?;
         let (program, arguments) = match command {
             "rustfmt" => (
@@ -833,7 +829,6 @@ impl BuiltinPlugin for FormatterPlugin {
             ),
             "prettier" => ("prettier", vec![temporary.display().to_string()]),
             other => {
-                let _ = std::fs::remove_file(&temporary);
                 return Err(PluginError::Protocol(format!(
                     "comando sconosciuto: {other}"
                 )));
@@ -849,18 +844,15 @@ impl BuiltinPlugin for FormatterPlugin {
                 }
             }
             Ok(output) => {
-                let _ = std::fs::remove_file(&temporary);
                 return Err(PluginError::Protocol(format!(
                     "{program}: {}",
                     output.combined().trim()
                 )));
             }
             Err(error) => {
-                let _ = std::fs::remove_file(&temporary);
                 return Err(PluginError::Protocol(format!("{program}: {error}")));
             }
         };
-        let _ = std::fs::remove_file(&temporary);
         Ok(json!({ "replacement": replacement }))
     }
 }
@@ -1740,8 +1732,17 @@ fn parse_languagetool_in(body: &str, original: &str) -> Result<String, PluginErr
             String::new()
         } else {
             let chars: Vec<char> = original.chars().collect();
-            let start = (offset as usize).saturating_sub(20).min(chars.len());
-            let end = ((offset + length) as usize + 20).min(chars.len());
+            let start = usize::try_from(offset)
+                .unwrap_or(usize::MAX)
+                .saturating_sub(20)
+                .min(chars.len());
+            let offset_usize = usize::try_from(offset).unwrap_or(usize::MAX);
+            let length_usize = usize::try_from(length).unwrap_or(usize::MAX);
+            let end = offset_usize
+                .saturating_add(length_usize)
+                .saturating_add(20)
+                .min(chars.len());
+            let end = end.max(start);
             let snippet: String = chars[start..end]
                 .iter()
                 .collect::<String>()
@@ -2435,12 +2436,87 @@ impl DatabasePlugin {
 }
 
 fn is_read_only_query(sql: &str) -> bool {
-    let first = sql
-        .split_whitespace()
-        .next()
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    matches!(first.as_str(), "select" | "with" | "pragma" | "explain")
+    // Toglie stringhe, identificatori quotati e commenti per analizzare
+    // solo il codice; rifiuta più istruzioni e parole che modificano dati
+    // (WITH ... DELETE passava il vecchio controllo sul primo token).
+    let mut cleaned = String::with_capacity(sql.len());
+    let bytes = sql.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\'' | b'"' => {
+                let quote = bytes[i];
+                i += 1;
+                while i < bytes.len() {
+                    if bytes[i] == quote {
+                        if bytes.get(i + 1) == Some(&quote) {
+                            i += 2;
+                            continue;
+                        }
+                        i += 1;
+                        break;
+                    }
+                    i += 1;
+                }
+                cleaned.push(' ');
+            }
+            b'-' if bytes.get(i + 1) == Some(&b'-') => {
+                while i < bytes.len() && bytes[i] != b'\n' {
+                    i += 1;
+                }
+            }
+            b'/' if bytes.get(i + 1) == Some(&b'*') => {
+                i += 2;
+                while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                    i += 1;
+                }
+                i = (i + 2).min(bytes.len());
+            }
+            byte => {
+                cleaned.push(byte.to_ascii_lowercase() as char);
+                i += 1;
+            }
+        }
+    }
+    let statements: Vec<&str> = cleaned
+        .split(';')
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .collect();
+    if statements.len() != 1 {
+        return false;
+    }
+    let statement = statements[0];
+    let first = statement.split_whitespace().next().unwrap_or("");
+    if !matches!(first, "select" | "with" | "explain") {
+        return false;
+    }
+    if first == "explain" {
+        return true;
+    }
+    let forbidden = [
+        "insert",
+        "update",
+        "delete",
+        "replace",
+        "drop",
+        "alter",
+        "create",
+        "attach",
+        "detach",
+        "pragma",
+        "vacuum",
+        "reindex",
+        "analyze",
+        "begin",
+        "commit",
+        "rollback",
+        "savepoint",
+        "release",
+    ];
+    statement
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+        .all(|word| !forbidden.contains(&word))
 }
 
 /// Argomento top-level iniettato dal desktop (precedenza sui campi
@@ -2813,7 +2889,31 @@ fn ftp_known_hosts(args: &Value) -> std::path::PathBuf {
     {
         return std::path::PathBuf::from(path);
     }
-    std::env::temp_dir().join("oxipad-known_hosts")
+    // Mai un file condiviso in /tmp (TOFU avvelenabile e link simbolici):
+    // nella directory di configurazione dell'utente, come il desktop.
+    if let Ok(home) = std::env::var("OXIPAD_HOME")
+        && !home.trim().is_empty()
+    {
+        return std::path::PathBuf::from(home)
+            .join("data")
+            .join("known_hosts");
+    }
+    if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME")
+        && !xdg.trim().is_empty()
+    {
+        return std::path::PathBuf::from(xdg)
+            .join("oxipad")
+            .join("known_hosts");
+    }
+    if let Ok(home) = std::env::var("HOME")
+        && !home.trim().is_empty()
+    {
+        return std::path::PathBuf::from(home)
+            .join(".config")
+            .join("oxipad")
+            .join("known_hosts");
+    }
+    std::path::PathBuf::from(".oxipad-known_hosts")
 }
 
 fn ftp_remote_path(args: &Value, profile: &oxi_remote::Profile) -> String {
@@ -3631,6 +3731,17 @@ mod tests {
     fn ai_response_is_extracted() {
         let body = r#"{"choices":[{"message":{"content":"risposta"}}]}"#;
         assert_eq!(oxi_ai::parse_response("openai", body).unwrap(), "risposta");
+    }
+
+    #[test]
+    fn read_only_query_guard_rejects_writes_and_multiple_statements() {
+        assert!(is_read_only_query("select 1 as uno"));
+        assert!(is_read_only_query("WITH x AS (SELECT 1) SELECT * FROM x"));
+        assert!(!is_read_only_query(
+            "WITH x AS (SELECT 1) DELETE FROM tabelle"
+        ));
+        assert!(!is_read_only_query("SELECT 1; DELETE FROM tabelle"));
+        assert!(!is_read_only_query("PRAGMA writable_schema=ON"));
     }
 
     #[test]

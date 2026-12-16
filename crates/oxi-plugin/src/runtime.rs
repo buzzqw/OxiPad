@@ -49,6 +49,10 @@ const MAX_FS_BYTES: usize = 1024 * 1024;
 const MAX_HTTP_BYTES: usize = 512 * 1024;
 /// Tetto dello stdout catturato da `spawn` (ABI 2).
 const MAX_SPAWN_BYTES: usize = 512 * 1024;
+/// Tetti dei log raccolti durante una chiamata guest: prima `log` senza
+/// limiti poteva consumare la memoria dell'host a ogni chiamata.
+const MAX_LOG_BYTES: usize = 1024 * 1024;
+const MAX_LOG_MESSAGES: usize = 4096;
 /// Tetto del testo restituito da `ai_chat` (ABI 3).
 const MAX_AI_BYTES: usize = 2 * 1024 * 1024;
 /// Tetto dei messaggi e dei singoli contenuti accettati da `ai_chat`.
@@ -75,9 +79,22 @@ struct AiStreamSession {
     rx: std::sync::mpsc::Receiver<oxi_ai::StreamEvent>,
 }
 
+impl Drop for AiStreamSession {
+    fn drop(&mut self) {
+        // La sessione può sparire senza `ai_stream_cancel` (fine chiamata
+        // o timeout): ferma il thread produttore invece di lasciarlo
+        // scrivere nel canale fino alla fine della risposta.
+        self.cancel.store(true, Ordering::SeqCst);
+    }
+}
+
 struct HostState {
     capabilities: HashSet<Capability>,
     logs: Vec<String>,
+    log_bytes: usize,
+    /// Scadenza a orologio reale della chiamata guest (gli import host
+    /// bloccanti non consumano fuel).
+    deadline: Instant,
     limits: StoreLimits,
     sandbox_root: Option<PathBuf>,
     allow_network: bool,
@@ -120,6 +137,9 @@ impl PluginRuntime {
     fn compile(manifest: Manifest, wasm: &[u8], limits: HostLimits) -> Result<Self, PluginError> {
         let mut config = Config::default();
         config.consume_fuel(true);
+        // Senza multi-memory: il limite di memoria per-memoria di wasmi
+        // sarebbe aggirabile con più memorie lineari nello stesso modulo.
+        config.wasm_multi_memory(false);
         let engine = Engine::new(&config);
         let module = Module::new(&engine, wasm)?;
         Ok(Self {
@@ -145,8 +165,14 @@ impl PluginRuntime {
             HostState {
                 capabilities: self.manifest.capabilities.iter().copied().collect(),
                 logs: Vec::new(),
+                log_bytes: 0,
+                deadline: Instant::now() + Duration::from_secs(30),
                 limits: StoreLimitsBuilder::new()
                     .memory_size(self.limits.memory_bytes)
+                    .table_elements(100_000)
+                    .tables(4)
+                    .memories(1)
+                    .instances(1)
                     .build(),
                 sandbox_root: self.limits.sandbox_root.clone(),
                 allow_network: self.limits.allow_network,
@@ -244,8 +270,30 @@ fn add_host_functions(linker: &mut Linker<HostState>, api: u32) -> Result<(), Pl
             "oxipad",
             "log",
             |mut caller: Caller<'_, HostState>, pointer: i32, length: i32| {
-                let message = read_guest(&caller, pointer, length)?;
-                caller.data_mut().logs.push(message);
+                if Instant::now() > caller.data().deadline {
+                    return Err(wasmi::Error::new(
+                        "tempo massimo della chiamata plugin superato",
+                    ));
+                }
+                if caller.data().logs.len() >= MAX_LOG_MESSAGES
+                    || caller.data().log_bytes >= MAX_LOG_BYTES
+                {
+                    return Ok(());
+                }
+                let remaining = MAX_LOG_BYTES - caller.data().log_bytes;
+                let message = read_guest_limited(
+                    &caller,
+                    pointer,
+                    length,
+                    remaining.min(1024 * 1024) as i32,
+                )?;
+                let state = caller.data_mut();
+                if state.logs.len() < MAX_LOG_MESSAGES
+                    && state.log_bytes + message.len() <= MAX_LOG_BYTES
+                {
+                    state.log_bytes += message.len();
+                    state.logs.push(message);
+                }
                 Ok::<(), wasmi::Error>(())
             },
         )
@@ -258,7 +306,12 @@ fn add_host_functions(linker: &mut Linker<HostState>, api: u32) -> Result<(), Pl
              pointer: i32,
              length: i32|
              -> Result<i32, wasmi::Error> {
-                let name = read_guest(&caller, pointer, length)?;
+                if Instant::now() > caller.data().deadline {
+                    return Err(wasmi::Error::new(
+                        "tempo massimo della chiamata plugin superato",
+                    ));
+                }
+                let name = read_guest_limited(&caller, pointer, length, 64)?;
                 let granted = caller
                     .data()
                     .capabilities
@@ -314,14 +367,6 @@ fn add_host_functions(linker: &mut Linker<HostState>, api: u32) -> Result<(), Pl
     Ok(())
 }
 
-fn read_guest(
-    caller: &Caller<'_, HostState>,
-    pointer: i32,
-    length: i32,
-) -> Result<String, wasmi::Error> {
-    read_guest_limited(caller, pointer, length, 1024 * 1024)
-}
-
 fn read_guest_limited(
     caller: &Caller<'_, HostState>,
     pointer: i32,
@@ -352,6 +397,11 @@ fn respond(
     length: i32,
     handler: fn(&HostState, &Value) -> Result<Value, String>,
 ) -> Result<i64, wasmi::Error> {
+    if Instant::now() > caller.data().deadline {
+        return Err(wasmi::Error::new(
+            "tempo massimo della chiamata plugin superato",
+        ));
+    }
     let payload = match read_guest_limited(caller, pointer, length, MAX_HOST_REQUEST) {
         Ok(text) => match serde_json::from_str::<Value>(&text) {
             Ok(request) => match handler(caller.data(), &request) {
@@ -364,6 +414,11 @@ fn respond(
         },
         Err(error) => json!({"ok": false, "error": error.to_string()}),
     };
+    if Instant::now() > caller.data().deadline {
+        return Err(wasmi::Error::new(
+            "tempo massimo della chiamata plugin superato",
+        ));
+    }
     write_guest_response(caller, &payload)
 }
 
@@ -473,7 +528,13 @@ fn op_fs_read(state: &HostState, request: &Value) -> Result<Value, String> {
     if !canonical.starts_with(&root) {
         return Err(format!("percorso fuori dalla sandbox: {relative}"));
     }
-    let bytes = std::fs::read(&canonical)
+    // Legge al massimo cap+1 byte: un file enorme dentro la sandbox non
+    // deve essere caricato per intero solo per troncarlo dopo.
+    let file = std::fs::File::open(&canonical)
+        .map_err(|error| format!("lettura file {relative} fallita: {error}"))?;
+    let mut bytes = Vec::new();
+    file.take(MAX_FS_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
         .map_err(|error| format!("lettura file {relative} fallita: {error}"))?;
     Ok(json!({"content": lossy_capped(&bytes, MAX_FS_BYTES)}))
 }
@@ -610,7 +671,13 @@ fn ai_request_from(state: &HostState, request: &Value) -> Result<oxi_ai::ChatReq
         outgoing.system = system.to_string();
     }
     if let Some(model) = request.get("model").and_then(Value::as_str) {
-        if model.trim().is_empty() || model.len() > 200 {
+        let valid = !model.trim().is_empty()
+            && model.len() <= 200
+            && !model.contains("..")
+            && model
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | ':' | '/' | '-'));
+        if !valid {
             return Err("modello non valido".into());
         }
         outgoing.model = model.to_string();
@@ -840,66 +907,21 @@ fn op_spawn(state: &HostState, request: &Value) -> Result<Value, String> {
             );
         }
     }
-    let mut command = std::process::Command::new(program);
-    command
-        .args(&args)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null());
-    if let Some(root) = &state.sandbox_root {
-        command.current_dir(root);
+    // Runner condiviso: gruppo di processi, timeout, stdout limitato e
+    // pipe chiuse in modo limitato (prima un discendente che teneva
+    // aperta stdout bloccava per sempre `reader.join()`).
+    let output =
+        oxi_build::process::run(program, &args, state.sandbox_root.as_deref(), SPAWN_TIMEOUT)
+            .map_err(|error| format!("avvio programma {program} fallito: {error}"))?;
+    if output.timed_out {
+        return Err(format!(
+            "programma {program} terminato per timeout ({} s)",
+            SPAWN_TIMEOUT.as_secs()
+        ));
     }
-    let mut child = command
-        .spawn()
-        .map_err(|error| format!("avvio programma {program} fallito: {error}"))?;
-    // Lo stdout è drenato in un thread (limitato a MAX_SPAWN_BYTES,
-    // il resto è scartato) così un programma prolisso non si blocca
-    // sulla pipe mentre si attende con try_wait.
-    let mut stdout = child.stdout.take().expect("stdout catturato");
-    let reader = std::thread::spawn(move || {
-        let mut captured = Vec::new();
-        let mut chunk = [0u8; 8192];
-        loop {
-            match stdout.read(&mut chunk) {
-                Ok(0) | Err(_) => break,
-                Ok(read) => {
-                    if captured.len() < MAX_SPAWN_BYTES {
-                        let end = (captured.len() + read).min(MAX_SPAWN_BYTES);
-                        captured.extend_from_slice(&chunk[..end - captured.len()]);
-                    }
-                }
-            }
-        }
-        captured
-    });
-    let deadline = Instant::now() + SPAWN_TIMEOUT;
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) if Instant::now() < deadline => {
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            Ok(None) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                let _ = reader.join();
-                return Err(format!(
-                    "programma {program} terminato per timeout ({} s)",
-                    SPAWN_TIMEOUT.as_secs()
-                ));
-            }
-            Err(error) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                let _ = reader.join();
-                return Err(format!("attesa programma {program} fallita: {error}"));
-            }
-        }
-    };
-    let captured = reader.join().unwrap_or_default();
     Ok(json!({
-        "status": status.code(),
-        "stdout": lossy_capped(&captured, MAX_SPAWN_BYTES),
+        "status": output.status,
+        "stdout": lossy_capped(output.stdout.as_bytes(), MAX_SPAWN_BYTES),
     }))
 }
 
@@ -1220,6 +1242,24 @@ mod tests {
             read.get("content").and_then(Value::as_str),
             Some("ciao sandbox")
         );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn abi2_fs_read_is_capped() {
+        let dir = temp_sandbox("fs-cap");
+        std::fs::write(dir.join("grande.txt"), "a".repeat(MAX_FS_BYTES + 4096)).unwrap();
+        let manifest = manifest_api2(vec![crate::manifest::Capability::Fs]);
+        let request = json!({"path": "grande.txt"}).to_string();
+        let wat = abi2_wat("fs_read", &request).replace(
+            "(memory (export \"memory\") 1)",
+            "(memory (export \"memory\") 64)",
+        );
+        let runtime =
+            PluginRuntime::with_limits(manifest, wat.as_bytes(), abi2_limits(&dir)).unwrap();
+        let read = runtime.call("echo", json!({})).unwrap().result;
+        let content = read.get("content").and_then(Value::as_str).unwrap();
+        assert_eq!(content.len(), MAX_FS_BYTES);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

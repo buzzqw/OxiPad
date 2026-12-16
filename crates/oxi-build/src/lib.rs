@@ -15,6 +15,7 @@ pub mod markdown_doc;
 pub mod process;
 pub mod profiles;
 pub mod tasks;
+pub mod temp;
 pub mod zed_tasks;
 
 pub use zed_tasks::{
@@ -358,7 +359,7 @@ fn values(context: &BuildContext) -> Vec<(&'static str, String)> {
         for entry in &mut vals {
             if matches!(
                 entry.0,
-                "FILE" | "DIR" | "BASENAME" | "BASEFILE" | "FILENAME" | "OUTDIR" | "ROOT"
+                "FILE" | "DIR" | "BASENAME" | "BASEFILE" | "EXT" | "FILENAME" | "OUTDIR" | "ROOT"
             ) {
                 entry.1 = quote_shell_value(&entry.1, context.windows);
             }
@@ -369,12 +370,40 @@ fn values(context: &BuildContext) -> Vec<(&'static str, String)> {
 
 /// Replace `${NAME}` and `$(NAME)` in `command`, in the Python order.
 pub fn expand_vars(command: &str, context: &BuildContext) -> String {
-    let mut command = command.to_string();
-    for (name, value) in values(context) {
-        command = command.replace(&format!("${{{name}}}"), &value);
-        command = command.replace(&format!("$({name})"), &value);
+    let vals = values(context);
+    let lookup = |name: &str| -> Option<&str> {
+        vals.iter()
+            .find(|(key, _)| *key == name)
+            .map(|(_, value)| value.as_str())
+    };
+    let bytes = command.as_bytes();
+    let mut out = String::with_capacity(command.len());
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'$'
+            && let Some(&open) = bytes.get(i + 1)
+            && (open == b'{' || open == b'(')
+        {
+            let close = if open == b'{' { b'}' } else { b')' };
+            if let Some(offset) = bytes[i + 2..].iter().position(|&byte| byte == close) {
+                let end = i + 2 + offset;
+                if let Ok(name) = std::str::from_utf8(&bytes[i + 2..end])
+                    && let Some(value) = lookup(name)
+                {
+                    // Sostituzione in un solo passaggio: il valore inserito
+                    // non viene mai riscansionato (niente doppia
+                    // interpretazione di `${DIR}` contenuto in un nome file).
+                    out.push_str(value);
+                    i = end + 1;
+                    continue;
+                }
+            }
+        }
+        let character = command[i..].chars().next().expect("indice su confine");
+        out.push(character);
+        i += character.len_utf8();
     }
-    command
+    out
 }
 
 /// Shell-profile expansion: point placeholders at environment variables
@@ -445,6 +474,33 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(expand_vars("${FILE}", &context), "'/tmp/a b/c.tex'");
+    }
+
+    #[test]
+    fn placeholders_are_substituted_once_not_reparsed() {
+        let context = BuildContext {
+            path: Some(PathBuf::from("/tmp/d;touch PWN/x${DIR}.tex")),
+            quote_paths: true,
+            ..Default::default()
+        };
+        let out = expand_vars("${FILE} ${DIR}", &context);
+        assert!(out.contains("x${DIR}.tex"), "{out}");
+        assert_eq!(out.matches("/tmp/d;touch PWN").count(), 2, "{out}");
+        assert!(!out.contains("PWN/x'/tmp"), "{out}");
+    }
+
+    #[test]
+    fn bib_backend_checks_the_biblatex_usepackage_options() {
+        assert_eq!(
+            crate::profiles::detect_bib_backend(
+                "\\usepackage{amsmath}\n\\usepackage[backend=bibtex]{biblatex}\n"
+            ),
+            "bibtex"
+        );
+        assert_eq!(
+            crate::profiles::detect_bib_backend("\\usepackage{biblatex}\n"),
+            "biber"
+        );
     }
 
     #[test]

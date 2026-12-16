@@ -12,6 +12,8 @@ use ordered_json::Json;
 /// Oltre, l'albero si aggiorna solo a richiesta.
 const AUTO_MAX_BYTES: usize = 1_000_000;
 const MAX_NODES: usize = 20_000;
+/// Profondità massima dell'albero XML reso (evita stack overflow su input annidati).
+const MAX_XML_DEPTH: usize = 256;
 const ROW: f32 = 20.0;
 const SCROLL_ID: &str = "json-xml-tree";
 const FIELD: &str = "json-xml-value";
@@ -221,7 +223,7 @@ fn tag_name(source: &str, start: usize) -> &str {
 }
 
 fn xml_items(source: &str, node: roxmltree::Node, depth: usize, out: &mut Vec<Item>) {
-    if out.len() >= MAX_NODES {
+    if out.len() >= MAX_NODES || depth > MAX_XML_DEPTH {
         return;
     }
     let range = node.range();

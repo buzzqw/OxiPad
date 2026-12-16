@@ -689,12 +689,16 @@ pub fn select_text(document: &oxi_pdf::PdfDocument, page: usize, area: [f32; 4])
 
 /// Cerca `query` (senza distinguere maiuscole) in tutte le pagine.
 pub fn search(document: &oxi_pdf::PdfDocument, query: &str) -> Vec<Hit> {
+    const MAX_HITS: usize = 10_000;
     let needle: Vec<char> = query.to_lowercase().chars().collect();
     if needle.is_empty() {
         return Vec::new();
     }
     let mut hits = Vec::new();
     for page in 0..document.page_count() {
+        if hits.len() >= MAX_HITS {
+            break;
+        }
         let Ok(glyphs) = document.page_text(page) else {
             continue;
         };
@@ -724,6 +728,9 @@ pub fn search(document: &oxi_pdf::PdfDocument, query: &str) -> Vec<Hit> {
                 }
                 if !rects.is_empty() {
                     hits.push(Hit { page, rects });
+                    if hits.len() >= MAX_HITS {
+                        break;
+                    }
                 }
                 start += needle.len();
             } else {

@@ -417,8 +417,13 @@ fn discover(dir: &Path) -> Vec<(PathBuf, ParsedFile)> {
         if !candidate.is_file() {
             continue;
         }
-        let parsed = match fs::read(&candidate) {
-            Ok(bytes) => parse_text(&String::from_utf8_lossy(&bytes)),
+        const MAX_EDITORCONFIG_BYTES: u64 = 256 * 1024;
+        let parsed = match fs::metadata(&candidate) {
+            Ok(meta) if meta.len() > MAX_EDITORCONFIG_BYTES => ParsedFile::default(),
+            Ok(_) => match fs::read(&candidate) {
+                Ok(bytes) => parse_text(&String::from_utf8_lossy(&bytes)),
+                Err(_) => ParsedFile::default(),
+            },
             Err(_) => ParsedFile::default(),
         };
         let is_root = parsed.root;
@@ -471,6 +476,11 @@ pub fn glob_matches(pattern: &str, candidate: &str) -> bool {
     expand_braces(pattern, 0, &mut expanded);
     expanded.iter().any(|pat| {
         let tokens = tokenise(pat);
+        // Un pattern con migliaia di token farebbe ricorsione profonda in
+        // `match_tokens`: oltre questo limite si considera non valido.
+        if tokens.len() > 512 {
+            return false;
+        }
         let mut memo = HashMap::new();
         match_tokens(&tokens, 0, &text, 0, &mut memo)
     })

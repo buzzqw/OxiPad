@@ -10,3 +10,6 @@ strings:
   "Ruota split view": "Ruota vista divisa"
   "Web Search": "Ricerca web"
   "Chiudi split view": "Chiudi vista divisa"
+  "Terminale esterno: comando non valido (virgolette aperte)": "Terminale esterno: comando non valido (virgolette aperte)"
+  "esadecimale non valido: carattere non ASCII": "esadecimale non valido: carattere non ASCII"
+  "troppe occorrenze (massimo {MAX_REPLACE_HITS}): restringi la ricerca": "troppe occorrenze (massimo {MAX_REPLACE_HITS}): restringi la ricerca"

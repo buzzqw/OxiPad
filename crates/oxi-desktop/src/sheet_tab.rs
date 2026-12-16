@@ -368,6 +368,20 @@ impl SheetTab {
                 }
             }
         }
+        if let Some(book) = self.book.get_mut(self.sheet) {
+            *book = Some(Sheet {
+                name: self.sheets[self.sheet].clone(),
+                header: self.header.clone(),
+                rows: self.rows.clone(),
+            });
+        }
+        self.recompute_filter();
+    }
+
+    /// Aggiorna solo il filtro e le righe visibili: il filtro testo non
+    /// deve ricalcolare tutte le formule né clonare l'intero foglio a
+    /// ogni tasto premuto.
+    fn recompute_filter(&mut self) {
         let needle = self.filter_text.trim().to_lowercase();
         self.visible = (0..self.rows.len())
             .filter(|&r| {
@@ -385,13 +399,6 @@ impl SheetTab {
         let cols = self.header.len().max(1) - 1;
         self.cursor = (self.cursor.0.min(rows), self.cursor.1.min(cols));
         self.anchor = (self.anchor.0.min(rows), self.anchor.1.min(cols));
-        if let Some(book) = self.book.get_mut(self.sheet) {
-            *book = Some(Sheet {
-                name: self.sheets[self.sheet].clone(),
-                header: self.header.clone(),
-                rows: self.rows.clone(),
-            });
-        }
     }
 
     pub fn display(&self, row: usize, col: usize) -> String {
@@ -1174,21 +1181,21 @@ pub fn update(state: &mut State, tab: TabId, edit: Edit) -> Task<Msg> {
                 return operation::focus(FILTER_ID);
             }
             sheet.filter_text.clear();
-            sheet.recompute();
+            sheet.recompute_filter();
         }
         Edit::FilterColumn(Choice(col, _)) => {
             sheet.filter_col = col;
-            sheet.recompute();
+            sheet.recompute_filter();
         }
         Edit::FilterText(text) => {
             sheet.filter_text = text;
-            sheet.recompute();
+            sheet.recompute_filter();
             sheet.sync_bar();
         }
         Edit::FilterClear => {
             sheet.filter_text.clear();
             sheet.filter_col = None;
-            sheet.recompute();
+            sheet.recompute_filter();
         }
         Edit::Delimiter(delimiter) => {
             if let Some(text) = sheet.source.clone() {

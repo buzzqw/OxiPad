@@ -78,12 +78,44 @@ impl AppSettings {
         };
         let note = match std::fs::read_to_string(&legacy) {
             Ok(text) => {
-                let file = import_qsettings_ini(&text);
+                let mut file = import_qsettings_ini(&text);
+                // La chiave API non deve mai finire in chiaro in settings.toml
+                // (né nella copia di backup): si migra prima del primo salvataggio.
+                let legacy_key = file
+                    .get_str("ai/api_key")
+                    .unwrap_or_default()
+                    .trim()
+                    .to_string();
+                if !legacy_key.is_empty() {
+                    file.unset("ai/api_key");
+                    let secrets = path.with_file_name("secrets.toml");
+                    if let Ok(mut secret_file) = SettingsFile::load_or_default(&secrets)
+                        && secret_file
+                            .set("ai/api_key", oxi_config::SettingValue::String(legacy_key))
+                            .is_ok()
+                    {
+                        let _ = secret_file.save_private(&secrets);
+                        #[cfg(unix)]
+                        {
+                            use std::os::unix::fs::PermissionsExt;
+                            let _ = std::fs::set_permissions(
+                                &secrets,
+                                std::fs::Permissions::from_mode(0o600),
+                            );
+                        }
+                    }
+                }
                 let backup = path.with_extension("toml.bak-2x");
                 if let Some(parent) = path.parent() {
                     let _ = std::fs::create_dir_all(parent);
                 }
                 let _ = std::fs::copy(&legacy, &backup);
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let _ =
+                        std::fs::set_permissions(&backup, std::fs::Permissions::from_mode(0o600));
+                }
                 match file.save(&path) {
                     Ok(()) => Some(format!("Impostazioni 2.x importate in {}", path.display())),
                     Err(error) => Some(format!("Import impostazioni non salvato: {error}")),
@@ -1290,7 +1322,7 @@ impl AppSettings {
         {
             return false;
         }
-        if file.save(&path).is_err() {
+        if file.save_private(&path).is_err() {
             return false;
         }
         #[cfg(unix)]
@@ -1326,7 +1358,7 @@ impl AppSettings {
         if file
             .set(key, SettingValue::String(value.trim().to_string()))
             .is_err()
-            || file.save(&path).is_err()
+            || file.save_private(&path).is_err()
         {
             return false;
         }

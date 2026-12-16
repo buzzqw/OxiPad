@@ -663,3 +663,86 @@ fn piece_reads_borrow_and_typing_merges_pieces() {
         .unwrap();
     assert_eq!(buffer.line_count(), 4);
 }
+
+#[test]
+fn offset_conversions_match_text_without_materializing() {
+    let mut buffer = TextBuffer::from_bytes("città 😀\r\nseconda riga\nterza".to_string()).unwrap();
+    buffer
+        .apply(vec![
+            Edit::insert(ByteOffset(0), "X"),
+            Edit::insert(ByteOffset(0), "α"),
+        ])
+        .unwrap();
+    let text = buffer.text();
+    for (char_index, (byte_index, _)) in text.char_indices().enumerate() {
+        assert_eq!(
+            buffer.byte_of_char(CharOffset(char_index as u64)).unwrap(),
+            ByteOffset(byte_index as u64)
+        );
+        assert_eq!(
+            buffer.char_of_byte(ByteOffset(byte_index as u64)).unwrap(),
+            CharOffset(char_index as u64)
+        );
+        let utf16 = text[..byte_index]
+            .chars()
+            .map(|c| c.len_utf16() as u64)
+            .sum();
+        assert_eq!(
+            buffer.utf16_of_byte(ByteOffset(byte_index as u64)).unwrap(),
+            Utf16Offset(utf16)
+        );
+        let point = buffer.point_of_byte(ByteOffset(byte_index as u64)).unwrap();
+        let prefix = &text[..byte_index];
+        let expected_line = prefix.matches('\n').count() as u64;
+        let expected_col = prefix
+            .rsplit_once('\n')
+            .map_or(prefix.len(), |(_, tail)| tail.len()) as u64;
+        assert_eq!((point.line, point.column), (expected_line, expected_col));
+    }
+    let len = text.len() as u64;
+    assert_eq!(
+        buffer
+            .byte_of_char(CharOffset(text.chars().count() as u64))
+            .unwrap(),
+        ByteOffset(len)
+    );
+    assert_eq!(
+        buffer.char_of_byte(ByteOffset(len)).unwrap(),
+        CharOffset(text.chars().count() as u64)
+    );
+    assert_eq!(
+        buffer.utf16_of_byte(ByteOffset(len)).unwrap(),
+        Utf16Offset(text.encode_utf16().count() as u64)
+    );
+    assert!(
+        buffer
+            .byte_of_char(CharOffset(text.chars().count() as u64 + 1))
+            .is_err()
+    );
+}
+
+#[test]
+fn edit_bytes_are_compacted_after_many_edits() {
+    let mut buffer = TextBuffer::from_bytes("a".repeat(4096)).unwrap();
+    buffer.set_undo_group_window(Duration::ZERO);
+    for _ in 0..600 {
+        let len = buffer.len_bytes();
+        buffer
+            .apply(vec![Edit::insert(ByteOffset(len), "x".repeat(4096))])
+            .unwrap();
+        let len = buffer.len_bytes();
+        buffer
+            .apply(vec![Edit::replace(
+                ByteOffset(len - 4096),
+                ByteOffset(len),
+                "",
+            )])
+            .unwrap();
+    }
+    assert_eq!(buffer.text(), "a".repeat(4096));
+    assert!(
+        buffer.edit_bytes.len() < 2 * 1024 * 1024,
+        "edit_bytes non compattati: {}",
+        buffer.edit_bytes.len()
+    );
+}

@@ -9,8 +9,7 @@
 
 use std::fs;
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use crate::process::CancelHandle;
 
@@ -99,21 +98,12 @@ fn export_via_pandoc(
     base_dir: Option<&Path>,
 ) -> Result<(), String> {
     let suffix = if fmt_in == "markdown" { ".md" } else { ".txt" };
-    // Nome unico: due esportazioni nello stesso processo (test in parallelo,
-    // o una nuova dopo un annullamento) non devono cancellarsi il file.
-    static SEQUENCE: AtomicU64 = AtomicU64::new(0);
-    let sequence = SEQUENCE.fetch_add(1, Ordering::Relaxed);
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.subsec_nanos());
-    let tmp_path = std::env::temp_dir().join(format!(
-        "oxipad-export-{}-{sequence}-{nanos}{suffix}",
-        std::process::id()
-    ));
-    let write_result = fs::write(&tmp_path, content);
-    if let Err(error) = write_result {
-        return Err(error.to_string());
-    }
+    // Directory privata (0700) e file esclusivo 0600: niente nomi
+    // prevedibili in /tmp da intercettare con un link simbolico.
+    let work = crate::temp::TempDir::new("oxipad-export").map_err(|error| error.to_string())?;
+    let tmp_path = work
+        .write_file(&format!("input{suffix}"), content)
+        .map_err(|error| error.to_string())?;
     let fmt_out = if ext == "tex" { "latex" } else { ext };
     let mut args = vec![
         "-f".to_string(),
@@ -133,7 +123,6 @@ fn export_via_pandoc(
     ]);
     let result =
         crate::process::run_cancellable("pandoc", &args, None, Duration::from_secs(30), cancel);
-    let _ = fs::remove_file(&tmp_path);
     match result {
         Ok(output) if output.success() => Ok(()),
         Ok(output) => {

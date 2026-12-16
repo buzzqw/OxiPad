@@ -1642,7 +1642,8 @@ impl canvas::Program<Message> for Program<'_> {
                         ));
                     }
                 }
-                if visual == last_visual_row(line) {
+                if visual == last_visual_row(line) && (editor.show_eol() || editor.show_git_blame())
+                {
                     let content_end = editor.line_content_columns(line);
                     let relative_end = content_end.saturating_sub(row_start);
                     if editor.show_eol() && relative_end < columns as u64 {
@@ -1819,24 +1820,26 @@ impl canvas::Program<Message> for Program<'_> {
                     text_color,
                 ));
             }
-            let content_end = editor.line_content_columns(line);
-            if editor.show_eol() && content_end >= left && content_end < left + columns as u64 {
-                frame.fill_text(text(
-                    "¶".to_string(),
-                    column_x(content_end),
-                    y,
-                    palette.subtle,
-                ));
-            }
-            if editor.show_git_blame()
-                && let Some(author) = editor.blame_author(line)
-            {
-                frame.fill_text(text(
-                    author.to_string(),
-                    column_x(content_end + 2),
-                    y,
-                    palette.subtle,
-                ));
+            if editor.show_eol() || editor.show_git_blame() {
+                let content_end = editor.line_content_columns(line);
+                if editor.show_eol() && content_end >= left && content_end < left + columns as u64 {
+                    frame.fill_text(text(
+                        "¶".to_string(),
+                        column_x(content_end),
+                        y,
+                        palette.subtle,
+                    ));
+                }
+                if editor.show_git_blame()
+                    && let Some(author) = editor.blame_author(line)
+                {
+                    frame.fill_text(text(
+                        author.to_string(),
+                        column_x(content_end + 2),
+                        y,
+                        palette.subtle,
+                    ));
+                }
             }
         }
 

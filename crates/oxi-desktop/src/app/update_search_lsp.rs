@@ -76,6 +76,32 @@ pub(crate) fn update_search_lsp_handles(msg: &Msg) -> bool {
 
 /// Gestisce un messaggio del gruppo (`update_search_lsp_handles` vero).
 #[allow(clippy::too_many_lines)]
+/// Trova la prima occorrenza senza maiuscole e restituisce gli offset
+/// **originali** di byte: cercare nella stringa minuscola e usare i suoi
+/// offset sul testo originale sbaglia quando il folding cambia longitudine
+/// (Î -> i + combining, ẞ -> ß).
+fn find_case_insensitive(haystack: &str, needle: &str) -> Option<(usize, usize)> {
+    let folded_needle: String = needle.chars().flat_map(char::to_lowercase).collect();
+    if folded_needle.is_empty() {
+        return Some((0, 0));
+    }
+    let mut folded = String::with_capacity(haystack.len());
+    let mut owners: Vec<(usize, usize)> = Vec::with_capacity(haystack.len());
+    for (start, ch) in haystack.char_indices() {
+        let end = start + ch.len_utf8();
+        for lower in ch.to_lowercase() {
+            folded.push(lower);
+            for _ in 0..lower.len_utf8() {
+                owners.push((start, end));
+            }
+        }
+    }
+    let at = folded.find(&folded_needle)?;
+    let first = owners.get(at).copied()?;
+    let last = owners.get(at + folded_needle.len() - 1).copied()?;
+    Some((first.0, last.1))
+}
+
 pub(crate) fn update_search_lsp(state: &mut State, msg: Msg) -> Task<Msg> {
     match msg {
         Msg::SearchInput(value) => {
@@ -141,11 +167,8 @@ pub(crate) fn update_search_lsp(state: &mut State, msg: Msg) -> Task<Msg> {
                         .find(&needle)
                         .map(|at| (at, at + needle.len(), replacement.clone()))
                 } else {
-                    let lower_h = haystack.to_lowercase();
-                    let lower_n = needle.to_lowercase();
-                    lower_h
-                        .find(&lower_n)
-                        .map(|at| (at, at + needle.len(), replacement.clone()))
+                    find_case_insensitive(haystack, &needle)
+                        .map(|(at, end)| (at, end, replacement.clone()))
                 }
             };
             let done = if let Some(tab) = tab_for_path(state, &path)

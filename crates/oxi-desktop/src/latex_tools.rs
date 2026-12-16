@@ -177,63 +177,79 @@ fn environment_name(line: &str, command: &str) -> Option<String> {
 }
 
 fn column_token_starts(spec: &str) -> Vec<usize> {
-    let bytes = spec.as_bytes();
-    let mut out = Vec::new();
-    let mut index = 0usize;
-    while index < bytes.len() {
-        match bytes[index] {
-            b'\\' => {
-                index += 1;
-                while index < bytes.len()
-                    && (bytes[index].is_ascii_alphabetic() || bytes[index] == b'@')
-                {
-                    index += 1;
-                }
-            }
-            b'*' => {
-                let mut cursor = index + 1;
-                while cursor < bytes.len() && bytes[cursor].is_ascii_whitespace() {
-                    cursor += 1;
-                }
-                let Some((number, after_number)) = group_at(spec, cursor) else {
-                    index += 1;
-                    continue;
-                };
-                let mut next = after_number;
-                while next < bytes.len() && bytes[next].is_ascii_whitespace() {
-                    next += 1;
-                }
-                if let Some((repeated, after_repeated)) = group_at(spec, next) {
-                    let repeat = number.trim().parse::<usize>().unwrap_or(0);
-                    let inner = column_token_starts(&repeated);
-                    for _ in 0..repeat {
-                        for position in &inner {
-                            out.push(index + 1 + position);
-                        }
-                    }
-                    index = after_repeated;
-                } else {
-                    index = after_number;
-                }
-            }
-            byte if COL_CHARS.contains(&byte) => {
-                out.push(index);
-                index += 1;
-                if matches!(byte, b'p' | b'm' | b'b') && bytes.get(index) == Some(&b'{') {
-                    index = group_end(spec, index).unwrap_or(index);
-                } else if bytes.get(index) == Some(&b'[')
-                    && let Some(close) = spec[index..].find(']')
-                {
-                    index += close + 1;
-                }
-            }
-            b'>' | b'<' | b'!' | b'@' if bytes.get(index + 1) == Some(&b'{') => {
-                index = group_end(spec, index + 1).unwrap_or(index + 1);
-            }
-            _ => index += 1,
+    // Oltre il massimo del dialogo basta sapere che sono troppe: niente
+    // amplificazione `*{999999999}{c}` (OOM) né ricorsione infinita.
+    const MAX_STARTS: usize = 256;
+    const MAX_DEPTH: usize = 16;
+    fn inner(spec: &str, depth: usize) -> Vec<usize> {
+        if depth > MAX_DEPTH {
+            return Vec::new();
         }
+        let bytes = spec.as_bytes();
+        let mut out = Vec::new();
+        let mut index = 0usize;
+        while index < bytes.len() {
+            if out.len() >= MAX_STARTS {
+                break;
+            }
+            match bytes[index] {
+                b'\\' => {
+                    index += 1;
+                    while index < bytes.len()
+                        && (bytes[index].is_ascii_alphabetic() || bytes[index] == b'@')
+                    {
+                        index += 1;
+                    }
+                }
+                b'*' => {
+                    let mut cursor = index + 1;
+                    while cursor < bytes.len() && bytes[cursor].is_ascii_whitespace() {
+                        cursor += 1;
+                    }
+                    let Some((number, after_number)) = group_at(spec, cursor) else {
+                        index += 1;
+                        continue;
+                    };
+                    let mut next = after_number;
+                    while next < bytes.len() && bytes[next].is_ascii_whitespace() {
+                        next += 1;
+                    }
+                    if let Some((repeated, after_repeated)) = group_at(spec, next) {
+                        let repeat = number.trim().parse::<usize>().unwrap_or(0).min(MAX_STARTS);
+                        let inner_starts = inner(&repeated, depth + 1);
+                        'repeat: for _ in 0..repeat {
+                            for position in &inner_starts {
+                                if out.len() >= MAX_STARTS {
+                                    break 'repeat;
+                                }
+                                out.push(index + 1 + position);
+                            }
+                        }
+                        index = after_repeated;
+                    } else {
+                        index = after_number;
+                    }
+                }
+                byte if COL_CHARS.contains(&byte) => {
+                    out.push(index);
+                    index += 1;
+                    if matches!(byte, b'p' | b'm' | b'b') && bytes.get(index) == Some(&b'{') {
+                        index = group_end(spec, index).unwrap_or(index);
+                    } else if bytes.get(index) == Some(&b'[')
+                        && let Some(close) = spec[index..].find(']')
+                    {
+                        index += close + 1;
+                    }
+                }
+                b'>' | b'<' | b'!' | b'@' if bytes.get(index + 1) == Some(&b'{') => {
+                    index = group_end(spec, index + 1).unwrap_or(index + 1);
+                }
+                _ => index += 1,
+            }
+        }
+        out
     }
-    out
+    inner(spec, 0)
 }
 
 fn column_token_end(spec: &str, index: usize) -> usize {
@@ -1639,16 +1655,6 @@ pub struct ToolRun {
     pub formatted: Option<String>,
 }
 
-fn temporary_path(extension: &str) -> PathBuf {
-    let unique = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |duration| duration.as_nanos());
-    std::env::temp_dir().join(format!(
-        "oxipad-latex-{}-{unique}.{extension}",
-        std::process::id()
-    ))
-}
-
 /// Converte il sottoinsieme normalizzato di LaTeX-math in math Typst
 /// per l'anteprima formule (fedeltà lossy dichiarata, come upstream:
 /// comandi sconosciuti diventano identificatori). Gestione esplicita
@@ -1808,17 +1814,15 @@ pub fn latex_math_to_typst(formula: &str) -> String {
 /// manca o il rendering fallisce (fallback UI: testo sorgente).
 pub fn render_math_png_typst(formula: &str) -> Result<Vec<u8>, String> {
     let converted = latex_math_to_typst(formula);
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let dir = std::env::temp_dir().join(format!("oxipad-math-{}-{nanos}", std::process::id()));
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let input = dir.join("math.typ");
-    let output = dir.join("math.png");
-    let snippet = format!("#set page(width: auto, height: auto, margin: 4pt)\n$ {converted} $\n");
-    let result = (|| {
-        std::fs::write(&input, snippet).map_err(|e| e.to_string())?;
+    let dir = oxi_build::temp::TempDir::new("oxipad-math").map_err(|e| e.to_string())?;
+    let input = dir
+        .write_file(
+            "math.typ",
+            format!("#set page(width: auto, height: auto, margin: 4pt)\n$ {converted} $\n"),
+        )
+        .map_err(|e| e.to_string())?;
+    let output = dir.path().join("math.png");
+    (|| {
         let run = Command::new("typst")
             .args(["compile", "--format", "png", "--ppi", "200"])
             .arg(&input)
@@ -1838,9 +1842,7 @@ pub fn render_math_png_typst(formula: &str) -> Result<Vec<u8>, String> {
             return Err(format!("typst: {tail}"));
         }
         std::fs::read(&output).map_err(|e| e.to_string())
-    })();
-    let _ = std::fs::remove_dir_all(&dir);
-    result
+    })()
 }
 
 /// Limite per ChkTeX/lacheck/latexindent/tex-fmt: girano su un worker,
@@ -1852,8 +1854,13 @@ const EXTERNAL_TOOL_TIMEOUT: std::time::Duration = std::time::Duration::from_sec
 /// Il file temporaneo viene sempre rimosso. I formattatori restituiscono il
 /// nuovo testo in [`ToolRun::formatted`] solo se il comando è riuscito.
 pub fn run_external_tool(tool: &str, text: &str) -> Result<ToolRun, String> {
-    let source = temporary_path("tex");
-    std::fs::write(&source, text).map_err(|error| format!("File temporaneo: {error}"))?;
+    // Directory privata (0700) e file creato in esclusiva (0600): niente
+    // nomi prevedibili in /tmp da intercettare con un link simbolico.
+    let work = oxi_build::temp::TempDir::new("oxipad-latex")
+        .map_err(|error| format!("File temporaneo: {error}"))?;
+    let source = work
+        .write_file("source.tex", text)
+        .map_err(|error| format!("File temporaneo: {error}"))?;
     let source_arg = source.to_string_lossy().into_owned();
     let run = |args: Vec<String>| -> Result<oxi_build::process::ProcessOutput, String> {
         let output = oxi_build::process::run(tool, &args, None, EXTERNAL_TOOL_TIMEOUT)
@@ -1864,7 +1871,7 @@ pub fn run_external_tool(tool: &str, text: &str) -> Result<ToolRun, String> {
         }
         Ok(output)
     };
-    let result = (|| match tool {
+    (|| match tool {
         "chktex" | "lacheck" => {
             let mut args = Vec::new();
             if tool == "chktex" {
@@ -1909,9 +1916,7 @@ pub fn run_external_tool(tool: &str, text: &str) -> Result<ToolRun, String> {
             })
         }
         other => Err(format!("Strumento sconosciuto: {other}")),
-    })();
-    let _ = std::fs::remove_file(&source);
-    result
+    })()
 }
 
 /// True se almeno uno strumento esterno è installato.

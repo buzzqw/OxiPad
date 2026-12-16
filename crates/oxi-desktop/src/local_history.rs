@@ -112,8 +112,25 @@ pub fn write(
     );
     let target = directory.join(&name);
     let temp = directory.join(format!("{name}.tmp"));
-    std::fs::write(&temp, bytes)?;
-    std::fs::rename(&temp, &target)?;
+    {
+        use std::io::Write as _;
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(&temp)?;
+        if let Err(error) = file.write_all(bytes) {
+            let _ = std::fs::remove_file(&temp);
+            return Err(error);
+        }
+    }
+    if let Err(error) = std::fs::rename(&temp, &target) {
+        let _ = std::fs::remove_file(&temp);
+        return Err(error);
+    }
     let per_file = per_file.max(1);
     for stale in list(directory, &id).iter().skip(per_file) {
         let _ = std::fs::remove_file(stale);
@@ -159,7 +176,14 @@ pub fn snapshot(state: &mut State, source: &Path, bytes: &[u8]) {
 }
 
 fn preview(path: &Path) -> String {
-    match std::fs::read(path) {
+    let read = std::fs::File::open(path).and_then(|file| {
+        use std::io::Read as _;
+        let mut bytes = Vec::new();
+        file.take((PREVIEW_MAX_CHARS as u64).saturating_mul(4))
+            .read_to_end(&mut bytes)
+            .map(|_| bytes)
+    });
+    match read {
         Ok(bytes) => String::from_utf8_lossy(&bytes)
             .chars()
             .take(PREVIEW_MAX_CHARS)

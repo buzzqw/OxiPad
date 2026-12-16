@@ -180,68 +180,84 @@ pub fn multicolumn_counts(row: &str) -> Vec<usize> {
 }
 
 fn tabular_col_positions(spec: &[char], base_offset: usize) -> Vec<usize> {
-    let mut positions = Vec::new();
-    let mut index = 0usize;
-    while index < spec.len() {
-        let character = spec[index];
-        if character == '\\' {
-            index += 1;
-            while index < spec.len() && (spec[index].is_alphabetic() || spec[index] == '@') {
-                index += 1;
-            }
-            continue;
+    const MAX_COLS: usize = 4096;
+    const MAX_DEPTH: usize = 16;
+    fn inner(spec: &[char], base_offset: usize, depth: usize) -> Vec<usize> {
+        if depth > MAX_DEPTH {
+            return Vec::new();
         }
-        if character == '*' {
-            let mut cursor = index + 1;
-            while cursor < spec.len() && spec[cursor].is_whitespace() {
-                cursor += 1;
+        let mut positions = Vec::new();
+        let mut index = 0usize;
+        while index < spec.len() {
+            if positions.len() >= MAX_COLS {
+                break;
             }
-            if let Some((number, after_number)) = read_group(spec, cursor) {
-                let mut rep_cursor = after_number;
-                while rep_cursor < spec.len() && spec[rep_cursor].is_whitespace() {
-                    rep_cursor += 1;
+            let character = spec[index];
+            if character == '\\' {
+                index += 1;
+                while index < spec.len() && (spec[index].is_alphabetic() || spec[index] == '@') {
+                    index += 1;
                 }
-                if let Some((repeated, after_repeated)) = read_group(spec, rep_cursor) {
-                    if let Ok(repeat_count) = number.trim().parse::<usize>() {
-                        if repeat_count > 0 {
-                            let repeated_chars: Vec<char> = repeated.chars().collect();
-                            let sub = tabular_col_positions(
-                                &repeated_chars,
-                                base_offset + rep_cursor + 1,
-                            );
-                            for _ in 0..repeat_count {
-                                positions.extend(sub.iter().copied());
+                continue;
+            }
+            if character == '*' {
+                let mut cursor = index + 1;
+                while cursor < spec.len() && spec[cursor].is_whitespace() {
+                    cursor += 1;
+                }
+                if let Some((number, after_number)) = read_group(spec, cursor) {
+                    let mut rep_cursor = after_number;
+                    while rep_cursor < spec.len() && spec[rep_cursor].is_whitespace() {
+                        rep_cursor += 1;
+                    }
+                    if let Some((repeated, after_repeated)) = read_group(spec, rep_cursor) {
+                        if let Ok(repeat_count) = number.trim().parse::<usize>() {
+                            let repeat_count = repeat_count.min(MAX_COLS);
+                            if repeat_count > 0 {
+                                let repeated_chars: Vec<char> = repeated.chars().collect();
+                                let sub =
+                                    inner(&repeated_chars, base_offset + rep_cursor + 1, depth + 1);
+                                'repeat: for _ in 0..repeat_count {
+                                    for position in &sub {
+                                        if positions.len() >= MAX_COLS {
+                                            break 'repeat;
+                                        }
+                                        positions.push(*position);
+                                    }
+                                }
                             }
+                            index = after_repeated;
+                            continue;
                         }
-                        index = after_repeated;
-                        continue;
                     }
                 }
             }
-        }
-        if COL_CHARS.contains(&character) {
-            positions.push(base_offset + index);
-            index += 1;
-            if matches!(character, 'p' | 'm' | 'b') && index < spec.len() && spec[index] == '{' {
-                if let Some((_, end)) = read_group(spec, index) {
-                    index = end;
+            if COL_CHARS.contains(&character) {
+                positions.push(base_offset + index);
+                index += 1;
+                if matches!(character, 'p' | 'm' | 'b') && index < spec.len() && spec[index] == '{'
+                {
+                    if let Some((_, end)) = read_group(spec, index) {
+                        index = end;
+                    }
+                } else if index < spec.len() && spec[index] == '[' {
+                    if let Some(close) = spec[index..].iter().position(|&c| c == ']') {
+                        index += close + 1;
+                    }
                 }
-            } else if index < spec.len() && spec[index] == '[' {
-                if let Some(close) = spec[index..].iter().position(|&c| c == ']') {
-                    index += close + 1;
-                }
-            }
-            continue;
-        }
-        if matches!(character, '>' | '<' | '!' | '@') && index + 1 < spec.len() {
-            if let Some((_, end)) = read_group(spec, index + 1) {
-                index = end;
                 continue;
             }
+            if matches!(character, '>' | '<' | '!' | '@') && index + 1 < spec.len() {
+                if let Some((_, end)) = read_group(spec, index + 1) {
+                    index = end;
+                    continue;
+                }
+            }
+            index += 1;
         }
-        index += 1;
+        positions
     }
-    positions
+    inner(spec, base_offset, 0)
 }
 
 /// Number of columns declared by a tabular column spec (`|l|c|r|` -> 3).

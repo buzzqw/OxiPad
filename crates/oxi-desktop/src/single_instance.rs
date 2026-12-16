@@ -112,13 +112,21 @@ mod socket {
 
     /// Avvia l'ascolto, sostituendo un socket rimasto da un arresto brusco.
     pub fn listen(address: &Path) -> Option<mpsc::UnboundedReceiver<CliDelivery>> {
+        use std::os::unix::fs::{FileTypeExt, PermissionsExt};
         let listener = UnixListener::bind(address).ok().or_else(|| {
             if UnixStream::connect(address).is_ok() {
+                return None;
+            }
+            // Rimuove solo un vecchio socket, mai un file altrui o un link.
+            let meta = std::fs::symlink_metadata(address).ok()?;
+            if !meta.file_type().is_socket() {
                 return None;
             }
             std::fs::remove_file(address).ok()?;
             UnixListener::bind(address).ok()
         })?;
+        // Solo il proprietario (stesso utente) può consegnare percorsi.
+        let _ = std::fs::set_permissions(address, std::fs::Permissions::from_mode(0o600));
         let (sender, receiver) = mpsc::unbounded();
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
@@ -251,9 +259,10 @@ mod tests {
             gotos: Vec::new(),
             diff: None,
         };
-        // Nessuno in ascolto, poi un socket orfano: si riparte.
+        // Nessuno in ascolto, poi un socket orfano (file di socket vero,
+        // non un file qualsiasi: un file estraneo non va rimosso): si riparte.
         assert!(!socket::send(&address, &payload));
-        std::fs::write(&address, "").unwrap();
+        drop(std::os::unix::net::UnixListener::bind(&address).unwrap());
         let mut inbox = socket::listen(&address).expect("ascolto");
         assert!(socket::send(&address, &payload));
         assert_eq!(

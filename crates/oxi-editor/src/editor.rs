@@ -2485,16 +2485,16 @@ impl Editor {
     }
 
     fn vim_word_forward(&self, from: usize) -> usize {
-        let bytes = self.whole().as_bytes();
-        let mut at = from.min(bytes.len());
-        if at < bytes.len() {
-            let class = Self::vim_word_class(bytes[at]);
+        let len = self.doc_len();
+        let mut at = from.min(len);
+        if at < len {
+            let class = Self::vim_word_class(self.byte(at).unwrap_or(0));
             if class != 0 {
-                while at < bytes.len() && Self::vim_word_class(bytes[at]) == class {
+                while at < len && Self::vim_word_class(self.byte(at).unwrap_or(0)) == class {
                     at += 1;
                 }
             }
-            while at < bytes.len() && Self::vim_word_class(bytes[at]) == 0 {
+            while at < len && Self::vim_word_class(self.byte(at).unwrap_or(0)) == 0 {
                 at += 1;
             }
         }
@@ -2502,14 +2502,14 @@ impl Editor {
     }
 
     fn vim_word_backward(&self, from: usize) -> usize {
-        let bytes = self.whole().as_bytes();
-        let mut at = from.min(bytes.len());
-        while at > 0 && Self::vim_word_class(bytes[at - 1]) == 0 {
+        let len = self.doc_len();
+        let mut at = from.min(len);
+        while at > 0 && Self::vim_word_class(self.byte(at - 1).unwrap_or(0)) == 0 {
             at -= 1;
         }
         if at > 0 {
-            let class = Self::vim_word_class(bytes[at - 1]);
-            while at > 0 && Self::vim_word_class(bytes[at - 1]) == class {
+            let class = Self::vim_word_class(self.byte(at - 1).unwrap_or(0));
+            while at > 0 && Self::vim_word_class(self.byte(at - 1).unwrap_or(0)) == class {
                 at -= 1;
             }
         }
@@ -2517,14 +2517,14 @@ impl Editor {
     }
 
     fn vim_word_end(&self, from: usize) -> usize {
-        let bytes = self.whole().as_bytes();
-        let mut at = (from + 1).min(bytes.len());
-        while at < bytes.len() && Self::vim_word_class(bytes[at]) == 0 {
+        let len = self.doc_len();
+        let mut at = (from + 1).min(len);
+        while at < len && Self::vim_word_class(self.byte(at).unwrap_or(0)) == 0 {
             at += 1;
         }
-        if at < bytes.len() {
-            let class = Self::vim_word_class(bytes[at]);
-            while at + 1 < bytes.len() && Self::vim_word_class(bytes[at + 1]) == class {
+        if at < len {
+            let class = Self::vim_word_class(self.byte(at).unwrap_or(0));
+            while at + 1 < len && Self::vim_word_class(self.byte(at + 1).unwrap_or(0)) == class {
                 at += 1;
             }
         }
@@ -2963,10 +2963,10 @@ impl Editor {
                 let last = self.clamp_line(line as u64 + n as u64 - 1);
                 let mut start = self.vim_line_start(line);
                 let mut end = self.line_end(last);
-                let bytes = self.whole().as_bytes();
-                if end < bytes.len() && bytes[end] == b'\n' {
+                let len = self.doc_len();
+                if end < len && self.byte(end) == Some(b'\n') {
                     end += 1;
-                } else if start > 0 && end == bytes.len() {
+                } else if start > 0 && end == len {
                     // Ultima riga senza newline: includi il \n precedente.
                     start -= 1;
                 }
@@ -4196,7 +4196,7 @@ impl Editor {
                 Edit::replace(ByteOffset(*start as u64), ByteOffset(*end as u64), text)
             })
             .collect();
-        if self.buffer.apply(buffer_edits).is_err() {
+        if self.buffer.apply_silent(buffer_edits).is_err() {
             return false;
         }
         let spans: Vec<(usize, usize, &str)> = edits
@@ -4274,7 +4274,7 @@ impl Editor {
             delta += text.len() as i64 - (*end - *start) as i64;
         }
         let depth_before = self.buffer.undo_depth();
-        if self.buffer.apply(edits).is_err() {
+        if self.buffer.apply_silent(edits).is_err() {
             return false;
         }
         let spans: Vec<(usize, usize, &str)> = entries
@@ -4618,7 +4618,7 @@ impl Editor {
         let before = self.selections_state();
         let depth_before = self.buffer.undo_depth();
         let edit = Edit::replace(ByteOffset(start as u64), ByteOffset(end as u64), text);
-        if self.buffer.apply(vec![edit]).is_err() {
+        if self.buffer.apply_silent(vec![edit]).is_err() {
             return false;
         }
         self.refresh_from(&[(start, end, text)]);
@@ -4762,7 +4762,14 @@ impl Editor {
         // Mappa o pezzi: il buffer contiene già il testo post-edit, che
         // l'istantanea legge direttamente (nessuna copia, nessuna seconda
         // applicazione); la mappa diventa «a pezzi» alla prima modifica.
-        let from_buffer = matches!(self.text, TextSnapshot::Mapped(_) | TextSnapshot::Pieces);
+        // Anche i documenti posseduti grandi passano al piece table alla
+        // prima modifica: con `TextSnapshot::Owned` ogni tasto faceva una
+        // `String::replace_range` spostando tutta la coda del file.
+        const OWNED_TO_PIECES_MIN: usize = 16 * 1024 * 1024;
+        let switch_owned =
+            matches!(self.text, TextSnapshot::Owned(_)) && self.doc_len() >= OWNED_TO_PIECES_MIN;
+        let from_buffer =
+            matches!(self.text, TextSnapshot::Mapped(_) | TextSnapshot::Pieces) || switch_owned;
         self.materialized = std::cell::OnceCell::new();
         self.slices = elsa::FrozenMap::new();
         // Piegatura, in coordinate pre-edit: `None` = regioni invariate.

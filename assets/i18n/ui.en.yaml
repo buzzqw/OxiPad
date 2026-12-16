@@ -3176,3 +3176,6 @@ strings:
   "OxiPad {tag} installato: parte al prossimo avvio": "OxiPad {tag} installed: it starts next time"
   "Più tardi": "Later"
   "Riavvia ora": "Restart now"
+  "Terminale esterno: comando non valido (virgolette aperte)": "External terminal: invalid command (unclosed quotes)"
+  "esadecimale non valido: carattere non ASCII": "invalid hexadecimal: non-ASCII character"
+  "troppe occorrenze (massimo {MAX_REPLACE_HITS}): restringi la ricerca": "too many occurrences (maximum {MAX_REPLACE_HITS}): narrow the search"

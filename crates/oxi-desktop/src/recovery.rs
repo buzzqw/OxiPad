@@ -116,11 +116,23 @@ fn write_atomic(target: &Path, json: &str) -> std::io::Result<()> {
     if let Some(parent) = target.parent() {
         fs::create_dir_all(parent)?;
     }
-    let temporary = target.with_extension(format!("tmp-{}", std::process::id()));
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let serial = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let temporary = target.with_extension(format!("tmp-{}-{serial}", std::process::id()));
     let result = (|| {
-        let mut file = fs::File::create(&temporary)?;
+        // I buffer non salvati sono dati privati: file 0600 creato in
+        // esclusiva (niente link simbolici preesistenti).
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(&temporary)?;
         file.write_all(json.as_bytes())?;
         file.sync_all()?;
+        drop(file);
         fs::rename(&temporary, target)
     })();
     if result.is_err() {

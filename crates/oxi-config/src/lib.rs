@@ -427,12 +427,18 @@ fn unescape_one(chars: &mut std::iter::Peekable<std::str::Chars<'_>>, out: &mut 
             }
         }
         'x' => {
+            // Qt: `\x` consuma al massimo due cifre esadecimali (`\x41B` = "AB").
             let mut code: u32 = 0;
             let mut any = false;
-            while let Some(digit) = chars.peek().and_then(|c| c.to_digit(16)) {
-                code = code.saturating_mul(16).saturating_add(digit);
-                chars.next();
-                any = true;
+            for _ in 0..2 {
+                match chars.peek().and_then(|c| c.to_digit(16)) {
+                    Some(digit) => {
+                        code = code * 16 + digit;
+                        chars.next();
+                        any = true;
+                    }
+                    None => break,
+                }
             }
             if any && let Some(decoded) = char::from_u32(code) {
                 out.push(decoded);

@@ -385,17 +385,15 @@ fn send(state: &State, options: &Options, printer: &Printer) -> Result<String, S
             arguments.join(" ")
         ));
     }
-    let stamp = SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .map_or(0, |duration| duration.as_nanos());
-    let path =
-        std::env::temp_dir().join(format!("oxipad-print-{}-{stamp}.pdf", std::process::id()));
-    fs::write(&path, pdf).map_err(|error| format!("Stampa: {error}"))?;
+    let work = oxi_build::temp::TempDir::new("oxipad-print")
+        .map_err(|error| format!("Stampa: {error}"))?;
+    let path = work
+        .write_file("print.pdf", pdf)
+        .map_err(|error| format!("Stampa: {error}"))?;
     let status = std::process::Command::new("lp")
         .args(&arguments)
         .arg(&path)
         .status();
-    let _ = fs::remove_file(&path);
     match status {
         Ok(status) if status.success() => Ok(format!("Stampa inviata: {name}")),
         Ok(status) => Err(format!("Stampa non riuscita: lp è uscito con {status}")),

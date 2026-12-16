@@ -49,6 +49,32 @@ pub(crate) fn open_file_editor(
     }
 }
 
+/// Crea il temporaneo di salvataggio accanto al documento: nome unico,
+/// creazione esclusiva (niente link simbolici) e permessi del file target
+/// (o 0600 se nuovo) applicati già alla creazione.
+fn create_save_temp(path: &Path) -> std::io::Result<(PathBuf, std::fs::File)> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let serial = NEXT.fetch_add(1, Ordering::Relaxed);
+    let temp = path.with_extension(format!("oxi-save-{}-{serial}", std::process::id()));
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        let mode = std::fs::metadata(path)
+            .ok()
+            .map(|m| {
+                use std::os::unix::fs::PermissionsExt;
+                m.permissions().mode() & 0o777
+            })
+            .unwrap_or(0o600);
+        options.mode(mode);
+    }
+    let file = options.open(&temp)?;
+    Ok((temp, file))
+}
+
 impl State {
     pub(crate) fn apply_settings(&mut self) {
         let settings = self.settings.clone();
@@ -1425,21 +1451,26 @@ impl State {
         let permissions = std::fs::metadata(path)
             .ok()
             .map(|metadata| metadata.permissions());
-        let temp = path.with_extension(format!("oxi-save-{}", std::process::id()));
-        let result = std::fs::File::create(&temp)
-            .and_then(|file| {
-                let mut out = std::io::BufWriter::with_capacity(1024 * 1024, file);
-                editor.buffer().write_to(&mut out)?;
-                out.flush()?;
-                out.into_inner()
-                    .map_err(std::io::IntoInnerError::into_error)?
-                    .sync_all()
-            })
-            .and_then(|()| match &permissions {
-                Some(permissions) => std::fs::set_permissions(&temp, permissions.clone()),
-                None => Ok(()),
-            })
-            .and_then(|()| std::fs::rename(&temp, path));
+        let (temp, file) = match create_save_temp(path) {
+            Ok(created) => created,
+            Err(error) => {
+                self.status = format!("Errore salvando {}: {error}", path.display());
+                return;
+            }
+        };
+        let result = (|| {
+            let mut out = std::io::BufWriter::with_capacity(1024 * 1024, file);
+            editor.buffer().write_to(&mut out)?;
+            out.flush()?;
+            out.into_inner()
+                .map_err(std::io::IntoInnerError::into_error)?
+                .sync_all()
+        })()
+        .and_then(|()| match &permissions {
+            Some(permissions) => std::fs::set_permissions(&temp, permissions.clone()),
+            None => Ok(()),
+        })
+        .and_then(|()| std::fs::rename(&temp, path));
         if let Err(error) = result {
             let _ = std::fs::remove_file(&temp);
             self.status = format!("Errore salvando {}: {error}", path.display());
@@ -1605,17 +1636,27 @@ impl State {
         let permissions = std::fs::metadata(&path)
             .ok()
             .map(|metadata| metadata.permissions());
-        let temp = path.with_extension(format!("oxi-save-{}", std::process::id()));
-        let result = std::fs::write(&temp, &bytes)
-            .and_then(|()| match &permissions {
+        let result = (|| {
+            use std::io::Write as _;
+            let (temp, mut file) = create_save_temp(&path)?;
+            let written = file.write_all(&bytes).and_then(|()| file.sync_all());
+            if let Err(error) = written {
+                let _ = std::fs::remove_file(&temp);
+                return Err(error);
+            }
+            drop(file);
+            if let Some(permissions) = &permissions {
                 // Il rename atomico creerebbe un file con i permessi di
                 // default: conserva quelli del file che sta sostituendo.
-                Some(permissions) => std::fs::set_permissions(&temp, permissions.clone()),
-                None => Ok(()),
-            })
-            .and_then(|()| std::fs::rename(&temp, &path));
+                std::fs::set_permissions(&temp, permissions.clone())?;
+            }
+            if let Err(error) = std::fs::rename(&temp, &path) {
+                let _ = std::fs::remove_file(&temp);
+                return Err(error);
+            }
+            Ok(())
+        })();
         if let Err(error) = result {
-            let _ = std::fs::remove_file(&temp);
             self.status = format!("Errore salvando {}: {error}", path.display());
             return false;
         }

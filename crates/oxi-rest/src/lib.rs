@@ -640,10 +640,19 @@ fn reindent_json(body: &str) -> String {
 
 /// Indentazione semplice di XML ben formato (una tag per riga).
 fn pretty_xml(body: &str) -> Option<String> {
+    const MAX_XML_BYTES: usize = 4 * 1024 * 1024;
+    const MAX_XML_DEPTH: usize = 128;
+    const MAX_OUTPUT_BYTES: usize = 8 * 1024 * 1024;
+    if body.len() > MAX_XML_BYTES {
+        return None;
+    }
     let mut out = String::new();
     let mut depth: usize = 0;
     let mut rest = body.trim();
     while !rest.is_empty() {
+        if out.len() > MAX_OUTPUT_BYTES || depth > MAX_XML_DEPTH {
+            return None;
+        }
         if let Some(stripped) = rest.strip_prefix('<') {
             let end = stripped.find('>')? + 1;
             let tag = &rest[..=end];
@@ -779,9 +788,16 @@ fn oauth2_token(request: &Request, env: &Env) -> Result<String, String> {
         }
         Err(e) => return Err(format!("OAuth 2.0: {e}")),
     };
-    let text = response
-        .into_string()
+    let mut bytes = Vec::new();
+    response
+        .into_reader()
+        .take(2 * 1024 * 1024 + 1)
+        .read_to_end(&mut bytes)
         .map_err(|e| format!("OAuth 2.0: {e}"))?;
+    if bytes.len() > 2 * 1024 * 1024 {
+        return Err("OAuth 2.0: risposta del token troppo grande".into());
+    }
+    let text = String::from_utf8_lossy(&bytes);
     let value: Value =
         serde_json::from_str(&text).map_err(|e| format!("OAuth 2.0: risposta non JSON ({e})"))?;
     value
@@ -908,7 +924,15 @@ pub fn send(request: &Request, env: &Env) -> Result<Response, String> {
         None
     };
     let headers = final_headers(request, env, token.as_deref());
-    let agent = agent(request.timeout, request.verify_ssl, request.allow_redirects)?;
+    // ureq toglie solo Authorization/Cookie sui redirect: un header
+    // segreto personalizzato (X-Api-Key, X-Auth-Token…) verrebbe
+    // inoltrato a un altro host. In quel caso non seguiamo i redirect.
+    let custom_secret_header = request.auth == Auth::ApiKey
+        || headers
+            .iter()
+            .any(|(name, _)| is_sensitive(name) && !name.eq_ignore_ascii_case("authorization"));
+    let follow = request.allow_redirects && !custom_secret_header;
+    let agent = agent(request.timeout, request.verify_ssl, follow)?;
     let mut call = agent.request(&request.method, &url);
     for (k, v) in &headers {
         call = call.set(k, v);

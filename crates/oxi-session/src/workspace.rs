@@ -7,7 +7,7 @@
 //! Il salvataggio è atomico e conserva una copia `.bak` della sessione
 //! precedente: un crash non lascia mai un file troncato.
 
-use std::fs::{self, File};
+use std::fs::{self};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
@@ -488,7 +488,7 @@ impl Panels {
             let state = &mut self.dock_layout.areas[area.index()];
             if state.groups.is_empty() {
                 let id = self.dock_layout.next_group;
-                self.dock_layout.next_group += 1;
+                self.dock_layout.next_group = self.dock_layout.next_group.saturating_add(1);
                 state.groups.push(DockGroup {
                     id,
                     panels: Vec::new(),
@@ -510,7 +510,7 @@ impl Panels {
             .flat_map(|area| area.groups.iter().map(|group| group.id))
             .max()
             .unwrap_or(0);
-        self.dock_layout.next_group = self.dock_layout.next_group.max(max_id + 1);
+        self.dock_layout.next_group = self.dock_layout.next_group.max(max_id.saturating_add(1));
     }
 
     /// Riallinea i campi legacy dal layout (mirror per il codice esistente).
@@ -790,19 +790,36 @@ impl Workspace {
                 .file_name()
                 .map(|name| name.to_string_lossy().into_owned())
                 .unwrap_or_else(|| "session".to_string());
-            fs::copy(path, path.with_file_name(format!("{name}.bak")))?;
+            let backup = path.with_file_name(format!("{name}.bak"));
+            fs::copy(path, &backup)?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = fs::set_permissions(&backup, fs::Permissions::from_mode(0o600));
+            }
         }
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let serial = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let temporary = path.with_file_name(format!(
-            ".{}.tmp-{}",
+            ".{}.tmp-{}-{serial}",
             path.file_name()
                 .map(|name| name.to_string_lossy().into_owned())
                 .unwrap_or_else(|| "session".to_string()),
             std::process::id()
         ));
         let result = (|| -> Result<(), io::Error> {
-            let mut file = File::create(&temporary)?;
+            // La sessione contiene anche i buffer non salvati: nasce 0600.
+            let mut options = fs::OpenOptions::new();
+            options.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.mode(0o600);
+            }
+            let mut file = options.open(&temporary)?;
             file.write_all(self.to_json().as_bytes())?;
             file.sync_all()?;
+            drop(file);
             fs::rename(&temporary, path)
         })();
         if result.is_err() {

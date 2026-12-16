@@ -334,15 +334,27 @@ fn save(state: &mut State) -> bool {
 }
 
 fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write as _;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
     let dir = path.parent().unwrap_or(Path::new("."));
     let name = path
         .file_name()
         .map_or_else(|| "bib".into(), |n| n.to_string_lossy().into_owned());
-    let temp = dir.join(format!(".{name}.oxipad-tmp"));
-    std::fs::write(&temp, text)?;
+    let temp = dir.join(format!(
+        ".{name}.oxipad-tmp-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    let mut file = oxi_build::temp::create_private(&temp)?;
     if let Ok(meta) = std::fs::metadata(path) {
-        let _ = std::fs::set_permissions(&temp, meta.permissions());
+        let _ = file.set_permissions(meta.permissions());
     }
+    if let Err(error) = file.write_all(text.as_bytes()) {
+        let _ = std::fs::remove_file(&temp);
+        return Err(error);
+    }
+    drop(file);
     std::fs::rename(&temp, path).inspect_err(|_| {
         let _ = std::fs::remove_file(&temp);
     })

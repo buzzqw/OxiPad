@@ -1098,9 +1098,15 @@ fn read_message(reader: &mut impl BufRead) -> Result<Option<Value>, LspError> {
             length = value.trim().parse::<usize>().ok();
         }
     }
+    const MAX_MESSAGE_BYTES: usize = 16 * 1024 * 1024;
     let Some(length) = length else {
         return Err(LspError::Protocol("manca Content-Length".into()));
     };
+    if length > MAX_MESSAGE_BYTES {
+        return Err(LspError::Protocol(format!(
+            "messaggio LSP troppo grande ({length} byte)"
+        )));
+    }
     let mut body = vec![0u8; length];
     reader
         .read_exact(&mut body)

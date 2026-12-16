@@ -918,7 +918,13 @@ pub fn overlay(state: &State) -> Element<'_, Msg> {
     .spacing(8);
     let source = state.active_editor().map_or("", |editor| editor.text());
     match review.word() {
-        Some(word) if !review.busy && word.end <= source.len() => {
+        Some(word)
+            if !review.busy
+                && word.start <= word.end
+                && word.end <= source.len()
+                && source.is_char_boundary(word.start)
+                && source.is_char_boundary(word.end) =>
+        {
             // Contesto: una quarantina di caratteri per parte.
             let before: Vec<char> = source[..word.start].chars().rev().take(40).collect();
             let before: String = before.into_iter().rev().collect();

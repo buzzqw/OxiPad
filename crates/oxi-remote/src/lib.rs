@@ -221,6 +221,10 @@ pub struct HostCheck {
 
 /// Riga `host:porta tipo base64` del file `known_hosts` di OxiPad.
 fn known_key(file: &Path, host: &str) -> Option<String> {
+    let meta = std::fs::symlink_metadata(file).ok()?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return None;
+    }
     let text = std::fs::read_to_string(file).ok()?;
     text.lines().find_map(|line| {
         let (name, key) = line.split_once(' ')?;
@@ -235,6 +239,11 @@ impl russh::client::Handler for HostCheck {
         &mut self,
         key: &russh::keys::PublicKeyOrCertificate,
     ) -> Result<bool, Self::Error> {
+        if let Ok(meta) = std::fs::symlink_metadata(&self.file)
+            && (meta.file_type().is_symlink() || !meta.is_file())
+        {
+            return Ok(false);
+        }
         let russh::keys::PublicKeyOrCertificate::PublicKey { key, .. } = key else {
             return Ok(false);
         };
@@ -255,9 +264,25 @@ impl russh::client::Handler for HostCheck {
                 if let Some(dir) = self.file.parent() {
                     let _ = std::fs::create_dir_all(dir);
                 }
-                let mut text = std::fs::read_to_string(&self.file).unwrap_or_default();
-                text.push_str(&format!("{} {openssh}\n", self.host));
-                let _ = std::fs::write(&self.file, text);
+                use std::io::Write as _;
+                let mut options = std::fs::OpenOptions::new();
+                options.create(true).append(true);
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::OpenOptionsExt;
+                    options.mode(0o600);
+                }
+                if let Ok(mut out) = options.open(&self.file) {
+                    let _ = writeln!(out, "{} {openssh}", self.host);
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::PermissionsExt;
+                        let _ = std::fs::set_permissions(
+                            &self.file,
+                            std::fs::Permissions::from_mode(0o600),
+                        );
+                    }
+                }
                 Ok(true)
             }
         }

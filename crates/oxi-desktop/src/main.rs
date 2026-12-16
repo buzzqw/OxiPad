@@ -4713,18 +4713,25 @@ fn start_replace(state: &mut State) -> Task<Msg> {
 }
 
 fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write as _;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
     let temporary = path.with_file_name(format!(
-        ".{}.tmp-{}",
+        ".{}.tmp-{}-{}",
         path.file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_else(|| "file".to_string()),
-        std::process::id()
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
     ));
     let result = (|| {
-        fs::write(&temporary, bytes)?;
+        let mut file = oxi_build::temp::create_private(&temporary)?;
         if let Ok(metadata) = fs::metadata(path) {
-            let _ = fs::set_permissions(&temporary, metadata.permissions());
+            let _ = file.set_permissions(metadata.permissions());
         }
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
         fs::rename(&temporary, path)
     })();
     if result.is_err() {
@@ -7358,7 +7365,7 @@ fn reindent_paste(source: &str, caret: usize, pasted: &str) -> String {
         .take_while(|c| *c == ' ' || *c == '\t')
         .collect();
     let lines: Vec<&str> = pasted.split('\n').collect();
-    let leading = |line: &str| line.len() - line.trim_start().len();
+    let leading = |line: &str| line.chars().take_while(|c| c.is_whitespace()).count();
     let min_indent = lines
         .iter()
         .filter(|line| !line.trim().is_empty())
@@ -7370,11 +7377,8 @@ fn reindent_paste(source: &str, caret: usize, pasted: &str) -> String {
         if index == 0 {
             out.push(line.trim_start().to_string());
         } else {
-            let stripped = if line.len() >= min_indent {
-                &line[min_indent..]
-            } else {
-                line.trim_start()
-            };
+            let skip = min_indent.min(leading(line));
+            let stripped: String = line.chars().skip(skip).collect();
             out.push(format!("{indent}{stripped}"));
         }
     }
@@ -8858,7 +8862,26 @@ fn replace_all(state: &mut State) {
         return;
     };
     let text = editor.text().to_string();
-    let matches = state.find_matches.clone();
+    let mut raw_matches = state.find_matches.clone();
+    raw_matches.sort_unstable();
+    raw_matches.dedup();
+    let len = text.len() as u64;
+    let mut matches: Vec<(u64, u64)> = Vec::with_capacity(raw_matches.len());
+    for (start, end) in raw_matches {
+        if start >= end
+            || end > len
+            || !text.is_char_boundary(start as usize)
+            || !text.is_char_boundary(end as usize)
+        {
+            continue;
+        }
+        if matches
+            .last()
+            .is_none_or(|(_, previous_end)| start >= *previous_end)
+        {
+            matches.push((start, end));
+        }
+    }
     if matches.is_empty() {
         state.status = "Nessuna occorrenza da sostituire".to_string();
         return;

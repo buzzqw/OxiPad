@@ -521,14 +521,9 @@ impl ProfileStore {
                 ),
             );
         }
-        if let Some(parent) = self.path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
         let text =
             serde_json::to_string_pretty(&Value::Object(object)).map_err(std::io::Error::other)?;
-        let temporary = self.path.with_extension("json.tmp");
-        std::fs::write(&temporary, text)?;
-        std::fs::rename(temporary, &self.path)
+        write_atomic(&self.path, text.as_bytes())
     }
 
     /// Aggiunge o sostituisce un profilo utente.
@@ -1115,12 +1110,46 @@ fn read_project_object(path: &Path) -> std::io::Result<Map<String, Value>> {
 }
 
 fn write_project_object(path: &Path, object: &Map<String, Value>) -> std::io::Result<()> {
+    let text = serde_json::to_string_pretty(&Value::Object(object.clone()))
+        .map_err(std::io::Error::other)?;
+    write_atomic(path, text.as_bytes())
+}
+
+/// Scrittura atomica: temporaneo unico con `create_new`, fsync, rename.
+fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write as _;
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let text = serde_json::to_string_pretty(&Value::Object(object.clone()))
-        .map_err(std::io::Error::other)?;
-    std::fs::write(path, text)
+    let dir = path.parent().unwrap_or(Path::new("."));
+    let name = path.file_name().map_or_else(
+        || "profiles".to_string(),
+        |n| n.to_string_lossy().into_owned(),
+    );
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let serial = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let temporary = dir.join(format!(".{name}.tmp-{}-{serial}", std::process::id()));
+    let result = (|| {
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(&temporary)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
+        std::fs::rename(&temporary, path)?;
+        #[cfg(unix)]
+        std::fs::File::open(dir)?.sync_all()?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&temporary);
+    }
+    result
 }
 
 // ─── Espansione comandi / environment ────────────────────────────────────────
@@ -1145,19 +1174,37 @@ pub fn detect_bib_backend(text: &str) -> String {
         }
     }
     let lower = strip_tex_comments(text).to_lowercase();
-    if let Some(index) = lower.find("\\usepackage") {
-        let tail = &lower[index..];
-        if tail.contains("biblatex") {
-            return if tail
-                .split('}')
-                .next()
-                .is_some_and(|options| options.contains("backend=bibtex"))
-            {
+    let mut rest = lower.as_str();
+    while let Some(index) = rest.find("\\usepackage") {
+        let after = &rest[index + "\\usepackage".len()..];
+        let after = after.trim_start();
+        let (options, after_options) = if let Some(bracket) = after.strip_prefix('[') {
+            match bracket.split_once(']') {
+                Some((options, tail)) => (options, tail.trim_start()),
+                None => ("", ""),
+            }
+        } else {
+            ("", after)
+        };
+        let packages = after_options
+            .strip_prefix('{')
+            .and_then(|block| block.split_once('}'))
+            .map(|(list, _)| list)
+            .unwrap_or("");
+        if packages
+            .split(',')
+            .any(|package| package.trim() == "biblatex")
+        {
+            let bibtex = options
+                .split(',')
+                .any(|option| option.trim() == "backend=bibtex");
+            return if bibtex {
                 "bibtex".to_string()
             } else {
                 "biber".to_string()
             };
         }
+        rest = &rest[index + 1..];
     }
     if lower.contains("\\bibliography") || lower.contains("\\bibliographystyle") {
         return "bibtex".to_string();
@@ -1299,8 +1346,16 @@ pub fn ramdisk_build_dir_in(root: &Path, runtime: Option<PathBuf>) -> Option<Pat
 }
 
 fn insert_after_first(command: &str, needle: &str, addition: &str) -> String {
-    let lower = command.to_lowercase();
-    let Some(index) = lower.find(needle) else {
+    // Confronto ASCII-case-insensitive sui byte originali: il `to_lowercase`
+    // può cambiare la lunghezza (`İ` → `i̇`) e far slittare/panare gli indici.
+    let bytes = command.as_bytes();
+    let needle = needle.as_bytes();
+    if needle.is_empty() || bytes.len() < needle.len() {
+        return command.to_string();
+    }
+    let Some(index) = (0..=bytes.len() - needle.len())
+        .find(|&i| bytes[i..i + needle.len()].eq_ignore_ascii_case(needle))
+    else {
         return command.to_string();
     };
     let end = index + needle.len();

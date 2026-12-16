@@ -177,14 +177,10 @@ enum RenderError {
 }
 
 fn render_pdflatex(formula: &str, macros: &str) -> Result<oxi_pdf::RgbaPage, RenderError> {
-    let nanos = SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos());
-    let dir =
-        std::env::temp_dir().join(format!("oxipad-inline-math-{}-{nanos}", std::process::id()));
-    fs::create_dir_all(&dir).map_err(|error| RenderError::Failed(error.to_string()))?;
-    let result = (|| {
-        fs::write(dir.join("f.tex"), standalone_source(formula, macros))
+    let dir = oxi_build::temp::TempDir::new("oxipad-inline-math")
+        .map_err(|error| RenderError::Failed(error.to_string()))?;
+    (|| {
+        dir.write_file("f.tex", standalone_source(formula, macros))
             .map_err(|error| RenderError::Failed(error.to_string()))?;
         let args = [
             "-interaction=nonstopmode",
@@ -193,15 +189,14 @@ fn render_pdflatex(formula: &str, macros: &str) -> Result<oxi_pdf::RgbaPage, Ren
             "f.tex",
         ]
         .map(String::from);
-        let output = process::run("pdflatex", &args, Some(&dir), Duration::from_secs(15)).map_err(
-            |error| {
+        let output = process::run("pdflatex", &args, Some(dir.path()), Duration::from_secs(15))
+            .map_err(|error| {
                 if error.kind() == std::io::ErrorKind::NotFound {
                     RenderError::Missing
                 } else {
                     RenderError::Failed(error.to_string())
                 }
-            },
-        )?;
+            })?;
         if !output.success() {
             let log = output.combined();
             let first_error = log
@@ -210,8 +205,8 @@ fn render_pdflatex(formula: &str, macros: &str) -> Result<oxi_pdf::RgbaPage, Ren
                 .unwrap_or("errore di compilazione");
             return Err(RenderError::Failed(first_error.to_string()));
         }
-        let bytes =
-            fs::read(dir.join("f.pdf")).map_err(|error| RenderError::Failed(error.to_string()))?;
+        let bytes = fs::read(dir.path().join("f.pdf"))
+            .map_err(|error| RenderError::Failed(error.to_string()))?;
         let document = oxi_pdf::PdfDocument::open(bytes)
             .map_err(|error| RenderError::Failed(error.to_string()))?;
         document
@@ -221,9 +216,7 @@ fn render_pdflatex(formula: &str, macros: &str) -> Result<oxi_pdf::RgbaPage, Ren
             .next()
             .map(|(_, page, _)| page)
             .ok_or_else(|| RenderError::Failed("pagina vuota".to_string()))
-    })();
-    let _ = fs::remove_dir_all(&dir);
-    result
+    })()
 }
 
 fn enabled_for(state: &State) -> Option<TabId> {

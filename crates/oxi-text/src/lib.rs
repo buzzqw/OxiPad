@@ -697,13 +697,33 @@ impl TextBuffer {
     /// merge, and neither do edits after a gap in position or time, after
     /// [`Self::break_undo_group`], or after undo/redo.  A rejected edit
     /// leaves the open group untouched.
-    pub fn apply(&mut self, mut edits: Vec<Edit>) -> Result<Transaction, BufferError> {
+    pub fn apply(&mut self, edits: Vec<Edit>) -> Result<Transaction, BufferError> {
         if edits.is_empty() {
             return Ok(Transaction {
                 edits: Vec::new(),
                 inverse: Vec::new(),
             });
         }
+        Ok(self
+            .apply_internal(edits, true)?
+            .expect("transazione richiesta"))
+    }
+
+    /// Come [`Self::apply`], ma senza restituire la transazione (che nei
+    /// gruppi lunghi veniva clonata a ogni tasto solo per essere scartata
+    /// dal chiamante).
+    pub fn apply_silent(&mut self, edits: Vec<Edit>) -> Result<(), BufferError> {
+        if edits.is_empty() {
+            return Ok(());
+        }
+        self.apply_internal(edits, false).map(|_| ())
+    }
+
+    fn apply_internal(
+        &mut self,
+        mut edits: Vec<Edit>,
+        want_transaction: bool,
+    ) -> Result<Option<Transaction>, BufferError> {
         edits.sort_by_key(|edit| (edit.start, edit.end));
         // Validate piece-locally: no full-text copy on the typing path.
         // Error mapping is unchanged from the previous `text()`-based
@@ -759,6 +779,7 @@ impl TextBuffer {
         }
         self.emit_range(&mut new_pieces, cursor, self.byte_len);
         self.set_pieces(new_pieces);
+        self.compact_edit_bytes();
         // Maintain the cache incrementally when it exists; when it is
         // `None` it stays `None` and the next line query builds it once
         // (streaming over the piece sources, see `line_starts`).
@@ -779,17 +800,28 @@ impl TextBuffer {
         self.redo.clear();
         let result = if let Some(kind) = merge_kind {
             self.last_group = Some(self.merge_into_top(kind, &transaction));
-            self.undo
-                .last()
-                .expect("mergeable_kind required a top transaction")
-                .clone()
+            if want_transaction {
+                Some(
+                    self.undo
+                        .last()
+                        .expect("mergeable_kind required a top transaction")
+                        .clone(),
+                )
+            } else {
+                None
+            }
         } else {
-            self.undo.push(transaction.clone());
+            let returned = if want_transaction {
+                Some(transaction.clone())
+            } else {
+                None
+            };
+            self.last_group = classify_group(&transaction);
+            self.undo.push(transaction);
             if self.undo.len() > self.max_undo {
                 self.undo.remove(0);
             }
-            self.last_group = classify_group(&transaction);
-            transaction
+            returned
         };
         self.last_edit_at = Some(now);
         Ok(result)
@@ -820,6 +852,36 @@ impl TextBuffer {
                 break;
             }
         }
+    }
+
+    /// Compatta `edit_bytes` quando i byte non più referenziati dai pezzi
+    /// sono più della metà: prima cresceva senza fine (ogni tasto aggiunge
+    /// una copia testuale e cancellazioni/undo non la recuperavano mai).
+    fn compact_edit_bytes(&mut self) {
+        const MIN_COMPACT: usize = 1 << 20;
+        if self.edit_bytes.len() < MIN_COMPACT {
+            return;
+        }
+        let live: u64 = self
+            .pieces
+            .iter()
+            .filter(|piece| piece.source == Source::Edit)
+            .map(|piece| piece.len)
+            .sum();
+        if self.edit_bytes.len() as u64 <= live.saturating_mul(2) {
+            return;
+        }
+        let mut compacted = Vec::with_capacity(live as usize);
+        for piece in &mut self.pieces {
+            if piece.source == Source::Edit {
+                let start = piece.start as usize;
+                let end = start + piece.len as usize;
+                let new_start = compacted.len() as u64;
+                compacted.extend_from_slice(&self.edit_bytes[start..end]);
+                piece.start = new_start;
+            }
+        }
+        self.edit_bytes = compacted;
     }
 
     /// Install a new piece list and its offset index.
@@ -959,6 +1021,7 @@ impl TextBuffer {
         }
         self.emit_range(&mut new_pieces, cursor, self.byte_len);
         self.set_pieces(new_pieces);
+        self.compact_edit_bytes();
         // Undo/redo restore the index by the same delta splice, using
         // the inverse/forward edit spans (coordinates in the text being
         // left), so an exact previous `line_starts` is recovered
@@ -974,17 +1037,28 @@ impl TextBuffer {
     }
 
     /// Byte offset of a Unicode scalar offset.
+    ///
+    /// Scorre i pezzi senza materializzare l'intero testo: prima ogni
+    /// conversione (usata dall'LSP a ogni tasto) copiava tutto il file.
     pub fn byte_of_char(&mut self, offset: CharOffset) -> Result<ByteOffset, BufferError> {
-        let text = self.text();
         let mut chars = 0u64;
-        for (byte, _) in text.char_indices() {
-            if chars == offset.0 {
-                return Ok(ByteOffset(byte as u64));
+        let mut base = 0u64;
+        for index in 0..self.pieces.len() {
+            let piece = self.pieces[index];
+            let source = self.source(piece.source);
+            let start = piece.start as usize;
+            let slice = &source[start..start + piece.len as usize];
+            let text = std::str::from_utf8(slice).map_err(|_| BufferError::InvalidUtf8)?;
+            for (byte, _) in text.char_indices() {
+                if chars == offset.0 {
+                    return Ok(ByteOffset(base + byte as u64));
+                }
+                chars += 1;
             }
-            chars += 1;
+            base += piece.len;
         }
         if chars == offset.0 {
-            Ok(ByteOffset(text.len() as u64))
+            Ok(ByteOffset(self.byte_len))
         } else {
             Err(BufferError::OutOfBounds)
         }
@@ -992,31 +1066,62 @@ impl TextBuffer {
 
     /// Unicode scalar offset of a byte offset.
     pub fn char_of_byte(&mut self, offset: ByteOffset) -> Result<CharOffset, BufferError> {
-        let text = self.text();
-        if offset.0 > text.len() as u64 || !text.is_char_boundary(offset.0 as usize) {
+        if offset.0 > self.byte_len || !self.is_char_boundary(offset.0) {
             return Err(BufferError::NotCharBoundary);
         }
-        Ok(CharOffset(text[..offset.0 as usize].chars().count() as u64))
+        let mut chars = 0u64;
+        let mut position = 0u64;
+        for index in 0..self.pieces.len() {
+            let piece = self.pieces[index];
+            let piece_end = self.piece_ends[index];
+            let source = self.source(piece.source);
+            let start = piece.start as usize;
+            let take = (offset.0.min(piece_end) - position) as usize;
+            if take > 0 {
+                let text = std::str::from_utf8(&source[start..start + take])
+                    .map_err(|_| BufferError::InvalidUtf8)?;
+                chars += text.chars().count() as u64;
+            }
+            position = piece_end;
+            if position >= offset.0 {
+                break;
+            }
+        }
+        Ok(CharOffset(chars))
     }
 
     /// UTF-16 code-unit offset of a byte offset.
     pub fn utf16_of_byte(&mut self, offset: ByteOffset) -> Result<Utf16Offset, BufferError> {
-        let text = self.text();
-        if offset.0 > text.len() as u64 || !text.is_char_boundary(offset.0 as usize) {
+        if offset.0 > self.byte_len || !self.is_char_boundary(offset.0) {
             return Err(BufferError::NotCharBoundary);
         }
-        Ok(Utf16Offset(
-            text[..offset.0 as usize].encode_utf16().count() as u64,
-        ))
+        let mut units = 0u64;
+        let mut position = 0u64;
+        for index in 0..self.pieces.len() {
+            let piece = self.pieces[index];
+            let piece_end = self.piece_ends[index];
+            let source = self.source(piece.source);
+            let start = piece.start as usize;
+            let take = (offset.0.min(piece_end) - position) as usize;
+            if take > 0 {
+                let text = std::str::from_utf8(&source[start..start + take])
+                    .map_err(|_| BufferError::InvalidUtf8)?;
+                units += text.chars().map(|c| c.len_utf16() as u64).sum::<u64>();
+            }
+            position = piece_end;
+            if position >= offset.0 {
+                break;
+            }
+        }
+        Ok(Utf16Offset(units))
     }
 
     /// Line/byte-column point for a byte offset.
     pub fn point_of_byte(&mut self, offset: ByteOffset) -> Result<Point, BufferError> {
-        let text = self.text();
-        if offset.0 > text.len() as u64 {
+        if offset.0 > self.byte_len {
             return Err(BufferError::OutOfBounds);
         }
-        let starts = self.line_starts().to_vec();
+        let starts = self.line_starts();
         let line = match starts.binary_search(&offset.0) {
             Ok(index) => index as u64,
             Err(index) => index as u64 - 1,

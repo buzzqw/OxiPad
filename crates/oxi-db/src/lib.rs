@@ -478,7 +478,17 @@ impl Db {
                         let opts = make_opts(tls_opts);
                         match mysql::Conn::new(opts.clone()) {
                             Ok(conn) => (opts, conn),
-                            Err(_) => {
+                            Err(tls_error) => {
+                                // Ripiega in chiaro solo se il server dichiara
+                                // di non supportare TLS; mai dopo un errore di
+                                // certificato/handshake (MITM).
+                                let unsupported = tls_error
+                                    .to_string()
+                                    .to_lowercase()
+                                    .contains("does not have this capability");
+                                if !unsupported {
+                                    return Err(err(tls_error));
+                                }
                                 let opts = make_opts(None);
                                 let conn = mysql::Conn::new(opts.clone()).map_err(err)?;
                                 (opts, conn)
@@ -878,6 +888,9 @@ pub fn literal(value: &str, kind: Kind) -> String {
     let escaped = value.replace('\'', "''");
     match kind {
         Kind::Mysql => format!("'{}'", escaped.replace('\\', "\\\\")),
+        // `E'...'` rende sicuro il letterale anche con
+        // `standard_conforming_strings=off`: i backslash vanno raddoppiati.
+        Kind::Postgres => format!("E'{}'", escaped.replace('\\', "\\\\")),
         _ => format!("'{escaped}'"),
     }
 }

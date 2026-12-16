@@ -391,12 +391,18 @@ fn done(state: &mut State, generation: u64, result: Result<Vec<Match>, String>) 
     let starts = line_starts(&text);
     let diags: Vec<Diag> = matches
         .into_iter()
-        .filter(|m| {
-            m.offset + m.length <= visible.len()
-                && visible[m.offset..m.offset + m.length].iter().all(|v| *v)
+        .filter_map(|m| {
+            let end_offset = m.offset.checked_add(m.length)?;
+            if end_offset > visible.len() {
+                return None;
+            }
+            if !visible[m.offset..end_offset].iter().all(|v| *v) {
+                return None;
+            }
+            Some((m, end_offset))
         })
-        .map(|m| {
-            let (start, end) = (bytes[m.offset], bytes[m.offset + m.length]);
+        .map(|(m, end_offset)| {
+            let (start, end) = (bytes[m.offset], bytes[end_offset]);
             let (line, col) = locate(&text, &starts, start);
             Diag {
                 start,

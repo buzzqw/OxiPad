@@ -229,6 +229,15 @@ pub(crate) fn task_shell_command(task: &oxi_build::zed_tasks::ResolvedTask) -> S
         ));
     }
     for (key, value) in &task.env {
+        let valid_key = !key.is_empty()
+            && key
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+            && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+        if !valid_key {
+            continue;
+        }
         line.push_str(&format!(
             "export {}={}; ",
             key,

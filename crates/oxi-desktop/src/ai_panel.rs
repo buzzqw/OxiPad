@@ -1289,7 +1289,15 @@ fn attach(state: &mut State, path: &Path) {
         }
         return;
     }
-    match fs::read(path) {
+    // Legge al massimo ~4 byte per carattere (UTF-8): prima un file
+    // enorme veniva letto per intero sul thread UI prima di troncarlo.
+    let max_bytes = (ATTACH_MAX_CHARS as u64).saturating_mul(4);
+    let read = fs::File::open(path).and_then(|file| {
+        use std::io::Read as _;
+        let mut bytes = Vec::new();
+        file.take(max_bytes).read_to_end(&mut bytes).map(|_| bytes)
+    });
+    match read {
         Ok(bytes) => {
             let content: String = String::from_utf8_lossy(&bytes)
                 .chars()
