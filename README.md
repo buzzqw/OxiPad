@@ -136,7 +136,7 @@ On the same machine OxiPad's typing latency on a 1 MB LaTeX file
 ## Development
 
 Behaviour is pinned by the Rust test suite: `cargo test --profile fast --workspace`,
-plus a full menu audit ("collaudo") that executes every menu entry.
+plus a full menu audit that executes every menu entry.
 The version in [`VERSION`](VERSION) grows by one patch per code commit via the
 pre-commit hook (documentation-only commits don't bump it). Contributors start
 from [`AGENTS.md`](AGENTS.md).
