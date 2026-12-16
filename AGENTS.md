@@ -51,6 +51,10 @@ reference data under `fixtures/`.
    feature branches unless asked.
 7. Never commit secrets, host data or user data. Tests must use
    `OXIPAD_HOME` pointing at a temporary directory, never the real config.
+8. **Keep the manual in sync (maintainer rule, 2026-12-16):** every time a
+   feature is added or its behaviour changes, update the user manual
+   (`docs/manuali/MANUAL_EN.md`, and `MANUAL_LATEX_EN.md` when relevant)
+   in the same batch so the documented behaviour matches what ships.
 
 ## Commands
 
