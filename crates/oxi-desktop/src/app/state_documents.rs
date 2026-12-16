@@ -154,17 +154,23 @@ impl State {
                     .git_last_run
                     .is_some_and(|last| last.elapsed() < Duration::from_millis(700));
             if !throttled {
-                let snapshot = gitview::inspect(&path, blame);
                 self.git_last_run = Some(Instant::now());
-                self.git_cache.insert(
+                let request = GitRequest {
                     tab,
-                    GitCache {
-                        revision,
-                        with_blame: blame,
-                        stamp,
-                        snapshot,
-                    },
-                );
+                    path,
+                    revision,
+                    with_blame: blame,
+                    stamp,
+                };
+                if self.git_sync {
+                    let snapshot = gitview::inspect(&request.path, blame);
+                    self.store_git(GitInspection { request, snapshot });
+                } else {
+                    // Il worker parte da `dispatch_git` (wrapper di
+                    // `update`); fino ad allora resta il risultato
+                    // precedente, come durante il throttle.
+                    self.git_request = Some(request);
+                }
             }
         }
         let Some(cache) = self.git_cache.get(&tab).cloned() else {
@@ -178,6 +184,64 @@ impl State {
                 std::collections::BTreeMap::new()
             });
         }
+    }
+
+    fn store_git(&mut self, result: GitInspection) {
+        let GitInspection { request, snapshot } = result;
+        if !self.documents.contains_key(&request.tab) {
+            return;
+        }
+        self.git_cache.insert(
+            request.tab,
+            GitCache {
+                revision: request.revision,
+                with_blame: request.with_blame,
+                stamp: request.stamp,
+                snapshot,
+            },
+        );
+    }
+
+    /// Avvia su un thread bloccante l'ultima richiesta Git in coda, se
+    /// nessun'altra è in corso (le richieste intermedie si fondono).
+    pub(crate) fn dispatch_git(&mut self) -> Option<Task<Msg>> {
+        // Un task scartato senza essere eseguito (chiamante che ignora il
+        // `Task`) non deve bloccare il margine: oltre il timeout dei
+        // comandi git la richiesta in corso si considera persa.
+        if self
+            .git_inflight
+            .is_some_and(|since| since.elapsed() < Duration::from_secs(70))
+        {
+            return None;
+        }
+        let request = self.git_request.take()?;
+        self.git_inflight = Some(Instant::now());
+        Some(Task::perform(
+            async move {
+                let (path, blame) = (request.path.clone(), request.with_blame);
+                let snapshot = tokio::task::spawn_blocking(move || gitview::inspect(&path, blame))
+                    .await
+                    .unwrap_or_default();
+                Box::new(GitInspection { request, snapshot })
+            },
+            Msg::GitInspected,
+        ))
+    }
+
+    /// Task accodati fuori da `update` (Git, ChkTeX, strumenti esterni).
+    pub(crate) fn take_background(&mut self) -> Task<Msg> {
+        let mut tasks = std::mem::take(&mut self.background);
+        tasks.extend(self.dispatch_git());
+        Task::batch(tasks)
+    }
+
+    /// Esito del worker: entra in cache e si riapplica con le
+    /// impostazioni correnti (gutter/blame spenti nel frattempo, tab
+    /// cambiato o revisione avanzata vengono gestiti da `ensure_git`).
+    pub(crate) fn git_inspected(&mut self, result: GitInspection) {
+        self.git_inflight = None;
+        self.store_git(result);
+        self.ensure_git();
     }
 
     /// Apre il file scelto nel Project Manager.

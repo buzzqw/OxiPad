@@ -220,7 +220,11 @@ pub(crate) fn view(state: &State) -> Element<'_, Msg> {
             tip,
         )
     };
-    let flags_row = row![
+    // Due righe: in una sola i quattro flag (~600 px) debordavano dalla
+    // colonna sinistra.
+    let flags_row = column![
+        row![
+
         flag(
             "Ignora maiuscole (i)",
             tester.flags.ignore_case,
@@ -233,6 +237,10 @@ pub(crate) fn view(state: &State) -> Element<'_, Msg> {
             Msg::RegexTester(Edit::ToggleFlag(1, !tester.flags.multiline)),
             "Fa ancorare ^ e $ a inizio/fine di ogni riga, non solo di tutto il testo. Senza, ^/$ delimitano solo l'intero testo di prova: usalo per pattern da applicare riga per riga.",
         ),
+        ]
+        .spacing(6)
+        .align_y(iced::Alignment::Center),
+        row![
         flag(
             "Punto=tutto (s)",
             tester.flags.dot_all,
@@ -245,9 +253,11 @@ pub(crate) fn view(state: &State) -> Element<'_, Msg> {
             Msg::RegexTester(Edit::ToggleFlag(3, !tester.flags.verbose)),
             "Ignora gli spazi letterali nella pattern e permette commenti da «#» a fine riga, per pattern lunghe e leggibili. Attenzione: uno spazio voluto va escapato (\\ ) o messo in una classe ([ ]).",
         ),
+        ]
+        .spacing(6)
+        .align_y(iced::Alignment::Center),
     ]
-    .spacing(6)
-    .align_y(iced::Alignment::Center);
+    .spacing(6);
     let left = column![
         text("Pattern").size(12).color(c.text_dim),
         tip_wrap(
@@ -290,7 +300,7 @@ pub(crate) fn view(state: &State) -> Element<'_, Msg> {
             iced::widget::text_editor(&tester.text)
                 .placeholder("Incolla qui il testo su cui testare la regex...")
                 .on_action(|value| Msg::RegexTester(Edit::Text(value)))
-                .height(Length::Fixed(104.0))
+                .height(Length::Fixed(150.0))
                 .padding(Padding::from([6.0, 8.0]))
                 .into(),
             "Il testo di prova su cui la pattern viene eseguita in tempo reale. Per testi enormi l'analisi si ferma al campione massimo indicato sotto, per non bloccare il dialogo.",
@@ -313,7 +323,7 @@ pub(crate) fn view(state: &State) -> Element<'_, Msg> {
             limit
         },
         scrollable(text(matches).size(11).font(Font::MONOSPACE).color(c.text))
-            .height(Length::Fixed(100.0)),
+            .height(Length::Fixed(150.0)),
         text("Risultato sostituzione:").size(12).color(c.text_dim),
         scrollable(text(replacement_text).size(11).font(Font::MONOSPACE).color(
             if replacement_is_error {
@@ -322,7 +332,7 @@ pub(crate) fn view(state: &State) -> Element<'_, Msg> {
                 c.text
             }
         ))
-        .height(Length::Fixed(56.0)),
+        .height(Length::Fixed(90.0)),
         row![
             tip_wrap(
                 c,
@@ -387,8 +397,9 @@ pub(crate) fn view(state: &State) -> Element<'_, Msg> {
         ]
         .spacing(12),
     )
-    .width(Length::Fixed(780.0))
-    .height(Length::Fixed(580.0))
+    // Prima 780×580: flag tagliati e aree di testo/risultati da 4-5 righe.
+    .width(Length::Fixed((state.window_size.0 - 40.0).clamp(640.0, 980.0)))
+    .height(Length::Fixed((state.window_size.1 - 40.0).clamp(480.0, 780.0)))
     .padding(Padding::from(24))
     .style(move |_| overlay_style(c, dark));
     mouse_area(

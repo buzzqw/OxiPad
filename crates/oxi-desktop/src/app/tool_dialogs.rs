@@ -13,7 +13,11 @@ use iced::widget::column;
 pub(crate) fn ai_overlay(state: &State) -> Element<'_, Msg> {
     let c = chrome(state);
     let dark = state.settings.is_dark();
-    let field = |label: &'static str, value: &str, index: u8| {
+    let help = |line: String| text(line).size(11).color(c.text_dim);
+    let preset = ai_form::preset_for(&state.ai_endpoint);
+    let saved_key = !state.settings.ai_api_key().is_empty();
+    let has_key = saved_key || !state.ai_key_draft.trim().is_empty();
+    let field = |label: &'static str, placeholder: String, value: &str, index: u8| {
         let id = match index {
             0 => AI_ENDPOINT_INPUT,
             1 => AI_MODEL_INPUT,
@@ -24,7 +28,7 @@ pub(crate) fn ai_overlay(state: &State) -> Element<'_, Msg> {
                 .size(13)
                 .color(c.text)
                 .width(Length::Fixed(150.0)),
-            text_input("", value)
+            text_input(&placeholder, value)
                 .style(qt_line_edit_style(c))
                 .id(id)
                 .on_input(move |input| Msg::AiInput(index, input))
@@ -34,16 +38,58 @@ pub(crate) fn ai_overlay(state: &State) -> Element<'_, Msg> {
         .spacing(8)
         .align_y(iced::Alignment::Center)
     };
+    // 1. Servizio: un preset compila endpoint e modello suggerito.
+    let service = choice_row(
+        c,
+        "Servizio",
+        ai_form::preset_names(),
+        preset.map_or_else(|| ai_form::CUSTOM.to_string(), |p| p.name.to_string()),
+        Msg::AiPreset,
+    );
+    let service_help = match preset {
+        Some(p) if p.key_url.is_empty() => {
+            let name = p.name;
+            format!("{name}: servizio locale, nessuna chiave. Avvia il server prima di usare l'AI.")
+        }
+        Some(p) => {
+            let url = p.key_url;
+            format!("Chiave API: {url}")
+        }
+        None => "Endpoint personalizzato: qualunque servizio compatibile OpenAI.".to_string(),
+    };
+    // 2. Endpoint e modello con esempi nel segnaposto.
+    let endpoint = field(
+        "Endpoint",
+        ai_form::PRESETS[0].endpoint.to_string(),
+        &state.ai_endpoint,
+        0,
+    );
+    let model_placeholder = preset
+        .map(|p| p.model)
+        .filter(|model| !model.is_empty())
+        .unwrap_or("gpt-4o-mini")
+        .to_string();
+    let model = row![
+        field("Modello", model_placeholder, &state.ai_model, 1),
+        settings_button(c, "Elenca modelli", Msg::AiFetchModels),
+    ]
+    .spacing(8)
+    .align_y(iced::Alignment::Center);
+    let mut models = column![].spacing(2);
+    for name in &state.ai_models {
+        models = models.push(dynamic_button(c, name, Msg::AiInput(1, name.clone())));
+    }
+    // 3. Chiave: nel file segreti, campo vuoto = invariata.
     let key_field = row![
         text("Chiave API")
             .size(13)
             .color(c.text)
             .width(Length::Fixed(150.0)),
         text_input(
-            if state.settings.ai_api_key().is_empty() {
-                "non impostata"
-            } else {
+            if saved_key {
                 "•••••••• (invariata se vuoto)"
+            } else {
+                "non impostata"
             },
             &state.ai_key_draft,
         )
@@ -56,33 +102,76 @@ pub(crate) fn ai_overlay(state: &State) -> Element<'_, Msg> {
     ]
     .spacing(8)
     .align_y(iced::Alignment::Center);
-    let panel = container(
-        column![
-            row![
-                text("Impostazioni AI").size(20).color(c.text),
-                Space::new().width(Length::Fill),
-                settings_button(c, "Chiudi", Msg::AiClose),
-            ]
-            .spacing(8)
-            .align_y(iced::Alignment::Center),
-            settings_divider(c),
-            field("Endpoint", &state.ai_endpoint, 0),
-            field("Modello", &state.ai_model, 1),
-            key_field,
-            text("Endpoint vuoto = OpenAI di default; modello vuoto = gpt-4o-mini. La chiave è salvata in un file segreti separato (permessi 0600), mai in settings.toml. Le variabili OXIPAD_AI_* hanno precedenza.")
-                .size(11)
-                .color(c.text_dim),
-            row![
-                Space::new().width(Length::Fill),
-                settings_button(c, "Salva", Msg::AiSave),
-            ]
-            .spacing(8),
+    let mut form = column![
+        row![
+            text("Impostazioni AI").size(20).color(c.text),
+            Space::new().width(Length::Fill),
+            settings_button(c, "Chiudi", Msg::AiClose),
         ]
-        .spacing(12),
-    )
-    .width(Length::Fixed(560.0))
-    .padding(Padding::from(24))
-    .style(move |_| overlay_style(c, dark));
+        .spacing(8)
+        .align_y(iced::Alignment::Center),
+        settings_divider(c),
+        service,
+        help(service_help),
+        endpoint,
+        help("URL completo: …/chat/completions per i servizi compatibili OpenAI, …/api/generate per Ollama nativo. Vuoto = OpenAI.".to_string()),
+        model,
+    ]
+    .spacing(10);
+    if !state.ai_models_status.is_empty() {
+        form = form.push(help(state.ai_models_status.clone()));
+    }
+    if !state.ai_models.is_empty() {
+        form = form.push(scrollable(models).height(Length::Fixed(140.0)));
+    }
+    form = form.push(help(
+        "Il nome esatto dipende dal servizio: «Elenca modelli» lo chiede al server (serve la chiave per i servizi remoti).".to_string(),
+    ));
+    form = form.push(key_field);
+    form = form.push(help(
+        "La chiave è salvata in un file segreti separato (permessi 0600), mai in settings.toml."
+            .to_string(),
+    ));
+    // 4. Controlli in tempo reale.
+    let problems = ai_form::problems(&state.ai_endpoint, &state.ai_model, has_key);
+    if problems.is_empty() {
+        form = form.push(
+            row![
+                text("✓").size(12).color(c.text),
+                text("Configurazione completa").size(12).color(c.text)
+            ]
+            .spacing(6),
+        );
+    } else {
+        for problem in problems {
+            form = form.push(
+                row![
+                    text("⚠").size(12).color(c.text),
+                    text(problem).size(12).color(c.text)
+                ]
+                .spacing(6),
+            );
+        }
+    }
+    let overrides = ai_form::env_overrides();
+    if !overrides.is_empty() {
+        let vars = overrides.join(", ");
+        form = form.push(help(format!(
+            "Attenzione: {vars} impostate nell'ambiente hanno precedenza su questi campi."
+        )));
+    }
+    form = form.push(
+        row![
+            Space::new().width(Length::Fill),
+            settings_button(c, "Salva", Msg::AiSave),
+        ]
+        .spacing(8),
+    );
+    let panel = container(scrollable(form))
+        .width(Length::Fixed(640.0))
+        .max_height((state.window_size.1 - 40.0).max(300.0))
+        .padding(Padding::from(24))
+        .style(move |_| overlay_style(c, dark));
     mouse_area(
         container(mouse_area(panel).on_press(Msg::PanelPress))
             .width(Length::Fill)

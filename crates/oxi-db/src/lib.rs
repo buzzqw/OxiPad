@@ -563,6 +563,45 @@ impl Db {
             .collect())
     }
 
+    /// Colonne di tutte le tabelle e viste in una sola query:
+    /// `tabella → [(nome, tipo)]`, nell'ordine delle colonne. Lo schema
+    /// faceva una query per tabella (fino a 500 round-trip in fila su un
+    /// server remoto). I tipi sono gli stessi di [`Self::columns`].
+    pub fn all_columns(
+        &mut self,
+    ) -> Result<std::collections::HashMap<String, Vec<(String, String)>>, String> {
+        let sql = match self.kind {
+            Kind::Sqlite => {
+                "SELECT m.name, p.name, p.type FROM sqlite_master AS m \
+                 JOIN pragma_table_info(m.name) AS p \
+                 WHERE m.type IN ('table','view') AND m.name NOT LIKE 'sqlite_%' \
+                 ORDER BY m.name, p.cid"
+            }
+            Kind::Postgres => {
+                "SELECT table_name, column_name, data_type FROM information_schema.columns \
+                 WHERE table_schema NOT IN ('pg_catalog','information_schema') \
+                 ORDER BY table_name, ordinal_position"
+            }
+            Kind::Mysql => {
+                "SELECT table_name, column_name, column_type FROM information_schema.columns \
+                 WHERE table_schema = DATABASE() ORDER BY table_name, ordinal_position"
+            }
+        };
+        let result = self.run(sql, 0, 0)?;
+        let mut columns: std::collections::HashMap<String, Vec<(String, String)>> =
+            std::collections::HashMap::new();
+        for row in result.rows {
+            let mut row = row.into_iter().map(Option::unwrap_or_default);
+            let (table, name, kind) = (
+                row.next().unwrap_or_default(),
+                row.next().unwrap_or_default(),
+                row.next().unwrap_or_default(),
+            );
+            columns.entry(table).or_default().push((name, kind));
+        }
+        Ok(columns)
+    }
+
     /// Esegue `sql`; con `page_size > 0` una SELECT è paginata sul server.
     pub fn query(
         &mut self,
@@ -958,6 +997,11 @@ mod tests {
             db.columns("persone").unwrap()[2],
             ("voto".into(), "REAL".into())
         );
+        // Una query sola per tutto lo schema, stesse colonne di `columns`.
+        let all = db.all_columns().unwrap();
+        assert_eq!(all["persone"], db.columns("persone").unwrap());
+        assert_eq!(all["brave"], db.columns("brave").unwrap());
+        assert_eq!(all.len(), 2);
         let page = db
             .query("SELECT * FROM persone ORDER BY id; -- commento", 2, 0)
             .unwrap();

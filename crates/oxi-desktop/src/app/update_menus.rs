@@ -47,6 +47,7 @@ pub(crate) fn update_menus_handles(msg: &Msg) -> bool {
             | Msg::ReplaceInput(..)
             | Msg::ReplaceOne
             | Msg::Tick
+            | Msg::FileBrowserScanned(..)
             | Msg::ToastAction
             | Msg::ToastDismiss
             | Msg::ToggleTop(..)
@@ -163,10 +164,14 @@ pub(crate) fn update_menus(state: &mut State, msg: Msg) -> Task<Msg> {
             state.cpu_sample = sample;
         }
         Msg::Tick => {
-            // Al posto del watcher di Qt: l'albero visibile si rilegge.
-            if state.panels.dock_open(0) {
-                state.refresh_file_browser();
-            }
+            // Al posto del watcher di Qt: l'albero visibile si rilegge,
+            // su un worker (prima `read_dir` + `canonicalize` per file sul
+            // thread UI ogni 20 s).
+            let browser = if state.panels.dock_open(0) {
+                state.scan_file_browser()
+            } else {
+                Task::none()
+            };
             if state
                 .toast
                 .as_ref()
@@ -179,11 +184,21 @@ pub(crate) fn update_menus(state: &mut State, msg: Msg) -> Task<Msg> {
             state.usage = text;
             state.cpu_sample = sample;
             if let Some(task) = project_files_changed(state) {
-                return task;
+                return Task::batch([browser, task]);
             }
             follow_file_tick(state);
             autobackup_tick(state);
             recovery::tick(state);
+            return browser;
+        }
+        Msg::FileBrowserScanned(scan) => {
+            let scan = *scan;
+            if scan.root == state.file_browser_root
+                && scan.descending == state.file_browser_descending
+                && scan.expanded == state.expanded_dirs
+            {
+                state.file_browser_entries = scan.entries;
+            }
         }
         Msg::FileDropped(path) => {
             if path.is_dir() {

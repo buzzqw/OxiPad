@@ -118,7 +118,9 @@ pub struct PdfTab {
     /// mostrato: `image::crop` di iced è solo un ritaglio di disegno che
     /// il renderer software ignora.
     lens: Option<(usize, f32, Arc<oxi_pdf::RgbaPage>)>,
-    lens_view: Option<(Point, image::Handle)>,
+    /// Puntatore, ritaglio e sua origine nella pagina ingrandita: se
+    /// l'origine non cambia si riusa l'immagine invece di ricopiarla.
+    lens_view: Option<(Point, image::Handle, (u32, u32))>,
     lens_pending: bool,
     pages: HashMap<usize, Rendered>,
     pending: HashSet<usize>,
@@ -338,12 +340,22 @@ impl PdfTab {
             ((point.x * factor - crop_w as f32 / 2.0).max(0.0) as u32).min(image.width - crop_w);
         let cy =
             ((point.y * factor - crop_h as f32 / 2.0).max(0.0) as u32).min(image.height - crop_h);
+        if let Some((shown, _, origin)) = &mut self.lens_view
+            && *origin == (cx, cy)
+        {
+            *shown = point;
+            return;
+        }
         let mut pixels = Vec::with_capacity((crop_w * crop_h * 4) as usize);
         for y in cy..cy + crop_h {
             let start = ((y * image.width + cx) * 4) as usize;
             pixels.extend_from_slice(&image.pixels[start..start + (crop_w * 4) as usize]);
         }
-        self.lens_view = Some((point, image::Handle::from_rgba(crop_w, crop_h, pixels)));
+        self.lens_view = Some((
+            point,
+            image::Handle::from_rgba(crop_w, crop_h, pixels),
+            (cx, cy),
+        ));
     }
 
     pub fn page_count(&self) -> usize {
@@ -775,6 +787,9 @@ pub fn update(state: &mut State, tab: TabId, edit: Edit) -> Task<Msg> {
                 && let Ok(image) = result
             {
                 pdf.lens = Some((page, scale, Arc::new(image)));
+                // Nuova pagina ingrandita: il ritaglio va rifatto anche
+                // se l'origine coincide.
+                pdf.lens_view = None;
                 pdf.update_lens();
             }
             Task::none()
@@ -1310,7 +1325,7 @@ fn page_view<'a>(
     if pdf.magnifier
         && let Some((hover_page, _)) = pdf.hover
         && hover_page == page
-        && let Some((point, handle)) = &pdf.lens_view
+        && let Some((point, handle, _)) = &pdf.lens_view
     {
         let (crop_w, crop_h) = (LENS_W, LENS_H);
         let point = *point;

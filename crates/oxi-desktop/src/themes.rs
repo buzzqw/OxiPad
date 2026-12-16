@@ -167,14 +167,67 @@ pub fn theme_names() -> Vec<String> {
         .collect()
 }
 
+/// Ultima lettura della preferenza di sistema e stato del refresh.
+struct SystemDark {
+    value: Option<bool>,
+    checked: std::time::Instant,
+    refreshing: bool,
+}
+
+/// Ogni quanto rileggere `gsettings` (in background).
+const SYSTEM_DARK_REFRESH: std::time::Duration = std::time::Duration::from_secs(5);
+
+fn system_dark_cache() -> &'static Mutex<SystemDark> {
+    static CACHE: OnceLock<Mutex<SystemDark>> = OnceLock::new();
+    CACHE.get_or_init(|| {
+        Mutex::new(SystemDark {
+            value: query_system_dark(),
+            checked: std::time::Instant::now(),
+            refreshing: false,
+        })
+    })
+}
+
 #[must_use]
 /// Preferenza chiaro/scuro del sistema via `gsettings` (GNOME/KDE):
 /// `color-scheme` prefer-dark, altrimenti suffisso `-dark` del gtk-theme.
 /// `None` fuori da quei desktop o senza `gsettings`.
+///
+/// Chiamata da `view()` (palette e chrome) più volte per frame: prima
+/// lanciava 1-2 processi `gsettings` a ogni chiamata. Ora solo la prima
+/// lettura è sincrona; poi si restituisce la cache e, se più vecchia di
+/// [`SYSTEM_DARK_REFRESH`], un thread la rinnova senza bloccare la UI.
 pub fn system_prefers_dark() -> Option<bool> {
+    let cache = system_dark_cache();
+    let mut state = cache
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if !state.refreshing && state.checked.elapsed() >= SYSTEM_DARK_REFRESH {
+        state.refreshing = true;
+        let spawned = std::thread::Builder::new()
+            .name("oxipad-system-theme".to_string())
+            .spawn(|| {
+                let value = query_system_dark();
+                let mut state = system_dark_cache()
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                state.value = value;
+                state.checked = std::time::Instant::now();
+                state.refreshing = false;
+            });
+        if spawned.is_err() {
+            state.refreshing = false;
+            state.checked = std::time::Instant::now();
+        }
+    }
+    state.value
+}
+
+fn query_system_dark() -> Option<bool> {
     let get = |key: &str| -> Option<String> {
         let output = std::process::Command::new("gsettings")
             .args(["get", "org.gnome.desktop.interface", key])
+            .stdin(std::process::Stdio::null())
             .output()
             .ok()?;
         output.status.success().then(|| {

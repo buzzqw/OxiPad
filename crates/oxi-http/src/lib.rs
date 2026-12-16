@@ -194,9 +194,8 @@ pub fn post_json_lines(
     body: &str,
     connect: Duration,
     idle: Duration,
-    mut on_line: impl FnMut(&str) -> bool,
+    on_line: impl FnMut(&str) -> bool,
 ) -> Result<(), HttpError> {
-    use std::io::BufRead;
     if !(url.starts_with("http://") || url.starts_with("https://")) {
         return Err(HttpError::Url(
             "sono ammessi solo http:// e https://".into(),
@@ -218,14 +217,64 @@ pub fn post_json_lines(
         }
         ureq::Error::Transport(error) => HttpError::Network(error.to_string()),
     })?;
-    let reader = std::io::BufReader::new(response.into_reader());
-    for line in reader.lines() {
-        let line = line.map_err(|error| HttpError::Network(error.to_string()))?;
-        if !on_line(&line) {
-            break;
+    read_lines_capped(
+        response.into_reader(),
+        MAX_STREAM_BYTES,
+        MAX_STREAM_LINE,
+        on_line,
+    )
+}
+
+/// Limite complessivo di una risposta in streaming.
+const MAX_STREAM_BYTES: u64 = 64 * 1024 * 1024;
+/// Limite di una singola riga: prima una riga senza `\n` (server rotto o
+/// ostile) cresceva in memoria senza fine.
+const MAX_STREAM_LINE: usize = 4 * 1024 * 1024;
+
+/// Righe di `reader` (senza `\n`/`\r\n`) a `on_line`, entro i limiti.
+fn read_lines_capped(
+    reader: impl std::io::Read,
+    max_total: u64,
+    max_line: usize,
+    mut on_line: impl FnMut(&str) -> bool,
+) -> Result<(), HttpError> {
+    use std::io::BufRead;
+    let mut reader = std::io::BufReader::new(reader);
+    let mut total = 0u64;
+    let mut buffer = Vec::new();
+    loop {
+        buffer.clear();
+        let read = (&mut reader)
+            .take(max_line as u64 + 1)
+            .read_until(b'\n', &mut buffer)
+            .map_err(|error| HttpError::Network(error.to_string()))?;
+        if read == 0 {
+            return Ok(());
+        }
+        total += read as u64;
+        if total > max_total {
+            return Err(HttpError::Network(format!(
+                "risposta oltre {} MiB",
+                max_total / (1024 * 1024)
+            )));
+        }
+        if buffer.last() == Some(&b'\n') {
+            buffer.pop();
+            if buffer.last() == Some(&b'\r') {
+                buffer.pop();
+            }
+        } else if buffer.len() > max_line {
+            return Err(HttpError::Network(format!(
+                "riga oltre {} MiB",
+                max_line / (1024 * 1024)
+            )));
+        }
+        let line =
+            std::str::from_utf8(&buffer).map_err(|error| HttpError::Network(error.to_string()))?;
+        if !on_line(line) {
+            return Ok(());
         }
     }
-    Ok(())
 }
 
 /// Percent-encoding per i parametri di query.
@@ -244,6 +293,32 @@ pub fn encode_query(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn streamed_lines_are_split_and_capped() {
+        let mut lines = Vec::new();
+        read_lines_capped(&b"a\r\nbb\n\nccc"[..], 1024, 16, |line| {
+            lines.push(line.to_string());
+            true
+        })
+        .unwrap();
+        assert_eq!(lines, ["a", "bb", "", "ccc"]);
+        // Riga senza fine oltre il limite di riga.
+        let long = [b'x'; 40];
+        assert!(read_lines_capped(&long[..], 1024, 16, |_| true).is_err());
+        // Limite totale.
+        let many = b"0123456789\n".repeat(10);
+        assert!(read_lines_capped(&many[..], 50, 16, |_| true).is_err());
+        // `on_line` che si ferma: nessun errore.
+        let mut seen = 0;
+        read_lines_capped(&many[..], 50, 16, |_| {
+            seen += 1;
+            false
+        })
+        .unwrap();
+        assert_eq!(seen, 1);
+    }
+
     use std::io::{Read, Write};
     use std::net::TcpListener;
     use std::thread;

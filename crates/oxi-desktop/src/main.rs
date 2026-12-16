@@ -46,6 +46,7 @@ use oxi_synctex::{PdfToTex, SyncTex, TexToPdf};
 use oxi_ui_model::{CloseReply, Command, Event, Model, Options, TabId, TabTitle, UnsavedPolicy};
 use settings::AppSettings;
 
+mod ai_form;
 mod ai_panel;
 mod app;
 mod bar_dialogs;
@@ -343,6 +344,16 @@ fn chrome(state: &State) -> Chrome {
         }
     }
     chrome
+}
+
+/// Esito di una scansione del file browser con i parametri di partenza:
+/// si applica solo se radice, cartelle espanse e ordine sono invariati.
+#[derive(Debug, Clone)]
+pub(crate) struct FileBrowserScan {
+    root: PathBuf,
+    expanded: HashSet<PathBuf>,
+    descending: bool,
+    entries: Vec<FileEntry>,
 }
 
 #[derive(Debug, Clone)]
@@ -882,6 +893,8 @@ enum Msg {
     FileDropped(PathBuf),
     /// Ogni 2 s: orologio e consumo di risorse.
     Tick,
+    /// Albero del file browser riletto in background dal tick.
+    FileBrowserScanned(Box<FileBrowserScan>),
     /// Ricampiona RAM e CPU a fine avvio.
     UsageRefresh,
     BibImportPicked(Option<PathBuf>),
@@ -967,6 +980,11 @@ enum Msg {
     AiClose,
     AiSave,
     AiInput(u8, String),
+    /// Scelta del servizio nel dialogo AI (compila endpoint e modello).
+    AiPreset(String),
+    /// «Elenca modelli»: interroga l'endpoint in background.
+    AiFetchModels,
+    AiModelsDone(Result<Vec<String>, String>),
     LtSave,
     LtInput(u8, String),
     FmtOpen,
@@ -977,6 +995,10 @@ enum Msg {
     FunctionListToggleKind(String, String),
     FlPresetToggle(String),
     TaskDone(String),
+    /// Esito di ChkTeX dopo il salvataggio (path salvato, riepilogo).
+    ChktexSaved(PathBuf, String),
+    /// Esito di uno strumento LaTeX esterno lanciato dalla palette.
+    ExternalToolDone(Box<ExternalToolDone>),
     RunAuxDone {
         title: String,
         body: String,
@@ -1207,6 +1229,8 @@ enum Msg {
     History(local_history::Edit),
     GitRefresh,
     GitSnapshotDone(Option<(PathBuf, Vec<gitview::RepoEntry>, Option<String>)>),
+    /// Esito di `gitview::inspect` calcolato fuori dal thread UI.
+    GitInspected(Box<GitInspection>),
     GitOpDone(Result<(), String>),
     GitBranchMenu,
     GitBranchesDone(Vec<String>),
@@ -1675,6 +1699,23 @@ struct GitCache {
     snapshot: gitview::GitSnapshot,
 }
 
+/// Richiesta di diff/blame per il margine, eseguita da un worker.
+#[derive(Debug, Clone)]
+struct GitRequest {
+    tab: TabId,
+    path: PathBuf,
+    revision: u64,
+    with_blame: bool,
+    stamp: (u128, u128),
+}
+
+/// Esito di una [`GitRequest`]: entra nella cache come se fosse sincrono.
+#[derive(Debug, Clone)]
+pub(crate) struct GitInspection {
+    request: GitRequest,
+    snapshot: gitview::GitSnapshot,
+}
+
 /// Cache profilo build: (tab, revisione, mtime, nome, ha_run, ha_compile, ha_build).
 type BuildProfileCache = Option<(TabId, u64, u128, String, bool, bool, bool)>;
 
@@ -1830,6 +1871,10 @@ struct State {
     language_auto: HashMap<TabId, bool>,
     settings: AppSettings,
     settings_open: bool,
+    /// Spostamento del dialogo Preferenze dal centro e drag in corso
+    /// (posizione di presa, spostamento iniziale).
+    prefs_offset: (f32, f32),
+    prefs_drag: Option<((f32, f32), (f32, f32))>,
     settings_tab: usize,
     /// Preset Function List selezionato nelle Preferenze (per i pattern).
     fl_preset: Option<String>,
@@ -1839,6 +1884,18 @@ struct State {
     focus_mode: bool,
     git_cache: HashMap<TabId, GitCache>,
     git_last_run: Option<Instant>,
+    /// Ultima richiesta Git non ancora partita (le più vecchie si
+    /// scartano: conta solo lo stato più recente).
+    git_request: Option<GitRequest>,
+    /// Un `inspect` è in corso su un worker (da quando): le richieste attendono.
+    git_inflight: Option<Instant>,
+    /// Calcolo sincrono (solo test diretti su `ensure_git`).
+    git_sync: bool,
+    /// Task in background accodati da codice sincrono (salvataggio,
+    /// palette): li avvia il wrapper di `update` / `run_action`.
+    background: Vec<Task<Msg>>,
+    /// Profondità di `update` annidati (vedi `update`).
+    update_depth: u32,
     panels: Panels,
     /// Dock aperti prima dell'ultima chiusura di gruppo.
     docks_last: u16,
@@ -2143,6 +2200,9 @@ struct State {
     ai_endpoint: String,
     ai_model: String,
     ai_key_draft: String,
+    /// Modelli offerti dall'endpoint («Elenca modelli») e stato della richiesta.
+    ai_models: Vec<String>,
+    ai_models_status: String,
     lt_endpoint: String,
     lt_command: String,
     lt_language: String,
@@ -3355,9 +3415,14 @@ fn main() -> iced::Result {
                             ..
                         },
                     ) if status == iced::event::Status::Captured => Some(Msg::EscapeCaptured(key)),
+                    // Movimento: la posizione va sempre nello static
+                    // (letta da `update` prima di ogni messaggio), ma un
+                    // messaggio — quindi un rebuild della view — parte
+                    // solo durante drag/resize che la seguono.
                     iced::Event::Mouse(iced::mouse::Event::CursorMoved { position }) => {
                         oxi_editor::bench::mouse_event();
-                        Some(Msg::PointerAt(window, position))
+                        pointer_track::store(window, position);
+                        pointer_track::tracking().then_some(Msg::PointerAt(window, position))
                     }
                     iced::Event::Mouse(iced::mouse::Event::ButtonReleased(
                         iced::mouse::Button::Left,
@@ -3501,7 +3566,77 @@ fn window_title(state: &State) -> String {
     }
 }
 
+/// Ultima posizione del puntatore senza un messaggio per pixel: prima
+/// ogni `CursorMoved` diventava `Msg::Pointer` e quindi una ricostruzione
+/// completa di `view` (menubar, dock, overlay) e un ridisegno del canvas.
+mod pointer_track {
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    static LAST: Mutex<Option<(iced::window::Id, iced::Point)>> = Mutex::new(None);
+    static TRACKING: AtomicBool = AtomicBool::new(false);
+
+    pub(crate) fn store(window: iced::window::Id, position: iced::Point) {
+        *LAST
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((window, position));
+    }
+
+    /// Posizione non ancora consumata (una sola istanza dell'app per
+    /// processo; i test non la scrivono, quindi non toccano `pointer_pos`).
+    pub(crate) fn take() -> Option<(iced::window::Id, iced::Point)> {
+        LAST.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+    }
+
+    pub(crate) fn tracking() -> bool {
+        TRACKING.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn set_tracking(on: bool) {
+        TRACKING.store(on, Ordering::Relaxed);
+    }
+}
+
+/// Un drag o un resize segue il puntatore: solo allora i movimenti
+/// diventano messaggi (`Msg::Pointer`).
+fn pointer_followers_active(state: &State) -> bool {
+    state.resizing.is_some()
+        || state.tab_drag.is_some()
+        || state.dock_drag.is_some()
+        || state.floating_drag.is_some()
+        || state.prefs_drag.is_some()
+        || state.find.float_drag.is_some()
+        || state
+            .incremental
+            .as_ref()
+            .is_some_and(|bar| bar.float_drag.is_some())
+}
+
 fn update(state: &mut State, msg: Msg) -> Task<Msg> {
+    // Posizione corrente per click, menu contestuali e inizio drag (che
+    // la leggono da `pointer_pos`), anche senza messaggi di movimento.
+    if let Some((window, position)) = pointer_track::take()
+        && state.main_window.is_none_or(|main| main == window)
+    {
+        state.pointer_pos = (position.x, position.y);
+    }
+    // I task in background (diff Git, ChkTeX, strumenti esterni) si
+    // raccolgono solo all'uscita dell'`update` più esterno: diversi
+    // gestori richiamano `update` annidato scartandone il `Task`.
+    state.update_depth += 1;
+    let task = update_wrapped(state, msg);
+    state.update_depth -= 1;
+    if state.update_depth == 0 {
+        pointer_track::set_tracking(pointer_followers_active(state));
+        Task::batch([task, state.take_background()])
+    } else {
+        task
+    }
+}
+
+fn update_wrapped(state: &mut State, msg: Msg) -> Task<Msg> {
     // Focus corrente: serve al gate qui sotto (le finestre staccate
     // ricevono i tasti ma non devono guidare la principale).
     match &msg {
@@ -3621,6 +3756,7 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
     let typed = matches!(msg, Msg::Editor(EditorMsg::Key(_)));
     find_dock::remember(state, &msg);
     float_remember(state, &msg);
+    preferences::remember(state, &msg);
     dock_drag_remember(state, &msg);
     incremental::remember(state, &msg);
     macros::record_find_msg(state, &msg);
@@ -6427,7 +6563,7 @@ fn open_selected_file(state: &mut State) -> Task<Msg> {
 
 fn file_properties(state: &mut State) {
     let Some(path) = active_path(state) else {
-        state.status = "Il documento non ha un percorso".to_string();
+        unsaved_document_properties(state);
         return;
     };
     let detected_encoding = state
@@ -6476,6 +6612,40 @@ fn file_properties(state: &mut State) {
             if missing { " (non trovato)" } else { "" }
         ),
     ));
+}
+
+/// Proprietà di un documento mai salvato: prima solo «Il documento non
+/// ha un percorso» nello status. Ora dichiara che è temporaneo e mostra
+/// ciò che è noto dal buffer (dimensione in memoria, conteggi, codifica
+/// e fine riga che userà il salvataggio).
+fn unsaved_document_properties(state: &mut State) {
+    let Some(tab) = state.active() else {
+        state.status = "Nessun documento attivo".to_string();
+        return;
+    };
+    let title = tab_title(state, tab);
+    let encoding = state.encodings.get(&tab).map_or_else(
+        || "UTF-8".to_string(),
+        |encoding| encoding.label().to_string(),
+    );
+    let Some(editor) = state.documents.get(&tab) else {
+        return;
+    };
+    let text = editor.text().to_string();
+    let (words, chars, lines) = textops::word_count(&text);
+    let size = text.len();
+    let eol = editor.line_ending_label();
+    let modified = if editor.is_modified() { "sì" } else { "no" };
+    state.info = Some((
+        format!("Proprietà: {title}"),
+        format!(
+            "Documento temporaneo: non ancora salvato, nessun file su disco.\n\
+             Nome: {title}\nDimensione in memoria: {size} byte\nModifiche non salvate: {modified}\n\
+             Righe: {lines}\nParole: {words}\nCaratteri: {chars}\nCodifica al salvataggio: {encoding}\n\
+             Fine riga: {eol}\n\nUsa «Salva con nome» per scriverlo su disco."
+        ),
+    ));
+    state.status = format!("Proprietà: {title} (documento temporaneo)");
 }
 
 fn clone_document(state: &mut State) {
@@ -6861,30 +7031,90 @@ fn run_auxiliary_tool(state: &mut State, tool: latex_tools::AuxTool) -> Task<Msg
     )
 }
 
-/// Esegue ChkTeX/lacheck/latexindent/tex-fmt scelto dalla palette.
+/// Esegue ChkTeX/lacheck/latexindent/tex-fmt scelto dalla palette, su un
+/// thread bloccante: l'esito arriva con `Msg::ExternalToolDone`.
 fn run_external_tool_action(state: &mut State, tool: &str) {
-    let Some(text) = state
-        .active_editor()
-        .map(|editor| editor.text().to_string())
-    else {
+    let Some(tab) = state.active() else {
         state.status = "Nessun documento attivo".to_string();
         return;
     };
-    match latex_tools::run_external_tool(tool, &text) {
+    let Some(editor) = state.documents.get(&tab) else {
+        state.status = "Nessun documento attivo".to_string();
+        return;
+    };
+    let text = editor.text().to_string();
+    let revision = editor.revision();
+    let tool = tool.to_string();
+    state.status = format!("{tool}: in esecuzione…");
+    state.background.push(Task::perform(
+        async move {
+            let (worker_tool, worker_text) = (tool.clone(), text);
+            let result = tokio::task::spawn_blocking(move || {
+                latex_tools::run_external_tool(&worker_tool, &worker_text)
+            })
+            .await
+            .unwrap_or_else(|error| Err(error.to_string()));
+            Box::new(ExternalToolDone {
+                tab,
+                revision,
+                tool,
+                result,
+            })
+        },
+        Msg::ExternalToolDone,
+    ));
+}
+
+/// Esito di uno strumento esterno lanciato dalla palette.
+#[derive(Debug, Clone)]
+pub(crate) struct ExternalToolDone {
+    tab: TabId,
+    revision: u64,
+    tool: String,
+    result: Result<latex_tools::ToolRun, String>,
+}
+
+fn external_tool_done(state: &mut State, done: ExternalToolDone) {
+    let ExternalToolDone {
+        tab,
+        revision,
+        tool,
+        result,
+    } = done;
+    match result {
         Ok(run) => {
             if let Some(formatted) = run.formatted {
-                if formatted != text {
+                // Il testo formattato sostituisce tutto il documento: solo
+                // se è ancora quello inviato allo strumento.
+                let unchanged = state.active() == Some(tab)
+                    && state
+                        .documents
+                        .get(&tab)
+                        .is_some_and(|editor| editor.revision() == revision);
+                if !unchanged {
+                    state.status = format!("{tool}: documento modificato nel frattempo");
+                    return;
+                }
+                let len = state
+                    .documents
+                    .get(&tab)
+                    .map_or(0, |editor| editor.text().len());
+                let same = state
+                    .documents
+                    .get(&tab)
+                    .is_some_and(|editor| editor.text() == formatted.as_str());
+                if same {
+                    state.status = format!("{tool}: nessuna modifica");
+                } else {
                     state.edit_with(|_, _| {
                         Some(textops::Edit {
                             start: 0,
-                            end: text.len(),
+                            end: len,
                             text: formatted.clone(),
                             selection: (0, 0),
                         })
                     });
                     state.status = format!("{tool}: documento formattato");
-                } else {
-                    state.status = format!("{tool}: nessuna modifica");
                 }
                 return;
             }
@@ -6893,17 +7123,18 @@ fn run_external_tool_action(state: &mut State, tool: &str) {
             } else {
                 run.output
             };
-            state.info = Some((tool.to_string(), body));
+            state.info = Some((tool.clone(), body));
             state.status = format!("{tool}: controllo completato");
         }
         Err(error) => {
-            state.info = Some((tool.to_string(), error));
+            state.info = Some((tool.clone(), error));
             state.status = format!("{tool}: errore");
         }
     }
 }
 
-/// Dopo il salvataggio, esegue ChkTeX se l'utente l'ha attivato.
+/// Dopo il salvataggio, esegue ChkTeX se l'utente l'ha attivato: su un
+/// thread bloccante, l'esito completa lo status con `Msg::ChktexSaved`.
 fn chktex_after_save(state: &mut State, path: &Path) {
     if !state.settings.chktex_on_save()
         || !path
@@ -6912,8 +7143,22 @@ fn chktex_after_save(state: &mut State, path: &Path) {
     {
         return;
     }
+    let path = path.to_path_buf();
+    state.background.push(Task::perform(
+        async move {
+            let source_path = path.clone();
+            let summary = tokio::task::spawn_blocking(move || chktex_summary(&source_path))
+                .await
+                .unwrap_or_else(|error| format!("ChkTeX non disponibile: {error}"));
+            (path, summary)
+        },
+        |(path, summary)| Msg::ChktexSaved(path, summary),
+    ));
+}
+
+fn chktex_summary(path: &Path) -> String {
     let source = fs::read_to_string(path).unwrap_or_default();
-    let summary = match latex_tools::run_external_tool("chktex", &source) {
+    match latex_tools::run_external_tool("chktex", &source) {
         Ok(run) if run.output.trim().is_empty() => "ChkTeX: nessun avviso".to_string(),
         Ok(run) => {
             let count = run
@@ -6924,8 +7169,7 @@ fn chktex_after_save(state: &mut State, path: &Path) {
             format!("ChkTeX: {count} avvisi")
         }
         Err(error) => format!("ChkTeX non disponibile: {error}"),
-    };
-    state.status = format!("Salvato {} — {summary}", path.display());
+    }
 }
 
 /// Elenco delle definizioni (`\label`) del progetto LaTeX: pannello

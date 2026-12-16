@@ -4,7 +4,7 @@
 //!
 //! 1. file vuoto → UTF-8;
 //! 2. BOM (UTF-8, UTF-16 LE/BE, UTF-32 LE/BE), se il resto decodifica;
-//! 3. UTF-16/UTF-32 senza BOM dal pattern dei NUL ([`detect_bomless_unicode`]);
+//! 3. UTF-16/UTF-32 senza BOM dal pattern dei NUL ([`crate::detect_bomless_unicode`]);
 //! 4. UTF-8 stretto (l'ASCII puro ricade qui);
 //! 5. `chardetng` per tutto il resto.
 //!
@@ -16,7 +16,10 @@
 
 use encoding_rs::{Encoding, GB18030, GBK, UTF_8, UTF_16BE, UTF_16LE, WINDOWS_1252};
 
-use crate::{LineEnding, decode_utf32, detect_bom, detect_bomless_unicode, detect_line_ending};
+use crate::{
+    LineEnding, decode_utf32, detect_bom, detect_bomless_unicode_text, detect_line_ending,
+    encoding_sample,
+};
 
 /// Byte-order mark trovato all'inizio del file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -212,16 +215,17 @@ pub fn decode_bytes(raw: &[u8]) -> Decoded {
         }
     }
 
-    if let Some(name) = detect_bomless_unicode(raw) {
+    // Il rilevamento ha già decodificato tutto il file in modo stretto
+    // (`String::from_utf16`/`char::from_u32` rifiutano surrogati spaiati
+    // come il decoder stretto di encoding_rs): il testo si riusa.
+    if let Some((name, text)) = detect_bomless_unicode_text(raw) {
         let charset = match name {
             "UTF-16-LE" => Charset::Rs(UTF_16LE),
             "UTF-16-BE" => Charset::Rs(UTF_16BE),
             "UTF-32-LE" => Charset::Utf32 { big_endian: false },
             _ => Charset::Utf32 { big_endian: true },
         };
-        if let Some(text) = charset.decode_strict(raw) {
-            return certain(charset.label(), None, Method::BomlessUnicode, text);
-        }
+        return certain(charset.label(), None, Method::BomlessUnicode, text);
     }
 
     if let Ok(text) = std::str::from_utf8(raw) {
@@ -236,6 +240,9 @@ pub fn decode_bytes(raw: &[u8]) -> Decoded {
     guess(raw)
 }
 
+/// Byte di righe non ASCII passati a `chardetng`.
+const GUESS_SAMPLE_BYTES: usize = 64 * 1024;
+
 /// Passo 5: `chardetng`, poi verifica di round-trip.
 fn guess(raw: &[u8]) -> Decoded {
     let mut detector = chardetng::EncodingDetector::new(chardetng::Iso2022JpDetection::Deny);
@@ -244,7 +251,10 @@ fn guess(raw: &[u8]) -> Decoded {
     // diventa windows-1252 (round-trip valido ma testo illeggibile, lo stesso
     // mojibake Latin-1 della 2.3.0); così invece resta Shift_JIS, il
     // round-trip fallisce e il file va in revisione.
-    detector.feed(raw, false);
+    // Solo le righe con byte non ASCII (fino a 64 KiB): sono le uniche
+    // che informano il detector, e su file grandi il feed dell'intero
+    // contenuto era il costo dominante dell'apertura.
+    detector.feed(&encoding_sample(raw, GUESS_SAMPLE_BYTES), false);
     // UTF-8 è già escluso dal passo 4.
     let guessed = detector.guess(None, chardetng::Utf8Detection::Deny);
 

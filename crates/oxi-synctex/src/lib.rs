@@ -18,7 +18,10 @@ pub use index::{PdfSpot, SyncIndex};
 /// Ultimo indice letto, valido finché il file synctex non cambia
 /// (percorso, data di modifica, dimensione).
 type CachedIndex = (PathBuf, Option<SystemTime>, u64, Arc<SyncIndex>);
-static INDEX_CACHE: Mutex<Option<CachedIndex>> = Mutex::new(None);
+/// Più voci: con più PDF aperti (progetti, anteprime) una voce sola
+/// faceva riparsare il synctex a ogni cambio di documento.
+static INDEX_CACHE: Mutex<Vec<CachedIndex>> = Mutex::new(Vec::new());
+const INDEX_CACHE_ENTRIES: usize = 4;
 
 const TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -76,18 +79,26 @@ impl SyncTex {
         let path = self.synctex_file()?;
         let metadata = std::fs::metadata(&path).ok()?;
         let (modified, len) = (metadata.modified().ok(), metadata.len());
+        let cached = INDEX_CACHE
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .iter()
+            .find(|(cached, cached_modified, cached_len, _)| {
+                *cached == path && *cached_modified == modified && *cached_len == len
+            })
+            .map(|(_, _, _, index)| Arc::clone(index));
+        if let Some(index) = cached {
+            return Some(index);
+        }
+        // Parse senza il lock: prima un salto su un altro PDF (o sul
+        // thread UI) aspettava la fine del parse in corso.
+        let index = Arc::new(SyncIndex::load(&path).ok()?);
         let mut cache = INDEX_CACHE
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Some((cached, cached_modified, cached_len, index)) = cache.as_ref()
-            && *cached == path
-            && *cached_modified == modified
-            && *cached_len == len
-        {
-            return Some(Arc::clone(index));
-        }
-        let index = Arc::new(SyncIndex::load(&path).ok()?);
-        *cache = Some((path, modified, len, Arc::clone(&index)));
+        cache.retain(|(cached, ..)| *cached != path);
+        cache.insert(0, (path, modified, len, Arc::clone(&index)));
+        cache.truncate(INDEX_CACHE_ENTRIES);
         Some(index)
     }
 

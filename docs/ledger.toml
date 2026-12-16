@@ -28,7 +28,7 @@ area = "build"
 source = ["README.md"]
 crate = "oxi-build"
 state = "cut"
-tests = ["crates/oxi-build/src/lib.rs", "crates/oxi-build/src/aux.rs", "crates/oxi-build/src/diagnostics.rs"]
+tests = ["crates/oxi-build/src/lib.rs", "crates/oxi-build/src/aux_files.rs", "crates/oxi-build/src/diagnostics.rs"]
 
 [[feature]]
 id = "ui.editor"
@@ -56,9 +56,9 @@ title = "Vista a viewport per file di testo grandi"
 area = "ui"
 source = ["crates/oxi-desktop/src/main.rs"]
 crate = "oxi-editor-view"
-state = "done"
+state = "cut"
 tests = ["crates/oxi-editor-view/src/tests.rs"]
-notes = "mmap + indice righe sparso, rendering delle sole righe visibili dentro scrollable con spacer: 100k righe e 4 GB senza caricare il file. Sola lettura, UTF-8 lossy, niente editing/highlight (U5/U6). Sopra 2 MB oxi-desktop usa questo componente; sotto resta text_editor."
+notes = "Spike superato: OxiPad usa il widget canvas di oxi-editor (mmap via oxi-text) anche per i file grandi; nessun crate dipende da oxi-editor-view. Escluso dal workspace il 2026-12-16 (Cargo.toml `exclude`), sorgenti conservati."
 
 [[feature]]
 id = "ui.model"
@@ -215,7 +215,7 @@ area = "build"
 source = []
 crate = "oxi-build"
 state = "done"
-tests = ["crates/oxi-build/src/lib.rs", "crates/oxi-build/src/aux.rs", "crates/oxi-build/src/diagnostics.rs"]
+tests = ["crates/oxi-build/src/lib.rs", "crates/oxi-build/src/aux_files.rs", "crates/oxi-build/src/diagnostics.rs"]
 
 [[feature]]
 id = "build.variables"
@@ -224,7 +224,7 @@ area = "build"
 source = []
 crate = "oxi-build"
 state = "done"
-tests = ["crates/oxi-build/src/lib.rs", "crates/oxi-build/src/aux.rs", "crates/oxi-build/src/diagnostics.rs"]
+tests = ["crates/oxi-build/src/lib.rs", "crates/oxi-build/src/aux_files.rs", "crates/oxi-build/src/diagnostics.rs"]
 
 [[feature]]
 id = "build.diagnostics"
@@ -233,7 +233,7 @@ area = "build"
 source = []
 crate = "oxi-build"
 state = "done"
-tests = ["crates/oxi-build/src/lib.rs", "crates/oxi-build/src/aux.rs", "crates/oxi-build/src/diagnostics.rs"]
+tests = ["crates/oxi-build/src/lib.rs", "crates/oxi-build/src/aux_files.rs", "crates/oxi-build/src/diagnostics.rs"]
 notes = "Kernel Rust in oxi-build::diagnostics, cablato con fallback; il sorgente reale e latex_external_tools.py, non diagnostics.py."
 
 [[feature]]

@@ -34,8 +34,19 @@ pub(crate) fn doc_tab(
             .to_string(),
     };
     let title_el: Element<'static, Msg> = iced::widget::tooltip(
+        // Nome file leggibile a colpo d'occhio: più grande del resto
+        // del chrome e marcato (bold sulla scheda attiva, semibold sulle
+        // altre, che restano anche attenuate di colore).
         text(label)
-            .size(13)
+            .size(14)
+            .font(iced::Font {
+                weight: if active {
+                    iced::font::Weight::Bold
+                } else {
+                    iced::font::Weight::Semibold
+                },
+                ..Default::default()
+            })
             .color(if active { c.text } else { c.text_dim }),
         menu_view::tooltip_box(&tab_tip, c.panel_alt, c.border, c.text),
         iced::widget::tooltip::Position::Bottom,

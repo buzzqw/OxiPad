@@ -7,9 +7,7 @@ members = [
   "crates/oxi-cwl",
   "crates/oxi-desktop",
   "crates/oxi-ai",
-  "crates/oxi-ai",
   "crates/oxi-editor",
-  "crates/oxi-editor-view",
   "crates/oxi-encoding",
   "crates/oxi-fuzzy",
   "crates/oxi-http",
@@ -30,11 +28,14 @@ members = [
   "crates/oxi-spreadsheet",
   "crates/oxi-syntax",
   "crates/oxi-synctex",
-  "crates/oxi-syntect",
   "crates/oxi-text",
   "crates/oxi-ui-model",
 ]
-# oxi-desktop (iced) e oxi-editor-view restano fuori dalla build di default:
+# Spike non cablati nell'app, fuori dal workspace (ogni build `--workspace`
+# li compilava; `syntect` portava un secondo `fancy-regex`). I sorgenti
+# restano per riferimento: per riprenderli, rimetterli in `members`.
+exclude = ["crates/oxi-editor-view", "crates/oxi-syntect"]
+# oxi-desktop (iced) resta fuori dalla build di default:
 # la CI dei kernel e la build normale non pagano iced. Si compilano con
 # `-p oxi-desktop` / `-p oxi-editor-view`.
 default-members = [
@@ -82,6 +83,9 @@ debug = 0
 [profile.release]
 lto = true
 codegen-units = 1
+# Solo dimensione del binario. Niente `panic = "abort"`: oxi-pdf usa
+# `catch_unwind` per isolare i panic di lopdf/hayro.
+strip = "symbols"
 
 # Build ottimizzata per l'uso quotidiano e per install.sh: stessa
 # ottimizzazione della release (opt-level 3) ma senza LTO completa, con

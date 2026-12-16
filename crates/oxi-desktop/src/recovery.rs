@@ -52,14 +52,46 @@ pub(crate) fn pending() -> Option<Vec<UnsavedContent>> {
     (!workspace.unsaved.is_empty()).then_some(workspace.unsaved)
 }
 
+/// Ordine delle operazioni sul file di ripristino: le scritture del
+/// tick girano su un thread, e una scrittura vecchia non deve
+/// sovrascrivere una più recente né ricreare il file dopo `clear`.
+static NEXT_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// Ultima operazione applicata per file (i test paralleli hanno ognuno
+/// la propria home).
+static APPLIED_SEQ: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<PathBuf, u64>>> =
+    std::sync::LazyLock::new(Default::default);
+
+fn next_seq() -> u64 {
+    NEXT_SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1
+}
+
+/// Esegue `operation` su `target` solo se `seq` è più recente
+/// dell'ultima operazione applicata a quel file.
+fn apply_in_order(target: &Path, seq: u64, operation: impl FnOnce()) {
+    let mut applied = APPLIED_SEQ
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let last = applied.entry(target.to_path_buf()).or_insert(0);
+    if seq > *last {
+        operation();
+        *last = seq;
+    }
+}
+
 /// Uscita regolare: niente da ripristinare al prossimo avvio.
 pub(crate) fn clear() {
-    let _ = fs::remove_file(path());
+    let target = path();
+    apply_in_order(&target, next_seq(), || {
+        let _ = fs::remove_file(&target);
+    });
 }
 
 /// L'utente ha rifiutato il ripristino: il file resta come copia.
 pub(crate) fn set_aside() {
-    let _ = fs::rename(path(), previous_path());
+    let target = path();
+    apply_in_order(&target, next_seq(), || {
+        let _ = fs::rename(&target, previous_path());
+    });
 }
 
 /// Impronta dei buffer non salvati: cambia a ogni modifica, apertura o
@@ -112,26 +144,56 @@ pub(crate) fn tick(state: &mut State) {
     if state.recovery_fingerprint == Some(print) {
         return;
     }
-    write_now(state);
+    // Serializzazione JSON e `sync_all` fuori dal thread UI: prima
+    // ogni 30 s di modifiche costavano un fsync sincrono.
+    write_in_background(state);
     state.recovery_fingerprint = Some(print);
     state.last_recovery_write = Some(Instant::now());
 }
 
 /// Scrive subito lo stato dei buffer non salvati (o cancella il file se
 /// non ce ne sono).
+#[cfg(test)]
 pub(crate) fn write_now(state: &State) {
+    if let Some((seq, target, workspace)) = prepare(state) {
+        apply_in_order(&target, seq, || {
+            let _ = write_atomic(&target, &workspace.to_json());
+        });
+    }
+}
+
+/// Come [`write_now`], ma serializza e scrive su un thread.
+fn write_in_background(state: &State) {
+    let Some((seq, target, workspace)) = prepare(state) else {
+        return;
+    };
+    let spawned = std::thread::Builder::new()
+        .name("oxipad-recovery".to_string())
+        .spawn(move || {
+            apply_in_order(&target, seq, || {
+                let _ = write_atomic(&target, &workspace.to_json());
+            });
+        });
+    // Thread non avviabile (risorse esaurite): questa copia salta; la
+    // prossima modifica cambia l'impronta e il tick ci riprova.
+    drop(spawned);
+}
+
+/// Copia dei buffer da salvare (sul thread UI) con il suo numero
+/// d'ordine; `None` se non c'è nulla da salvare (file cancellato).
+fn prepare(state: &State) -> Option<(u64, PathBuf, Workspace)> {
     let mut unsaved = state.unsaved_contents(true);
     // Un «Senza nome» vuoto non è un dato da recuperare.
     unsaved.retain(|buffer| buffer.path.is_some() || !buffer.content.is_empty());
     if unsaved.is_empty() {
         clear();
-        return;
+        return None;
     }
     let workspace = Workspace {
         unsaved,
         ..Workspace::new()
     };
-    let _ = write_atomic(&path(), &workspace.to_json());
+    Some((next_seq(), path(), workspace))
 }
 
 /// «Ripristina»: i buffer non salvati riletti dalla sessione all'avvio

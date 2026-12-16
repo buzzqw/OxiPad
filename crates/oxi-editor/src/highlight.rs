@@ -297,6 +297,12 @@ struct Window {
 struct CodeState {
     lexer: std::sync::Arc<Lexer>,
     window: Option<Window>,
+    /// Righe vuote dentro la finestra, `(inizio, fine contenuto)` in
+    /// ordine: punti in cui il lexer riparte da `root` (la stessa
+    /// assunzione di `code_window_start`). Una modifica tronca la
+    /// finestra all'ultimo punto prima dell'edit; scorrendo la si
+    /// prolunga da lì invece di ritokenizzare tutto il contesto.
+    resumes: Vec<(usize, usize)>,
 }
 
 /// Stato di evidenziazione di un documento. Economico da svuotare: gli
@@ -385,6 +391,7 @@ impl Highlighter {
                         self.code = Some(CodeState {
                             lexer,
                             window: None,
+                            resumes: Vec::new(),
                         })
                     }
                     Err(_) => self.mode = HighlightMode::Plain,
@@ -416,6 +423,7 @@ impl Highlighter {
         }
         if let Some(code) = &mut self.code {
             code.window = None;
+            code.resumes.clear();
         }
     }
 
@@ -433,6 +441,12 @@ impl Highlighter {
         }
         if self.mode == HighlightMode::Typst {
             self.typst_dirty = true;
+            return;
+        }
+        if matches!(self.mode, HighlightMode::Code(_)) {
+            if let Some(code) = &mut self.code {
+                code.invalidate_from(offset);
+            }
             return;
         }
         if self.mode != HighlightMode::Latex {
@@ -654,24 +668,122 @@ impl Highlighter {
         let Some(code) = &mut self.code else {
             return vec![Vec::new(); last - first + 1];
         };
-        let reusable = code
-            .window
-            .as_ref()
-            .is_some_and(|window| window.start == start && window.end == end);
-        if !reusable {
-            let source = &text[start..end];
-            let styles = style_bytes(source, source.len(), &code.lexer);
-            code.window = Some(Window {
-                start,
-                end,
-                styles,
-                bracket_stack: Vec::new(),
-            });
-        }
+        code.ensure(text, line_starts, start, end, last + 1 - first);
         let window = code.window.as_ref().expect("finestra appena calcolata");
         spans_for_lines(text, line_starts, first, last, window, |id| {
             CodeStyle::from_id(id).map_or(HighlightClass::Default, HighlightClass::from_code)
         })
+    }
+}
+
+/// Oltre questa dimensione la finestra non si prolunga più: si ricalcola
+/// dal contesto della vista (memoria limitata scorrendo file enormi).
+const CODE_WINDOW_MAX: usize = 4 * CODE_CONTEXT_BYTES;
+
+impl CodeState {
+    /// Garantisce stili validi per `start..end`. Prima: ogni modifica
+    /// buttava la finestra e anche uno scroll di una riga (finestra
+    /// diversa) ritokenizzava fino a 400 righe / 64 KiB di contesto.
+    fn ensure(
+        &mut self,
+        text: &str,
+        line_starts: &[usize],
+        start: usize,
+        end: usize,
+        viewport_lines: usize,
+    ) {
+        if self
+            .window
+            .as_ref()
+            .is_some_and(|window| window.start <= start && window.end >= end)
+        {
+            return;
+        }
+        // Una schermata in più a valle: lo scroll successivo è già pronto.
+        let last_line = line_starts.partition_point(|&line| line < end);
+        let ahead = line_starts
+            .get(last_line + viewport_lines)
+            .copied()
+            .unwrap_or(text.len());
+        let target = if ahead.saturating_sub(end) > CODE_CONTEXT_BYTES {
+            end
+        } else {
+            ahead
+        };
+        // Prolungamento: la finestra parte prima della vista e ha un punto
+        // di ripresa nel tratto richiesto (costa meno del ricalcolo).
+        let resume = self.window.as_ref().and_then(|window| {
+            if window.start > start || window.end >= target || window.styles.len() > CODE_WINDOW_MAX
+            {
+                return None;
+            }
+            let (point, _) = *self.resumes.last()?;
+            (point >= start && point <= window.end).then_some(point)
+        });
+        let from = match (resume, self.window.as_mut()) {
+            (Some(point), Some(window)) => {
+                window.styles.truncate(point - window.start);
+                point
+            }
+            _ => {
+                self.window = Some(Window {
+                    start,
+                    end: start,
+                    styles: Vec::new(),
+                    bracket_stack: Vec::new(),
+                });
+                self.resumes.clear();
+                start
+            }
+        };
+        let source = &text[from..target];
+        let styles = style_bytes(source, source.len(), &self.lexer);
+        let window = self.window.as_mut().expect("finestra presente");
+        window.styles.extend_from_slice(&styles);
+        window.end = target;
+        // Punti di ripresa nel tratto appena calcolato (`from` incluso solo
+        // se è già l'ultimo noto: resta in elenco una volta sola).
+        self.resumes.retain(|&(point, _)| point < from);
+        let mut line = line_starts.partition_point(|&line| line < from);
+        while line < line_starts.len() && line_starts[line] < target {
+            let line_start = line_starts[line];
+            let content_end = line_content_end(text, line_starts, line);
+            if text[line_start..content_end].trim().is_empty() {
+                self.resumes.push((line_start, content_end));
+            }
+            line += 1;
+        }
+    }
+
+    /// Il testo è cambiato da `offset`: gli stili prima dell'ultima riga
+    /// vuota intatta restano validi (il lexer vi riparte da `root`).
+    fn invalidate_from(&mut self, offset: usize) {
+        let Some(window) = &mut self.window else {
+            return;
+        };
+        if offset > window.end {
+            // Modifica a valle della finestra: niente da rifare.
+            return;
+        }
+        let keep = if offset > window.start {
+            self.resumes
+                .iter()
+                .rposition(|&(_, content_end)| content_end < offset)
+        } else {
+            None
+        };
+        match keep {
+            Some(index) => {
+                let point = self.resumes[index].0;
+                self.resumes.truncate(index + 1);
+                window.styles.truncate(point - window.start);
+                window.end = point;
+            }
+            None => {
+                self.window = None;
+                self.resumes.clear();
+            }
+        }
     }
 }
 
@@ -1754,6 +1866,62 @@ mod tests {
         editor.insert("// ");
         let after = editor.highlight_lines(0, 0);
         assert_eq!(after[0][0].class, HighlightClass::CommentLine);
+    }
+
+    /// Finestra Code incrementale: dopo modifiche sparse (prima, dentro e
+    /// dopo la vista) e scroll di una riga, gli stili coincidono con quelli
+    /// di un editor ricostruito da zero sullo stesso testo.
+    #[test]
+    fn code_incremental_window_matches_a_fresh_editor() {
+        let rust = || HighlightMode::Code(languages::by_alias("rust").unwrap());
+        let mut text = String::new();
+        for block in 0..40 {
+            text.push_str(&format!("/* blocco {block}\n   commento */\n"));
+            for i in 0..6 {
+                text.push_str(&format!("let v_{block}_{i} = \"s{i}\"; // n\n"));
+            }
+            text.push('\n');
+        }
+        let mut editor = Editor::from_text(&text);
+        editor.set_highlight_mode(rust());
+        let classes = |editor: &Editor, first: u64, last: u64| -> Vec<Vec<HighlightClass>> {
+            editor
+                .highlight_lines(first, last)
+                .iter()
+                .zip(first..=last)
+                .map(|(spans, line)| expand(editor.line_text(line), spans))
+                .collect()
+        };
+        let fresh = |editor: &Editor, first: u64, last: u64| {
+            let mut other = Editor::from_text(editor.text());
+            other.set_highlight_mode(rust());
+            classes(&other, first, last)
+        };
+        let mut first = 100u64;
+        for step in 0..12u64 {
+            let last = (first + 30).min(editor.line_count() - 1);
+            assert_eq!(
+                classes(&editor, first, last),
+                fresh(&editor, first, last),
+                "passo {step}"
+            );
+            // Scroll di una riga: finestra prolungata, non ricalcolata.
+            first += 1;
+            let last = (first + 30).min(editor.line_count() - 1);
+            assert_eq!(
+                classes(&editor, first, last),
+                fresh(&editor, first, last),
+                "scroll {step}"
+            );
+            // Modifiche che non attraversano righe vuote (l'assunzione
+            // `root` vale per entrambi): prima, dentro, dopo la vista.
+            let line =
+                [first + 5, first.saturating_sub(40), first + 200, first + 29][step as usize % 4];
+            let line = line.min(editor.line_count() - 1);
+            let at = editor.offset_for(line, 0);
+            editor.set_selection(crate::Selection::caret(at));
+            editor.insert(["/* c */ ", "\"a\" ", "x", "// "][step as usize % 4]);
+        }
     }
 
     /// Dopo un edit LaTeX gli stili devono coincidere con quelli di un editor

@@ -301,6 +301,9 @@ impl Walker {
                     Err(_) => {}
                 }
             }
+            // Al contrario: `next_file` estrae dalla coda con `pop` (prima
+            // `remove(0)`, O(n) per file e O(n²) su una cartella grande).
+            files.reverse();
             self.pending = files;
             // Depth-first in read order: os.walk visits the first subdirectory
             // (and its whole subtree) before the second.
@@ -313,11 +316,7 @@ impl Walker {
     /// The next matching file, or `None` when the tree is exhausted.
     pub fn next_file(&mut self) -> Option<PathBuf> {
         self.fill();
-        if self.pending.is_empty() {
-            None
-        } else {
-            Some(self.pending.remove(0))
-        }
+        self.pending.pop()
     }
 }
 

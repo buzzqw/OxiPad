@@ -251,12 +251,16 @@ impl SyncIndex {
     /// altrimenti stesso nome se unico.
     fn tag_for(&self, source: &Path) -> Option<u32> {
         let wanted = normalize(source);
+        // Prima il confronto puro su tutti gli input; `canonicalize` (una
+        // syscall per input) solo se nessuno coincide.
+        if let Some((tag, _)) = self.inputs.iter().find(|(_, input)| **input == wanted) {
+            return Some(*tag);
+        }
         let canonical = std::fs::canonicalize(source).ok();
         if let Some((tag, _)) = self.inputs.iter().find(|(_, input)| {
-            **input == wanted
-                || canonical.as_ref().is_some_and(|canonical| {
-                    std::fs::canonicalize(input).ok().as_ref() == Some(canonical)
-                })
+            canonical.as_ref().is_some_and(|canonical| {
+                std::fs::canonicalize(input).ok().as_ref() == Some(canonical)
+            })
         }) {
             return Some(*tag);
         }

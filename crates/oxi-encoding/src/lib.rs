@@ -84,6 +84,13 @@ fn decode_utf16(data: &[u8], big_endian: bool) -> Option<String> {
 /// must be very regular and the decoding mostly textual, so binaries are not
 /// mistaken for text.
 pub fn detect_bomless_unicode(raw: &[u8]) -> Option<&'static str> {
+    detect_bomless_unicode_text(raw).map(|(name, _)| name)
+}
+
+/// Come [`detect_bomless_unicode`], restituendo anche il testo già
+/// decodificato (la verifica decodifica tutto il file: `decode_bytes`
+/// prima lo decodificava una seconda volta).
+pub(crate) fn detect_bomless_unicode_text(raw: &[u8]) -> Option<(&'static str, String)> {
     let sample = &raw[..raw.len().min(8192)];
     if sample.len() < 4 || !sample.contains(&0) {
         return None;
@@ -137,15 +144,19 @@ pub fn detect_bomless_unicode(raw: &[u8]) -> Option<&'static str> {
         if text.is_empty() {
             continue;
         }
-        let sample_text: Vec<char> = text.chars().take(4096).collect();
-        let printable = sample_text.iter().filter(|&&c| is_printable(c)).count();
-        if printable as f64 / sample_text.len() as f64 >= 0.85 {
-            return Some(match candidate {
+        let (mut total, mut printable) = (0usize, 0usize);
+        for c in text.chars().take(4096) {
+            total += 1;
+            printable += usize::from(is_printable(c));
+        }
+        if printable as f64 / total as f64 >= 0.85 {
+            let name = match candidate {
                 "utf-32-le" => "UTF-32-LE",
                 "utf-32-be" => "UTF-32-BE",
                 "utf-16-le" => "UTF-16-LE",
                 _ => "UTF-16-BE",
-            });
+            };
+            return Some((name, text));
         }
     }
     None

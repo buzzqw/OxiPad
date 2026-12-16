@@ -58,6 +58,14 @@ const YAML_UI_PL: &str = include_str!("../../../assets/i18n/ui.pl.yaml");
 const YAML_UI_RU: &str = include_str!("../../../assets/i18n/ui.ru.yaml");
 const YAML_UI_ZH: &str = include_str!("../../../assets/i18n/ui.zh.yaml");
 const YAML_UI_HI: &str = include_str!("../../../assets/i18n/ui.hi.yaml");
+/// Visualizzazione italiana delle etichette sorgente rimaste in inglese
+/// (non è una tabella di traduzione: le chiavi non sono testi italiani).
+const YAML_UI_IT: &str = include_str!("../../../assets/i18n/ui.it.yaml");
+
+fn italian_display() -> &'static HashMap<String, String> {
+    static MAP: OnceLock<HashMap<String, String>> = OnceLock::new();
+    MAP.get_or_init(|| ui_pairs(Some(YAML_UI_IT)).into_iter().collect())
+}
 
 /// Tabelle dell'interfaccia OxiPad (testo italiano → traduzione).
 const UI_TABLES: [(&str, &str); 8] = [
@@ -415,6 +423,7 @@ impl UiLang {
         //    Poi la tabella OxiPad della lingua e, per i testi che
         //    mancano ancora (lingue senza tabella propria), l'inglese.
         if lang == "it" {
+            pairs.extend(ui_pairs(Some(YAML_UI_IT)));
             return Self::from_pairs(pairs);
         }
         let upstream = interface_pairs(lang);
@@ -603,7 +612,9 @@ pub fn set_language(lang: &str) {
         if current.0 == lang {
             return;
         }
-        let tables = (lang != "it" && supported(lang)).then(|| {
+        // Anche l'italiano ha una tabella (minima): le poche etichette
+        // sorgente rimaste in inglese (`ui.it.yaml`).
+        let tables = supported(lang).then(|| {
             ui_cache()
                 .lock()
                 .unwrap()
@@ -634,6 +645,10 @@ pub fn tr<'a>(text: impl Into<Cow<'a, str>>) -> Cow<'a, str> {
         };
         if let Some(found) = tables.exact.get(text.as_ref()) {
             return Cow::Borrowed(*found);
+        }
+        // Tabella senza modelli (italiano): niente memo né ricerca.
+        if tables.templates.is_empty() {
+            return text;
         }
         MEMO.with(|memo| {
             if let Some(known) = memo.borrow().get(text.as_ref()) {
@@ -707,6 +722,13 @@ fn translate_entries(items: &mut [Entry], map: &HashMap<String, String>) {
 /// `it` è identità (nessun lavoro).
 pub fn translate_menus(menus: &mut [Menu], lang: &str) {
     if lang == "it" {
+        let map = italian_display();
+        for menu in menus {
+            if let Some(translated) = map.get(menu.title.as_str()) {
+                menu.title.clone_from(translated);
+            }
+            translate_entries(&mut menu.items, map);
+        }
         return;
     }
     let Some(map) = label_map(lang) else {

@@ -219,12 +219,19 @@ impl State {
             language_auto: HashMap::new(),
             settings,
             settings_open: false,
+            prefs_offset: (0.0, 0.0),
+            prefs_drag: None,
             settings_tab: 0,
             fl_preset: None,
             toolbar_dialog: None,
             focus_mode,
             git_cache: HashMap::new(),
             git_last_run: None,
+            git_request: None,
+            git_inflight: None,
+            git_sync: cfg!(test),
+            background: Vec::new(),
+            update_depth: 0,
             docks_last: 0,
             panels,
             split: None,
@@ -418,6 +425,8 @@ impl State {
             ai_endpoint: String::new(),
             ai_model: String::new(),
             ai_key_draft: String::new(),
+            ai_models: Vec::new(),
+            ai_models_status: String::new(),
             th_editor_open: false,
             th_name: String::new(),
             th_fields: vec![String::new(); 6],
@@ -750,6 +759,34 @@ impl State {
             &mut entries,
         );
         self.file_browser_entries = entries;
+    }
+
+    /// Come [`Self::refresh_file_browser`], ma la lettura del disco
+    /// avviene su un worker; l'esito arriva con `Msg::FileBrowserScanned`.
+    pub(crate) fn scan_file_browser(&self) -> Task<Msg> {
+        let root = self.file_browser_root.clone();
+        let expanded = self.expanded_dirs.clone();
+        let descending = self.file_browser_descending;
+        Task::perform(
+            async move {
+                tokio::task::spawn_blocking(move || {
+                    let mut entries = Vec::new();
+                    collect_browser_entries(&root, 0, &expanded, descending, &mut entries);
+                    FileBrowserScan {
+                        root,
+                        expanded,
+                        descending,
+                        entries,
+                    }
+                })
+                .await
+                .ok()
+            },
+            |scan| match scan {
+                Some(scan) => Msg::FileBrowserScanned(Box::new(scan)),
+                None => Msg::Nothing,
+            },
+        )
     }
 
     pub(crate) fn load_external_plugins(&mut self) {

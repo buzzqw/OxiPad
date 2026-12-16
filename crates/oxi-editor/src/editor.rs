@@ -13,7 +13,6 @@ use std::sync::Arc;
 use oxi_text::{BufferError, ByteOffset, Edit, TextBuffer};
 
 use crate::highlight::{HighlightClass, HighlightMode, HighlightSpan, Highlighter, StyledRun};
-#[cfg(feature = "highlight")]
 use crate::line_index::LineIndex;
 
 /// Righe del viewport prima che il widget misuri lo spazio reale.
@@ -2082,13 +2081,17 @@ impl Editor {
                 // Invariante attesa: cache parallela a `line_starts`,
                 // prefissi allineati e righe fuori intervallo valide
                 // (non vuote). Se salta, si ricade sul ricalcolo pieno.
+                // Prima si verificavano tutte le righe fuori intervallo
+                // (O(righe) a ogni tasto): l'invariante la mantiene
+                // `splice_wrap_for_edit`, qui bastano le lunghezze e le
+                // righe confinanti con il segmento sporco.
                 let valid = first <= last && {
                     let rows = self.wrap_rows.borrow();
                     let prefix = self.wrap_prefix.borrow();
                     rows.len() == line_count
                         && prefix.len() == line_count + 1
-                        && rows[..first].iter().all(|starts| !starts.is_empty())
-                        && rows[last + 1..].iter().all(|starts| !starts.is_empty())
+                        && (first == 0 || !rows[first - 1].is_empty())
+                        && rows.get(last + 1).is_none_or(|starts| !starts.is_empty())
                 };
                 if !valid {
                     self.rebuild_wrap_all(width);
@@ -2209,10 +2212,18 @@ impl Editor {
     /// Colonne di inizio delle righe visuali di una riga logica.
     fn word_wrap_starts(&self, line: usize, width: usize) -> Vec<usize> {
         let mut starts = vec![0];
+        // Ogni carattere tranne il tab avanza di una colonna e occupa
+        // almeno un byte: una riga senza tab con al più `width` byte
+        // sta in una riga visuale. Evita il ciclo per carattere sulla
+        // gran parte delle righe quando un resize ricalcola tutto il wrap.
+        let text = self.line_text(line as u64);
+        if text.len() <= width && memchr::memchr(b'\t', text.as_bytes()).is_none() {
+            return starts;
+        }
         let mut column = 0_usize;
         let mut row_start = 0_usize;
         let mut last_space: Option<usize> = None;
-        for c in self.line_text(line as u64).chars() {
+        for c in text.chars() {
             let next = self.advance(column, c);
             if c == ' ' || c == '\t' {
                 last_space = Some(next);
@@ -5103,9 +5114,14 @@ impl Editor {
     fn display_column(&self, line: usize, byte: usize) -> usize {
         let start = self.line_starts.get(line);
         let byte = byte.clamp(start, self.line_end(line));
-        self.slice(start, byte)
-            .chars()
-            .fold(0, |column, c| self.advance(column, c))
+        let text = self.slice(start, byte);
+        // Senza tab la colonna è il numero di caratteri: `chars().count()`
+        // conta a blocchi invece di piegare carattere per carattere (la
+        // funzione gira per ogni riga visibile a ogni frame).
+        if memchr::memchr(b'\t', text.as_bytes()).is_none() {
+            return text.chars().count();
+        }
+        text.chars().fold(0, |column, c| self.advance(column, c))
     }
 
     /// Byte più vicino alla colonna `column` dentro una riga visuale.
@@ -5303,7 +5319,14 @@ impl Editor {
         right: usize,
         spans: &[HighlightSpan],
     ) -> Vec<StyledRun> {
-        let mut pieces: Vec<(usize, HighlightClass, String)> = Vec::new();
+        // Un solo passaggio: i caratteri si accodano direttamente al run
+        // corrente. Prima: una `String` per carattere visibile e, a ogni
+        // fusione, `chars().count()` dell'intero run (O(run²) per riga).
+        // `merge_at` è la colonna a cui il run corrente accetta il carattere
+        // successivo: colonna iniziale + caratteri emessi (come prima, un
+        // carattere largo interrompe il run).
+        let mut runs: Vec<StyledRun> = Vec::new();
+        let mut merge_at = usize::MAX;
         let mut column = 0usize;
         let mut span_index = 0usize;
         for (index, c) in self.line_text(line).char_indices() {
@@ -5318,42 +5341,41 @@ impl Editor {
                     .map_or(HighlightClass::Default, |span| span.class);
                 let start = column.max(left);
                 let end = next.min(right);
-                let text = if c == '\t' {
+                let same_run =
+                    merge_at == start && runs.last().is_some_and(|last| last.class == class);
+                if !same_run {
+                    runs.push(StyledRun {
+                        column: start as u64,
+                        text: String::new(),
+                        class,
+                    });
+                    merge_at = start;
+                }
+                let text = &mut runs.last_mut().expect("run appena inserito").text;
+                let emitted = if c == '\t' {
+                    let width = end - start;
                     if self.show_whitespace && column >= left {
-                        let mut marker = String::from("→");
-                        marker.push_str(&" ".repeat(end - start - 1));
-                        marker
+                        text.push('→');
+                        text.extend(std::iter::repeat_n(' ', width - 1));
                     } else {
-                        " ".repeat(end - start)
+                        text.extend(std::iter::repeat_n(' ', width));
                     }
-                } else if c == ' ' && self.show_whitespace {
-                    "·".to_string()
-                } else if c.is_control() {
-                    "\u{FFFD}".to_string()
+                    width
                 } else {
-                    c.to_string()
+                    text.push(if c == ' ' && self.show_whitespace {
+                        '·'
+                    } else if c.is_control() {
+                        '\u{FFFD}'
+                    } else {
+                        c
+                    });
+                    1
                 };
-                pieces.push((start, class, text));
+                merge_at += emitted;
             }
             column = next;
             if column >= right {
                 break;
-            }
-        }
-
-        let mut runs: Vec<StyledRun> = Vec::new();
-        for (start, class, text) in pieces {
-            if let Some(last) = runs.last_mut()
-                && last.class == class
-                && last.column + last.text.chars().count() as u64 == start as u64
-            {
-                last.text.push_str(&text);
-            } else {
-                runs.push(StyledRun {
-                    column: start as u64,
-                    text,
-                    class,
-                });
             }
         }
         runs

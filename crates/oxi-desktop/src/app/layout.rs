@@ -180,42 +180,56 @@ pub(crate) fn view_inner(state: &State) -> Element<'_, Msg> {
     let lang = i18n::effective_language(&state.settings);
     let tip = i18n::translate_key(&lang, "oxipad.tooltip.splitter_resize");
     let splitter_chrome = chrome(state);
-    let splitter_docks = vertical_splitter(
-        Msg::StartResizeDocks,
-        Msg::ResetPanelSize(ResizeKind::Docks),
-        tip.clone(),
-        splitter_chrome,
-    );
-    let splitter_left = vertical_splitter(
-        Msg::StartResizeLeft,
-        Msg::ResetPanelSize(ResizeKind::Left),
-        tip.clone(),
-        splitter_chrome,
-    );
-    let splitter_bottom = horizontal_splitter(
-        Msg::StartResizeBottom,
-        Msg::ResetPanelSize(ResizeKind::Bottom),
-        tip.clone(),
-        splitter_chrome,
-    );
-    let splitter_right = vertical_splitter(
-        Msg::StartResizeRight,
-        Msg::ResetPanelSize(ResizeKind::Right),
-        tip.clone(),
-        splitter_chrome,
-    );
-    let splitter_preview_left = vertical_splitter(
-        Msg::StartResizePreviewLeft,
-        Msg::ResetPanelSize(ResizeKind::PreviewLeft),
-        tip.clone(),
-        splitter_chrome,
-    );
-    let splitter_preview_bottom = horizontal_splitter(
-        Msg::StartResizePreviewBottom,
-        Msg::ResetPanelSize(ResizeKind::PreviewBottom),
-        tip.clone(),
-        splitter_chrome,
-    );
+    // Costruiti solo dove servono: prima tutti e sei (con tooltip) a
+    // ogni frame, anche quelli dei pannelli chiusi.
+    let splitter_docks = || {
+        vertical_splitter(
+            Msg::StartResizeDocks,
+            Msg::ResetPanelSize(ResizeKind::Docks),
+            tip.clone(),
+            splitter_chrome,
+        )
+    };
+    let splitter_left = || {
+        vertical_splitter(
+            Msg::StartResizeLeft,
+            Msg::ResetPanelSize(ResizeKind::Left),
+            tip.clone(),
+            splitter_chrome,
+        )
+    };
+    let splitter_bottom = || {
+        horizontal_splitter(
+            Msg::StartResizeBottom,
+            Msg::ResetPanelSize(ResizeKind::Bottom),
+            tip.clone(),
+            splitter_chrome,
+        )
+    };
+    let splitter_right = || {
+        vertical_splitter(
+            Msg::StartResizeRight,
+            Msg::ResetPanelSize(ResizeKind::Right),
+            tip.clone(),
+            splitter_chrome,
+        )
+    };
+    let splitter_preview_left = || {
+        vertical_splitter(
+            Msg::StartResizePreviewLeft,
+            Msg::ResetPanelSize(ResizeKind::PreviewLeft),
+            tip.clone(),
+            splitter_chrome,
+        )
+    };
+    let splitter_preview_bottom = || {
+        horizontal_splitter(
+            Msg::StartResizePreviewBottom,
+            Msg::ResetPanelSize(ResizeKind::PreviewBottom),
+            tip.clone(),
+            splitter_chrome,
+        )
+    };
     let preview_pos = state.settings.preview_position();
     // Layout ad aree (step 3): con un `dock_layout` popolato le aree
     // sostituiscono colonne legacy e iniezione dell'anteprima (che ora
@@ -229,21 +243,21 @@ pub(crate) fn view_inner(state: &State) -> Element<'_, Msg> {
         match preview_pos.as_str() {
             "bottom" => column![
                 container(editor_area).height(Length::Fill),
-                splitter_preview_bottom,
+                splitter_preview_bottom(),
                 right_panel(state, true),
             ]
             .height(Length::Fill)
             .into(),
             "left" => row![
                 right_panel(state, false),
-                splitter_preview_left,
+                splitter_preview_left(),
                 container(editor_area).width(Length::Fill),
             ]
             .height(Length::Fill)
             .into(),
             _ => row![
                 container(editor_area).width(Length::Fill),
-                splitter_right,
+                splitter_right(),
                 right_panel(state, false),
             ]
             .height(Length::Fill)
@@ -276,11 +290,11 @@ pub(crate) fn view_inner(state: &State) -> Element<'_, Msg> {
                         false,
                         Length::Fixed(f32::from(state.panels.left_width.max(160))),
                     ))
-                    .push(splitter_left);
+                    .push(splitter_left());
             }
             columns = columns.push(container(main).width(Length::Fill));
             if docks_on(state, true) {
-                columns = columns.push(splitter_docks).push(dock_column(
+                columns = columns.push(splitter_docks()).push(dock_column(
                     state,
                     true,
                     Length::Fixed(f32::from(state.panels.docks_right_width.max(160))),
@@ -298,7 +312,7 @@ pub(crate) fn view_inner(state: &State) -> Element<'_, Msg> {
     {
         column![
             container(main).height(Length::Fill),
-            splitter_bottom,
+            splitter_bottom(),
             bottom_panel(state),
         ]
         .height(Length::Fill)

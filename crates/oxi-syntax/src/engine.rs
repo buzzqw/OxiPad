@@ -1373,8 +1373,10 @@ impl Lexer {
         let mut stack = stack;
         let mut pos = 0usize;
         while pos < text.len() {
-            let state = stack.last().cloned().unwrap_or_else(|| "root".to_string());
-            let Some(rules) = self.states.get(&state) else {
+            // Regole cercate per `&str`: prima il nome dello stato era
+            // clonato a ogni token; ora si copia solo quando una
+            // transizione ne ha bisogno (`apply_transition_from_top`).
+            let Some(rules) = self.states.get(current_state(&stack)) else {
                 break;
             };
             let mut matched = None;
@@ -1409,7 +1411,7 @@ impl Lexer {
                 if let Some(default) = rules.iter().find(|rule| rule.default_transition) {
                     let before = stack.clone();
                     if let Some(transition) = &default.transition {
-                        apply_transition(&mut stack, &state, transition);
+                        apply_transition_from_top(&mut stack, transition);
                     }
                     if stack != before {
                         // Pygments re-processes the same character in the new
@@ -1525,7 +1527,7 @@ impl Lexer {
 
             let stack_before = (end == 0).then(|| stack.clone());
             if let Some(transition) = &rule.transition {
-                apply_transition(&mut stack, &state, transition);
+                apply_transition_from_top(&mut stack, transition);
             }
             if end == 0 {
                 // Pygments does not advance `pos` after a zero-width match;
@@ -1554,15 +1556,7 @@ impl Lexer {
         context: &mut ContextState,
         tokens: &mut Vec<Token>,
     ) {
-        loop {
-            let state = context
-                .stack
-                .last()
-                .cloned()
-                .unwrap_or_else(|| "root".to_string());
-            let Some(rules) = self.states.get(&state) else {
-                break;
-            };
+        while let Some(rules) = self.states.get(current_state(&context.stack)) {
             let mut matched = None;
             for rule in rules {
                 if rule.default_transition || context.pos > context.end {
@@ -1584,7 +1578,7 @@ impl Lexer {
                 if let Some(default) = rules.iter().find(|rule| rule.default_transition) {
                     let before = context.stack.clone();
                     if let Some(transition) = &default.transition {
-                        apply_transition(&mut context.stack, &state, transition);
+                        apply_transition_from_top(&mut context.stack, transition);
                     }
                     if context.stack != before {
                         continue;
@@ -1715,7 +1709,7 @@ impl Lexer {
             }
 
             if let Some(transition) = &rule.transition {
-                apply_transition(&mut context.stack, &state, transition);
+                apply_transition_from_top(&mut context.stack, transition);
             }
             if context.pos == start && context.stack == stack_before {
                 // No callback of the exported languages can make no progress;
@@ -2471,6 +2465,23 @@ fn apply_state_name(stack: &mut Vec<String>, current: &str, name: &str) {
         pop_state(stack, 1);
     } else {
         stack.push(name.to_string());
+    }
+}
+
+/// Nome dello stato in cima allo stack (`root` se vuoto).
+fn current_state(stack: &[String]) -> &str {
+    stack.last().map_or("root", String::as_str)
+}
+
+/// [`apply_transition`] con lo stato corrente preso dalla cima dello
+/// stack, copiato solo quando la transizione lo richiede davvero.
+fn apply_transition_from_top(stack: &mut Vec<String>, transition: &StateOp) {
+    match transition {
+        StateOp::Pop(count) => pop_state(stack, *count),
+        _ => {
+            let current = current_state(stack).to_string();
+            apply_transition(stack, &current, transition);
+        }
     }
 }
 

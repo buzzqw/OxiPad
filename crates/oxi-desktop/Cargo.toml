@@ -34,7 +34,7 @@ iced = { version = "=0.14.0", default-features = false, features = [
 ] }
 oxi-ui-model = { path = "../oxi-ui-model" }
 oxi-fuzzy = { path = "../oxi-fuzzy" }
-oxi-editor = { path = "../oxi-editor" }
+oxi-editor = { path = "../oxi-editor", features = ["view"] }
 oxi-encoding = { path = "../oxi-encoding" }
 oxi-session = { path = "../oxi-session" }
 oxi-config = { path = "../oxi-config" }

@@ -461,11 +461,11 @@ impl TextBuffer {
             GroupKind::DeleteBackward => {
                 // The newly deleted text precedes what the group already
                 // deleted, in both the forward span and the inverse text.
-                let deleted = format!("{}{}", inverse.text, top.inverse[0].text);
+                // In place: niente stringa nuova a ogni backspace.
+                top.inverse[0].text.insert_str(0, &inverse.text);
                 top.edits[0].start = edit.start;
                 top.inverse[0].start = edit.start;
                 top.inverse[0].end = edit.start;
-                top.inverse[0].text = deleted;
                 LastGroup {
                     kind,
                     position: edit.start.0,

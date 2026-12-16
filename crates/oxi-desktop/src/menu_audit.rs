@@ -2673,8 +2673,9 @@ fn check(
                 })
                 .ok_or("nessuno strumento installato")?;
             let tool = latex_tools::EXTERNAL_TOOLS[index].0;
-            let _ = update(state, Msg::ChooserPick(index));
+            let task = update(state, Msg::ChooserPick(index));
             ensure!(state.chooser.is_none(), "elenco non chiuso");
+            drive(state, task, rt);
             ensure!(
                 state.info.is_some() || state.status.contains(tool),
                 "strumento {tool} senza esito: status={:?}",
@@ -6621,6 +6622,29 @@ fn file_properties_reports_the_detected_encoding() {
     let _ = fs::remove_dir_all(&env.root);
 }
 
+/// Proprietà di un documento mai salvato: riquadro con i dati del buffer
+/// e dichiarazione di documento temporaneo (prima solo uno status).
+#[test]
+fn file_properties_of_an_unsaved_document() {
+    isolate_network();
+    let env = Env::new("proprieta-temporaneo");
+    let (mut state, mut rt) = fresh(&env, 994, Doc::Tex);
+    let task = run_action(&mut state, Action::New);
+    drive(&mut state, task, &mut rt);
+    set_text(&mut state, "una due\ntre\n");
+    let task = run_action(&mut state, Action::FileProperties);
+    drive(&mut state, task, &mut rt);
+    let (title, body) = state
+        .info
+        .clone()
+        .expect("proprietà del documento temporaneo");
+    assert!(title.contains("Proprietà"), "{title}");
+    assert!(body.contains("temporaneo"), "{body}");
+    assert!(body.contains("Parole: 3"), "{body}");
+    assert!(body.contains("Dimensione in memoria: 12 byte"), "{body}");
+    let _ = fs::remove_dir_all(&env.root);
+}
+
 #[test]
 fn insert_line_break_preserves_crlf_files() {
     isolate_network();
@@ -7530,6 +7554,52 @@ fn git_marks_refresh_after_save() {
     assert!(
         !state.active_editor().unwrap().git_marks().is_empty(),
         "marcatori Git non aggiornati dopo il salvataggio"
+    );
+
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+/// Diff Git del margine fuori dal thread UI: `ensure_git` accoda soltanto,
+/// `dispatch_git` avvia un solo worker alla volta e l'esito arriva come
+/// messaggio che popola cache e marcatori.
+#[test]
+fn git_marks_are_computed_off_the_ui_thread() {
+    isolate_network();
+    let env = Env::new("git-worker");
+    let (mut state, mut rt) = fresh(&env, 1513, Doc::Tex);
+    if !state.settings.git_gutter() {
+        state.settings.toggle_git_gutter();
+    }
+    commit_docs(&env);
+    fs::write(env.file("doc.tex"), "contenuto cambiato su disco\n").unwrap();
+    state.git_sync = false;
+    state.git_cache.clear();
+    state.git_last_run = None;
+    state
+        .active_editor_mut()
+        .unwrap()
+        .set_git_marks(Default::default());
+
+    state.ensure_git();
+    assert!(state.git_request.is_some(), "richiesta non accodata");
+    assert!(
+        state.active_editor().unwrap().git_marks().is_empty(),
+        "ensure_git non deve eseguire git in linea"
+    );
+    let task = state.dispatch_git().expect("worker avviato");
+    assert!(state.git_inflight.is_some());
+    state.ensure_git();
+    assert!(state.git_request.is_some(), "nuova richiesta in coda");
+    assert!(state.dispatch_git().is_none(), "un solo worker alla volta");
+    assert!(
+        state.git_request.is_some(),
+        "la richiesta attende il worker"
+    );
+    drive(&mut state, task, &mut rt);
+    assert!(state.git_inflight.is_none(), "worker non concluso");
+    assert!(
+        !state.active_editor().unwrap().git_marks().is_empty(),
+        "esito del worker non applicato"
     );
 
     let _ = fs::remove_dir_all(&env.root);
@@ -8576,6 +8646,10 @@ fn huge_file_search_and_save_stream_without_copies() {
 fn crash_recovery_restores_unsaved_buffers_without_duplicates() {
     isolate_network();
     let env = Env::new("crash-recovery");
+    // Home propria: quella di audit è condivisa da tutti i test, e il
+    // tick di un altro test senza buffer non salvati cancellava il
+    // `recovery.json` comune a metà di questo (flake nella suite intera).
+    paths::set_test_home(Some(env.root.join("home-recovery")));
     let (mut state, _rt) = fresh(&env, 1, Doc::Rs);
     let _ = update(&mut state, Msg::Activate(Action::New));
     for ch in ["c", "i", "a", "o"] {

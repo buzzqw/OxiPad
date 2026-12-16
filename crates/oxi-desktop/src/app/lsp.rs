@@ -4,6 +4,17 @@
 
 use crate::*;
 
+/// Le chiamate `oxi_lsp` (processo server, handshake, attesa risposta)
+/// e il controllo ortografico sono bloccanti: girano su un thread
+/// dedicato, non su un worker dell'executor asincrono dell'interfaccia.
+async fn lsp_blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .unwrap_or_else(|error| Err(error.to_string()))
+}
+
 pub(crate) fn lsp_context(state: &State) -> Option<(LspServer, PathBuf, String, u64, u64)> {
     let path = active_path(state)?;
     let server = LspServer::for_path(&path)?;
@@ -18,6 +29,12 @@ pub(crate) fn start_lsp_completion(state: &mut State) -> Task<Msg> {
             "Completamento LSP disattivato nelle Preferenze (Autocompletamento)".to_string();
         return Task::none();
     }
+    // Come le altre richieste: una sola alla volta (prima il completamento
+    // poteva sovrapporsi a sé stesso e a hover/definizione).
+    if state.lsp_running {
+        state.status = "LSP già in corso".to_string();
+        return Task::none();
+    }
     let Some((server, path, text, line, column)) = lsp_context(state) else {
         state.status = "Nessun server LSP per il documento".to_string();
         return Task::none();
@@ -26,8 +43,11 @@ pub(crate) fn start_lsp_completion(state: &mut State) -> Task<Msg> {
     state.status = format!("LSP: completion con {}", server.program);
     Task::perform(
         async move {
-            oxi_lsp::completion(&server, &path, &text, line, column, Duration::from_secs(6))
-                .map_err(|error| error.to_string())
+            lsp_blocking(move || {
+                oxi_lsp::completion(&server, &path, &text, line, column, Duration::from_secs(6))
+                    .map_err(|error| error.to_string())
+            })
+            .await
         },
         Msg::LspCompletionDone,
     )
@@ -46,8 +66,11 @@ pub(crate) fn start_lsp_hover(state: &mut State) -> Task<Msg> {
     state.status = format!("LSP: hover con {}", server.program);
     Task::perform(
         async move {
-            oxi_lsp::hover(&server, &path, &text, line, column, Duration::from_secs(6))
-                .map_err(|error| error.to_string())
+            lsp_blocking(move || {
+                oxi_lsp::hover(&server, &path, &text, line, column, Duration::from_secs(6))
+                    .map_err(|error| error.to_string())
+            })
+            .await
         },
         Msg::LspHoverDone,
     )
@@ -103,18 +126,21 @@ pub(crate) fn start_lsp_code_actions(state: &mut State) -> Task<Msg> {
     state.status = format!("LSP: azioni rapide con {}", server.program);
     Task::perform(
         async move {
-            oxi_lsp::code_actions(
-                &server,
-                &path,
-                &text,
-                start_line,
-                start_column,
-                end_line,
-                end_column,
-                diagnostics,
-                Duration::from_secs(6),
-            )
-            .map_err(|error| error.to_string())
+            lsp_blocking(move || {
+                oxi_lsp::code_actions(
+                    &server,
+                    &path,
+                    &text,
+                    start_line,
+                    start_column,
+                    end_line,
+                    end_column,
+                    diagnostics,
+                    Duration::from_secs(6),
+                )
+                .map_err(|error| error.to_string())
+            })
+            .await
         },
         Msg::LspCodeActionsDone,
     )
@@ -133,8 +159,11 @@ pub(crate) fn start_lsp_definition(state: &mut State) -> Task<Msg> {
     state.status = format!("LSP: definizione con {}", server.program);
     Task::perform(
         async move {
-            oxi_lsp::definition(&server, &path, &text, line, column, Duration::from_secs(6))
-                .map_err(|error| error.to_string())
+            lsp_blocking(move || {
+                oxi_lsp::definition(&server, &path, &text, line, column, Duration::from_secs(6))
+                    .map_err(|error| error.to_string())
+            })
+            .await
         },
         Msg::LspDefinitionDone,
     )
@@ -153,8 +182,11 @@ pub(crate) fn start_lsp_references(state: &mut State) -> Task<Msg> {
     state.status = format!("LSP: riferimenti con {}", server.program);
     Task::perform(
         async move {
-            oxi_lsp::references(&server, &path, &text, line, column, Duration::from_secs(6))
-                .map_err(|error| error.to_string())
+            lsp_blocking(move || {
+                oxi_lsp::references(&server, &path, &text, line, column, Duration::from_secs(6))
+                    .map_err(|error| error.to_string())
+            })
+            .await
         },
         Msg::LspReferencesDone,
     )
@@ -178,15 +210,18 @@ pub(crate) fn start_lsp_format(state: &mut State) -> Task<Msg> {
     state.status = format!("LSP: formattazione con {}", server.program);
     Task::perform(
         async move {
-            oxi_lsp::formatting(
-                &server,
-                &path,
-                &text,
-                tab_size,
-                insert_spaces,
-                Duration::from_secs(6),
-            )
-            .map_err(|error| error.to_string())
+            lsp_blocking(move || {
+                oxi_lsp::formatting(
+                    &server,
+                    &path,
+                    &text,
+                    tab_size,
+                    insert_spaces,
+                    Duration::from_secs(6),
+                )
+                .map_err(|error| error.to_string())
+            })
+            .await
         },
         move |result| Msg::LspFormatDone(done_path, result),
     )
@@ -209,16 +244,19 @@ pub(crate) fn start_lsp_rename(state: &mut State, new_name: String) -> Task<Msg>
     state.status = format!("LSP: rinomina in {new_name:?}");
     Task::perform(
         async move {
-            oxi_lsp::rename(
-                &server,
-                &path,
-                &text,
-                line,
-                column,
-                &new_name,
-                Duration::from_secs(6),
-            )
-            .map_err(|error| error.to_string())
+            lsp_blocking(move || {
+                oxi_lsp::rename(
+                    &server,
+                    &path,
+                    &text,
+                    line,
+                    column,
+                    &new_name,
+                    Duration::from_secs(6),
+                )
+                .map_err(|error| error.to_string())
+            })
+            .await
         },
         Msg::LspRenameDone,
     )
@@ -569,49 +607,52 @@ pub(crate) fn spell_task(state: &mut State) -> Task<Msg> {
     state.status = "Controllo ortografico…".to_string();
     Task::perform(
         async move {
-            let mut list: Vec<String> = spell::words(&full_text)
-                .into_iter()
-                .map(|word| word.text)
-                .filter(|word| !user_words.contains(word))
-                .collect();
-            list.sort();
-            list.dedup();
-            let list = spell::filter_known_words(&list, &language);
-            if list.is_empty() {
-                return Ok(String::new());
-            }
-            let dictionary = spell::dictionary(&language);
-            let stamp = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |duration| duration.as_nanos());
-            let path = std::env::temp_dir()
-                .join(format!("oxipad-spell-{}-{stamp}.txt", std::process::id()));
-            if let Err(error) = fs::write(&path, list.join("\n")) {
-                return Err(error.to_string());
-            }
-            let output = std::process::Command::new("hunspell")
-                .args(["-l", "-d", dictionary.as_str(), &path.to_string_lossy()])
-                .output();
-            let _ = fs::remove_file(&path);
-            match output {
-                Ok(output) if output.status.success() => {
-                    let text = String::from_utf8_lossy(&output.stdout).into_owned();
-                    let unknown: std::collections::HashSet<String> =
-                        text.lines().map(str::to_string).collect();
-                    spell::remember_known_words(&list, &unknown, &language);
-                    Ok(text)
+            lsp_blocking(move || {
+                let mut list: Vec<String> = spell::words(&full_text)
+                    .into_iter()
+                    .map(|word| word.text)
+                    .filter(|word| !user_words.contains(word))
+                    .collect();
+                list.sort();
+                list.dedup();
+                let list = spell::filter_known_words(&list, &language);
+                if list.is_empty() {
+                    return Ok(String::new());
                 }
-                Ok(output) => {
-                    let detail = String::from_utf8_lossy(&output.stderr);
-                    let detail = detail.trim();
-                    Err(if detail.is_empty() {
-                        format!("hunspell è uscito con {}", output.status)
-                    } else {
-                        format!("hunspell ({dictionary}): {detail}")
-                    })
+                let dictionary = spell::dictionary(&language);
+                let stamp = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |duration| duration.as_nanos());
+                let path = std::env::temp_dir()
+                    .join(format!("oxipad-spell-{}-{stamp}.txt", std::process::id()));
+                if let Err(error) = fs::write(&path, list.join("\n")) {
+                    return Err(error.to_string());
                 }
-                Err(error) => Err(error.to_string()),
-            }
+                let output = std::process::Command::new("hunspell")
+                    .args(["-l", "-d", dictionary.as_str(), &path.to_string_lossy()])
+                    .output();
+                let _ = fs::remove_file(&path);
+                match output {
+                    Ok(output) if output.status.success() => {
+                        let text = String::from_utf8_lossy(&output.stdout).into_owned();
+                        let unknown: std::collections::HashSet<String> =
+                            text.lines().map(str::to_string).collect();
+                        spell::remember_known_words(&list, &unknown, &language);
+                        Ok(text)
+                    }
+                    Ok(output) => {
+                        let detail = String::from_utf8_lossy(&output.stderr);
+                        let detail = detail.trim();
+                        Err(if detail.is_empty() {
+                            format!("hunspell è uscito con {}", output.status)
+                        } else {
+                            format!("hunspell ({dictionary}): {detail}")
+                        })
+                    }
+                    Err(error) => Err(error.to_string()),
+                }
+            })
+            .await
         },
         move |result| Msg::SpellDone(tab, result),
     )
@@ -653,8 +694,11 @@ pub(crate) fn start_lsp(state: &mut State) -> Task<Msg> {
     state.status = format!("LSP: avvio {}", server.program);
     Task::perform(
         async move {
-            oxi_lsp::diagnostics(&server, &path, &text, Duration::from_secs(6))
-                .map_err(|error| error.to_string())
+            lsp_blocking(move || {
+                oxi_lsp::diagnostics(&server, &path, &text, Duration::from_secs(6))
+                    .map_err(|error| error.to_string())
+            })
+            .await
         },
         Msg::LspDone,
     )

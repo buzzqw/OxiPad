@@ -37,6 +37,29 @@ pub(crate) enum Edit {
     AutocompleteToggle(&'static str),
     FlPresetSelect(String),
     ShortcutProfile(String),
+    /// Pressione sulla barra del titolo: inizia lo spostamento.
+    DragStart,
+}
+
+/// Spostamento del dialogo: segue i `Msg::Pointer` globali (attivi solo
+/// durante il drag, vedi `pointer_followers_active`), rilascio = fine.
+pub(crate) fn remember(state: &mut State, msg: &Msg) {
+    match msg {
+        Msg::Pointer(at) => {
+            if let Some((grab, start)) = state.prefs_drag {
+                state.prefs_offset = (start.0 + at.x - grab.0, start.1 + at.y - grab.1);
+            }
+        }
+        Msg::PointerRelease | Msg::WindowUnfocused(_) => state.prefs_drag = None,
+        _ => {}
+    }
+}
+
+/// Spostamento consentito: il dialogo resta dentro la finestra.
+fn clamp_offset(offset: (f32, f32), window: (f32, f32), size: (f32, f32)) -> (f32, f32) {
+    let max_x = ((window.0 - size.0) / 2.0).max(0.0);
+    let max_y = ((window.1 - size.1) / 2.0).max(0.0);
+    (offset.0.clamp(-max_x, max_x), offset.1.clamp(-max_y, max_y))
 }
 
 /// Annulla: le modifiche sono già visibili, quindi si rimette la copia.
@@ -71,6 +94,7 @@ pub(crate) fn update(state: &mut State, edit: Edit) -> Task<Msg> {
                 state.status = format!("Scorciatoie: profilo {label}");
             }
         }
+        Edit::DragStart => state.prefs_drag = Some((state.pointer_pos, state.prefs_offset)),
         Edit::Close => cancel_preferences(state),
         Edit::Ok => {
             state.settings_backup = None;
@@ -295,7 +319,7 @@ pub(crate) fn view(state: &State) -> Element<'_, Msg> {
             .on_press(Msg::Preferences(Edit::Tab(index))),
         );
     }
-    let mut body = column![].spacing(12);
+    let mut body = column![].spacing(8);
     match state.settings_tab {
         0 => {
             body = body.push(settings_group(
@@ -400,7 +424,7 @@ pub(crate) fn view(state: &State) -> Element<'_, Msg> {
                         Msg::Preferences(Edit::TilingEdge(5)),
                     ),
                 ]
-                .spacing(12)
+                .spacing(8)
                 .into(),
             ));
         }
@@ -451,7 +475,7 @@ pub(crate) fn view(state: &State) -> Element<'_, Msg> {
                         SettingKind::Statusbar
                     ),
                 ]
-                .spacing(12)
+                .spacing(8)
                 .into(),
             ));
         }
@@ -584,7 +608,7 @@ pub(crate) fn view(state: &State) -> Element<'_, Msg> {
                         SettingKind::RestoreUnsaved
                     ),
                 ]
-                .spacing(12)
+                .spacing(8)
                 .into(),
             ));
         }
@@ -664,7 +688,7 @@ pub(crate) fn view(state: &State) -> Element<'_, Msg> {
                         Msg::Preferences(Edit::CwlPrompt)
                     ),
                 ]
-                .spacing(12)
+                .spacing(8)
                 .into(),
             ));
         }
@@ -713,7 +737,7 @@ pub(crate) fn view(state: &State) -> Element<'_, Msg> {
                         Msg::Preferences(Edit::ExternalViewerPrompt)
                     ),
                 ]
-                .spacing(12)
+                .spacing(8)
                 .into(),
             ));
         }
@@ -795,7 +819,7 @@ pub(crate) fn view(state: &State) -> Element<'_, Msg> {
                         Msg::Preferences(Edit::TerminalPrompt)
                     ),
                 ]
-                .spacing(12)
+                .spacing(8)
                 .into(),
             ));
         }
@@ -928,7 +952,7 @@ pub(crate) fn view(state: &State) -> Element<'_, Msg> {
                         SettingKind::LatexProjectParser
                     ),
                 ]
-                .spacing(12)
+                .spacing(8)
                 .into(),
             ));
             body = body.push(settings_group(
@@ -947,14 +971,10 @@ pub(crate) fn view(state: &State) -> Element<'_, Msg> {
                 column![
                     {
                         let endpoint = settings.ai_endpoint();
-                        text(format!(
-                            "Endpoint: {}",
-                            if endpoint.is_empty() {
-                                "(default OpenAI)"
-                            } else {
-                                endpoint.as_str()
-                            }
-                        ))
+                        let service = ai_form::preset_for(&endpoint)
+                            .map_or(ai_form::CUSTOM, |preset| preset.name);
+                        let endpoint = ai_form::effective_endpoint(&endpoint);
+                        text(format!("Servizio: {service} — {endpoint}"))
                         .size(12)
                         .color(c.text)
                     },
@@ -971,6 +991,27 @@ pub(crate) fn view(state: &State) -> Element<'_, Msg> {
                         .size(12)
                         .color(c.text)
                     },
+                    {
+                        let problems = ai_form::problems(
+                            &settings.ai_endpoint(),
+                            &settings.ai_model(),
+                            !settings.ai_api_key().is_empty(),
+                        );
+                        row![
+                            text(if problems.is_empty() { "✓" } else { "⚠" })
+                                .size(12)
+                                .color(c.text),
+                            text(
+                                problems
+                                    .first()
+                                    .cloned()
+                                    .unwrap_or_else(|| "Configurazione completa".to_string())
+                            )
+                            .size(12)
+                            .color(c.text),
+                        ]
+                        .spacing(6)
+                    },
                     row![
                         settings_button(c, "Impostazioni AI…", Msg::AiOpen),
                         Space::new().width(Length::Fill),
@@ -981,7 +1022,7 @@ pub(crate) fn view(state: &State) -> Element<'_, Msg> {
                         .size(11)
                         .color(c.text_dim),
                 ]
-                .spacing(12)
+                .spacing(8)
                 .into(),
             ));
         }
@@ -1049,14 +1090,23 @@ pub(crate) fn view(state: &State) -> Element<'_, Msg> {
             .spacing(8)
             .align_y(iced::Alignment::Center),
             ]
-            .spacing(12).into()));
+            .spacing(8).into()));
         }
     }
+    let panel_height = (state.window_size.1 - 24.0).clamp(320.0, 900.0);
     let panel = container(
         column![
             row![
-                text("Preferenze").size(16).color(c.text),
-                Space::new().width(Length::Fill),
+                // Barra del titolo: trascinandola si sposta il dialogo.
+                mouse_area(
+                    row![
+                        text("Preferenze").size(16).color(c.text),
+                        Space::new().width(Length::Fill),
+                    ]
+                    .width(Length::Fill),
+                )
+                .interaction(iced::mouse::Interaction::Grab)
+                .on_press(Msg::Preferences(Edit::DragStart)),
                 settings_button(c, "✕", Msg::Preferences(Edit::Close)),
             ]
             .spacing(8)
@@ -1088,11 +1138,10 @@ pub(crate) fn view(state: &State) -> Element<'_, Msg> {
         .spacing(12)
         .height(Length::Fill),
     )
-    .width(Length::Fixed(800.0))
-    // Altezza costante fra le schede, come il QDialog di upstream.
-    .height(Length::Fixed(
-        (state.window_size.1 - 24.0).clamp(320.0, 720.0),
-    ))
+    .width(Length::Fixed(PANEL_WIDTH))
+    // Altezza costante fra le schede, come il QDialog di upstream; fino a
+    // 900 px (prima 720: la scheda Editor richiedeva lo scroll).
+    .height(Length::Fixed(panel_height))
     .padding(Padding::from(24))
     .style(move |_| container::Style {
         background: Some(Background::Color(c.panel)),
@@ -1103,10 +1152,25 @@ pub(crate) fn view(state: &State) -> Element<'_, Msg> {
         },
         ..Default::default()
     });
+    // Centrato con un'imbottitura asimmetrica: il centro si sposta
+    // esattamente di `offset` (metà della differenza delle imbottiture).
+    let (dx, dy) = clamp_offset(
+        state.prefs_offset,
+        state.window_size,
+        (PANEL_WIDTH, panel_height),
+    );
     container(panel)
         .width(Length::Fill)
         .height(Length::Fill)
+        .padding(Padding {
+            top: (2.0 * dy).max(0.0),
+            bottom: (-2.0 * dy).max(0.0),
+            left: (2.0 * dx).max(0.0),
+            right: (-2.0 * dx).max(0.0),
+        })
         .align_x(iced::alignment::Horizontal::Center)
         .align_y(iced::alignment::Vertical::Center)
         .into()
 }
+
+const PANEL_WIDTH: f32 = 800.0;

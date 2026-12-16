@@ -19,6 +19,9 @@ pub(crate) fn update_tools_handles(msg: &Msg) -> bool {
             | Msg::TextConverter(..)
             | Msg::ColumnStats(..)
             | Msg::AiInput(..)
+            | Msg::AiPreset(..)
+            | Msg::AiFetchModels
+            | Msg::AiModelsDone(..)
             | Msg::AiOpen
             | Msg::AiSave
             | Msg::Bar(..)
@@ -68,6 +71,8 @@ pub(crate) fn update_tools_handles(msg: &Msg) -> bool {
             | Msg::RunPlugin(..)
             | Msg::FormatterDone { .. }
             | Msg::RunAuxDone { .. }
+            | Msg::ChktexSaved(..)
+            | Msg::ExternalToolDone(..)
             | Msg::TaskDone(..)
             | Msg::ThemeChoose
             | Msg::ThemeEditorClose
@@ -426,6 +431,8 @@ pub(crate) fn update_tools(state: &mut State, msg: Msg) -> Task<Msg> {
             state.ai_endpoint = state.settings.ai_endpoint();
             state.ai_model = state.settings.ai_model();
             state.ai_key_draft.clear();
+            state.ai_models.clear();
+            state.ai_models_status.clear();
             state.ai_open = true;
             state.set_editor_keyboard(false);
             return operation::focus(AI_ENDPOINT_INPUT);
@@ -438,6 +445,46 @@ pub(crate) fn update_tools(state: &mut State, msg: Msg) -> Task<Msg> {
             0 => state.ai_endpoint = value,
             1 => state.ai_model = value,
             _ => state.ai_key_draft = value,
+        },
+        Msg::AiPreset(name) => {
+            if let Some(preset) = ai_form::preset_named(&name) {
+                state.ai_endpoint = preset.endpoint.to_string();
+                state.ai_model = preset.model.to_string();
+                state.ai_models.clear();
+                state.ai_models_status.clear();
+            }
+        }
+        Msg::AiFetchModels => {
+            let endpoint = state.ai_endpoint.clone();
+            let key = if state.ai_key_draft.trim().is_empty() {
+                state.settings.ai_api_key()
+            } else {
+                state.ai_key_draft.clone()
+            };
+            state.ai_models_status = "Richiesta modelli in corso…".to_string();
+            return Task::perform(
+                async move {
+                    tokio::task::spawn_blocking(move || ai_form::fetch_models(&endpoint, &key))
+                        .await
+                        .unwrap_or_else(|error| Err(error.to_string()))
+                },
+                Msg::AiModelsDone,
+            );
+        }
+        Msg::AiModelsDone(result) => match result {
+            Ok(models) => {
+                let count = models.len();
+                state.ai_models_status = if count == 0 {
+                    "Il server non ha restituito modelli".to_string()
+                } else {
+                    format!("{count} modelli disponibili: clicca per sceglierne uno")
+                };
+                state.ai_models = models;
+            }
+            Err(error) => {
+                state.ai_models.clear();
+                state.ai_models_status = format!("Elenco modelli non disponibile: {error}");
+            }
         },
         Msg::AiSave => {
             state.settings.set_ai(&state.ai_endpoint, &state.ai_model);
@@ -625,6 +672,10 @@ pub(crate) fn update_tools(state: &mut State, msg: Msg) -> Task<Msg> {
                 state.set_editor_keyboard(true);
             }
         }
+        Msg::ChktexSaved(path, summary) => {
+            state.status = format!("Salvato {} — {summary}", path.display());
+        }
+        Msg::ExternalToolDone(done) => external_tool_done(state, *done),
         Msg::TaskDone(message) => {
             state.build_output.push_str(&message);
             if !message.ends_with('\n') {

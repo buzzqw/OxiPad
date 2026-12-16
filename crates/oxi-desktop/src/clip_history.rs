@@ -145,7 +145,15 @@ fn save(state: &mut State) -> Task<Msg> {
 fn write_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let dir = path.parent().ok_or("percorso senza cartella")?;
     fs::create_dir_all(dir).map_err(|error| error.to_string())?;
-    let temporary = dir.join(".clipboard_history.enc.tmp");
+    // Nome unico per scrittura: con un nome fisso due salvataggi
+    // sovrapposti (thread di `save` + uno successivo) si rubavano il file
+    // temporaneo e il secondo `rename` falliva (flake del test).
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let serial = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let temporary = dir.join(format!(
+        ".clipboard_history.enc.{}-{serial}.tmp",
+        std::process::id()
+    ));
     {
         let mut options = fs::OpenOptions::new();
         options.write(true).create(true).truncate(true);
@@ -160,7 +168,10 @@ fn write_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
         std::io::Write::write_all(&mut file, bytes).map_err(|error| error.to_string())?;
         file.sync_all().map_err(|error| error.to_string())?;
     }
-    fs::rename(&temporary, path).map_err(|error| error.to_string())
+    fs::rename(&temporary, path).map_err(|error| {
+        let _ = fs::remove_file(&temporary);
+        error.to_string()
+    })
 }
 
 /// Indici delle voci che passano il filtro (senza maiuscole).

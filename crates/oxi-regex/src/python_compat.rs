@@ -666,9 +666,46 @@ impl CompiledRegex {
     }
 }
 
+/// Regex compilate di recente per thread: `find_all`, `sub` ed
+/// `expand_template` ricevono il pattern come testo e prima lo
+/// ricompilavano a ogni chiamata (Sostituisci nei file: una
+/// compilazione per file; sostituzioni singole: una per occorrenza).
+const COMPILED_CACHE: usize = 8;
+
+thread_local! {
+    static COMPILED: std::cell::RefCell<Vec<(String, Flags, std::rc::Rc<CompiledRegex>)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn cached(pattern: &str, flags: Flags) -> Result<std::rc::Rc<CompiledRegex>, RegexError> {
+    if let Some(found) = COMPILED.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        let index = cache
+            .iter()
+            .position(|(source, cached_flags, _)| source == pattern && *cached_flags == flags)?;
+        // In testa: la voce usata più di recente esce per ultima.
+        let entry = cache.remove(index);
+        let compiled = std::rc::Rc::clone(&entry.2);
+        cache.insert(0, entry);
+        Some(compiled)
+    }) {
+        return Ok(found);
+    }
+    let compiled = std::rc::Rc::new(CompiledRegex::new(pattern, flags)?);
+    COMPILED.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        cache.insert(
+            0,
+            (pattern.to_string(), flags, std::rc::Rc::clone(&compiled)),
+        );
+        cache.truncate(COMPILED_CACHE);
+    });
+    Ok(compiled)
+}
+
 /// All non-overlapping matches, with their groups.
 pub fn find_all(pattern: &str, text: &str, flags: Flags) -> Result<Vec<Match>, RegexError> {
-    let compiled = CompiledRegex::new(pattern, flags)?;
+    let compiled = cached(pattern, flags)?;
     let mut out = Vec::new();
     let mut pos = 0usize;
     // Come `re.finditer`: un match vuoto subito dopo uno pieno viene
@@ -739,7 +776,7 @@ pub fn expand_template(
     flags: Flags,
 ) -> Result<String, RegexError> {
     let template = parse_replacement(replacement)?;
-    let compiled = CompiledRegex::new(pattern, flags)?;
+    let compiled = cached(pattern, flags)?;
     let names: HashMap<String, usize> = compiled
         .compiled
         .capture_names()
@@ -770,7 +807,7 @@ pub fn sub(
     flags: Flags,
 ) -> Result<SubResult, RegexError> {
     let template = parse_replacement(replacement)?;
-    let compiled = CompiledRegex::new(pattern, flags)?;
+    let compiled = cached(pattern, flags)?;
     let names: HashMap<String, usize> = compiled
         .compiled
         .capture_names()
@@ -828,6 +865,34 @@ mod tests {
 
     fn flags() -> Flags {
         Flags::default()
+    }
+
+    /// La cache delle regex compilate distingue pattern e flag e resta
+    /// corretta oltre la sua capienza (voci espulse e ricompilate).
+    #[test]
+    fn compiled_cache_keys_on_pattern_and_flags() {
+        let insensitive = Flags {
+            case_insensitive: true,
+            ..Flags::default()
+        };
+        for round in 0..3 {
+            assert_eq!(
+                sub("a", "x", "aA", flags()).unwrap().text,
+                "xA",
+                "giro {round}"
+            );
+            assert_eq!(
+                sub("a", "x", "aA", insensitive).unwrap().text,
+                "xx",
+                "giro {round}"
+            );
+            for index in 0..(COMPILED_CACHE + 2) {
+                let pattern = format!("q{index}");
+                assert_eq!(sub(&pattern, "-", &pattern, flags()).unwrap().count, 1);
+            }
+        }
+        assert!(COMPILED.with(|cache| cache.borrow().len()) <= COMPILED_CACHE);
+        assert!(sub("(", "", "x", flags()).is_err(), "errori non in cache");
     }
 
     #[test]

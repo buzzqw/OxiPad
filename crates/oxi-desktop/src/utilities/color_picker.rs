@@ -454,7 +454,7 @@ pub(crate) fn view(state: &State) -> Element<'_, Msg> {
                 iced::widget::slider(0..=255_u8, cr, move |v| {
                     Msg::ColorPicker(Edit::Rgb(v, cg, cb))
                 })
-                .width(Length::Fixed(320.0))
+                .width(Length::Fill)
                 .into(),
             ),
             "Rosso (0–255): alza o abbassa solo la componente rossa. Muoverlo aggiorna subito anteprima, campo testuale e rappresentazioni HEX/RGB/HSL; usalo per correggere un colore esistente.",
@@ -468,7 +468,7 @@ pub(crate) fn view(state: &State) -> Element<'_, Msg> {
                 iced::widget::slider(0..=255_u8, cg, move |v| {
                     Msg::ColorPicker(Edit::Rgb(cr, v, cb))
                 })
-                .width(Length::Fixed(320.0))
+                .width(Length::Fill)
                 .into(),
             ),
             "Verde (0–255): alza o abbassa solo la componente verde. Muoverlo aggiorna subito anteprima, campo testuale e rappresentazioni HEX/RGB/HSL; usalo per correggere un colore esistente.",
@@ -482,7 +482,7 @@ pub(crate) fn view(state: &State) -> Element<'_, Msg> {
                 iced::widget::slider(0..=255_u8, cb, move |v| {
                     Msg::ColorPicker(Edit::Rgb(cr, cg, v))
                 })
-                .width(Length::Fixed(320.0))
+                .width(Length::Fill)
                 .into(),
             ),
             "Blu (0–255): alza o abbassa solo la componente blu. Muoverlo aggiorna subito anteprima, campo testuale e rappresentazioni HEX/RGB/HSL; usalo per correggere un colore esistente.",
@@ -497,7 +497,7 @@ pub(crate) fn view(state: &State) -> Element<'_, Msg> {
                     let (r, g, b) = hsv_to_rgb(v, cs, cv);
                     Msg::ColorPicker(Edit::Rgb(r, g, b))
                 })
-                .width(Length::Fixed(320.0))
+                .width(Length::Fill)
                 .into(),
             ),
             "Tonalità (0–359°): ruota il colore sulla ruota cromatica tenendo fisse saturazione e luminosità. Utile per varianti vicine (es. azzurro → verde → giallo) senza ripartire da zero.",
@@ -512,7 +512,7 @@ pub(crate) fn view(state: &State) -> Element<'_, Msg> {
                     let (r, g, b) = hsv_to_rgb(ch, v, cv);
                     Msg::ColorPicker(Edit::Rgb(r, g, b))
                 })
-                .width(Length::Fixed(320.0))
+                .width(Length::Fill)
                 .into(),
             ),
             "Saturazione (0–100%): a 0% il colore è un grigio neutro, a 100% è il più intenso della sua tonalità. Regola quanto una tinta è spenta o vivida, senza cambiarne la famiglia.",
@@ -527,7 +527,7 @@ pub(crate) fn view(state: &State) -> Element<'_, Msg> {
                     let (r, g, b) = hsv_to_rgb(ch, cs, v);
                     Msg::ColorPicker(Edit::Rgb(r, g, b))
                 })
-                .width(Length::Fixed(320.0))
+                .width(Length::Fill)
                 .into(),
             ),
             "Valore/luminosità (0–100%): a 0% è nero, a 100% la tinta piena della tonalità scelta. Più pratico di R/G/B per schiarire o scurire un colore mantenendone il carattere.",
@@ -664,8 +664,10 @@ pub(crate) fn view(state: &State) -> Element<'_, Msg> {
         .spacing(12)
         .height(Length::Fill),
     ))
-    .width(Length::Fixed(560.0))
-    .height(Length::Fixed(640.0))
+    // Prima 560×640: valori HEX/RGB/HSL a capo accanto ai pulsanti e
+    // screenshot (512 px) a ridosso della barra di scorrimento.
+    .width(Length::Fixed(720.0))
+    .height(Length::Fixed((state.window_size.1 - 40.0).clamp(400.0, 800.0)))
     .padding(Padding::from(24))
     .style(move |_| overlay_style(c, dark));
     mouse_area(

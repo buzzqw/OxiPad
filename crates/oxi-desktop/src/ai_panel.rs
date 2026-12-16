@@ -192,20 +192,36 @@ pub struct Image {
     pub data: String,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct Message {
     pub role: Role,
     pub content: String,
     pub images: Vec<Image>,
-    items: Vec<markdown::Item>,
+    /// Markdown già analizzato (solo risposte dell'assistente). In
+    /// streaming cresce con [`Self::push_text`]: iced rianalizza solo
+    /// l'ultimo blocco, mentre prima ogni pezzo ricevuto rianalizzava
+    /// l'intera risposta (O(n²) sulle risposte lunghe).
+    items: markdown::Content,
+}
+
+impl Clone for Message {
+    fn clone(&self) -> Self {
+        // `markdown::Content` non è `Clone`: si rianalizza il testo.
+        Self::new(self.role, self.content.clone()).with_images(self.images.clone())
+    }
 }
 
 impl Message {
+    fn with_images(mut self, images: Vec<Image>) -> Self {
+        self.images = images;
+        self
+    }
+
     fn new(role: Role, content: String) -> Self {
         let items = if role == Role::Assistant {
-            markdown::parse(&content).collect()
+            markdown::Content::parse(&content)
         } else {
-            Vec::new()
+            markdown::Content::new()
         };
         Self {
             role,
@@ -215,8 +231,10 @@ impl Message {
         }
     }
 
-    fn reparse(&mut self) {
-        self.items = markdown::parse(&self.content).collect();
+    /// Accoda un pezzo della risposta in streaming.
+    fn push_text(&mut self, piece: &str) {
+        self.content.push_str(piece);
+        self.items.push_str(piece);
     }
 }
 
@@ -956,8 +974,7 @@ fn on_event(state: &mut State, event: Stream) -> Task<Msg> {
             }
             match ai.history.last_mut() {
                 Some(last) if last.role == Role::Assistant => {
-                    last.content.push_str(&piece);
-                    last.reparse();
+                    last.push_text(&piece);
                 }
                 _ => ai.history.push(Message::new(Role::Assistant, piece)),
             }
@@ -1451,7 +1468,7 @@ pub fn view(state: &State) -> Element<'_, Msg> {
                     .into()
             }
             Role::Assistant => container(
-                markdown::view(message.items.iter(), {
+                markdown::view(message.items.items(), {
                     let mut settings = markdown::Settings::with_text_size(12, theme.clone());
                     settings.code_size = 12.0.into();
                     settings.h1_size = 17.0.into();

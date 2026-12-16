@@ -14,8 +14,6 @@
 
 #![forbid(unsafe_code)]
 
-use std::collections::HashMap;
-
 const MATCH_SCORE: i32 = 10;
 const EXACT_CASE_BONUS: i32 = 1;
 const START_BONUS: i32 = 20;
@@ -71,8 +69,6 @@ struct PreparedQuery {
     chars: Vec<char>,
     folded: Vec<char>,
     case_sensitive: bool,
-    /// CharBag-style multiset of the folded query characters.
-    bag: HashMap<char, usize>,
 }
 
 impl PreparedQuery {
@@ -83,28 +79,30 @@ impl PreparedQuery {
             .iter()
             .map(|&c| fold_char(c, case_sensitive))
             .collect();
-        let mut bag = HashMap::with_capacity(folded.len());
-        for &character in &folded {
-            *bag.entry(character).or_insert(0) += 1;
-        }
         Self {
             chars,
             folded,
             case_sensitive,
-            bag,
         }
     }
 
-    /// Cheap necessary condition: every folded query character must occur in
-    /// the folded candidate at least as many times as in the query.
-    fn passes_bag(&self, folded_candidate: &[char]) -> bool {
-        let mut remaining = self.bag.clone();
-        for &character in folded_candidate {
-            if let Some(count) = remaining.get_mut(&character) {
-                *count = count.saturating_sub(1);
+    /// Necessary and sufficient condition for a match: the folded query
+    /// is a subsequence of the folded candidate. Checked on the `&str`
+    /// without allocating, so the (many) non-matching candidates cost no
+    /// vectors at all; it replaces the per-candidate clone of a multiset
+    /// `HashMap` that only checked character counts.
+    fn is_subsequence(&self, candidate: &str) -> bool {
+        let mut wanted = self.folded.iter();
+        let mut next = wanted.next();
+        for character in candidate.chars() {
+            let Some(&target) = next else {
+                return true;
+            };
+            if fold_char(character, self.case_sensitive) == target {
+                next = wanted.next();
             }
         }
-        remaining.values().all(|&count| count == 0)
+        next.is_none()
     }
 }
 
@@ -140,19 +138,16 @@ fn score_prepared(query: &PreparedQuery, candidate: &str) -> Option<(i32, Vec<us
     if query.chars.is_empty() {
         return Some((0, Vec::new()));
     }
+    if !query.is_subsequence(candidate) {
+        return None;
+    }
     let candidate_chars: Vec<char> = candidate.chars().collect();
     let byte_positions: Vec<usize> = candidate.char_indices().map(|(index, _)| index).collect();
     let (match_count, candidate_len) = (query.chars.len(), candidate_chars.len());
-    if candidate_len < match_count {
-        return None;
-    }
     let folded_candidate: Vec<char> = candidate_chars
         .iter()
         .map(|&c| fold_char(c, query.case_sensitive))
         .collect();
-    if !query.passes_bag(&folded_candidate) {
-        return None;
-    }
 
     // dp[k][i]: best score matching the first k+1 query chars with query
     // char k matched at candidate char i. Transitions either extend the
@@ -162,7 +157,8 @@ fn score_prepared(query: &PreparedQuery, candidate: &str) -> Option<(i32, Vec<us
     // `GAP_FIRST_PENALTY + GAP_EXTEND_PENALTY * (gap - 1)`; that affine
     // form lets a running prefix maximum answer every gap transition in
     // O(1), keeping the whole scan O(match_count * candidate_len).
-    let mut parents = vec![vec![-1i32; candidate_len]; match_count];
+    // One flat matrix (row = query char) instead of one Vec per row.
+    let mut parents = vec![-1i32; candidate_len * match_count];
     let mut previous_dp = vec![NEG; candidate_len];
     for (query_index, &query_char) in query.chars.iter().enumerate() {
         let mut current_dp = vec![NEG; candidate_len];
@@ -209,7 +205,7 @@ fn score_prepared(query: &PreparedQuery, candidate: &str) -> Option<(i32, Vec<us
             }
             if let Some((total, parent)) = best {
                 current_dp[index] = total;
-                parents[query_index][index] = parent;
+                parents[query_index * candidate_len + index] = parent;
             }
         }
         previous_dp = current_dp;
@@ -232,7 +228,7 @@ fn score_prepared(query: &PreparedQuery, candidate: &str) -> Option<(i32, Vec<us
     for query_index in (0..match_count).rev() {
         char_positions.push(byte_positions[current]);
         if query_index > 0 {
-            current = parents[query_index][current] as usize;
+            current = parents[query_index * candidate_len + current] as usize;
         }
     }
     char_positions.reverse();

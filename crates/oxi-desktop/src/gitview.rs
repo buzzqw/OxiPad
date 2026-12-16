@@ -673,15 +673,15 @@ pub fn web_url(remote: &str, branch: &str, file: &str) -> Option<String> {
     Some(format!("{base}/blob/{branch}/{file}"))
 }
 
+/// Limite per i comandi git del margine: un repository enorme, un lock o
+/// un hook bloccato non devono tenere occupato il worker per sempre.
+const GIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
+
 fn run_git(directory: &Path, args: &[&str], path: &Path) -> Option<String> {
-    let output = Command::new("git")
-        .args(args)
-        .arg(path)
-        .current_dir(directory)
-        .output()
-        .ok()?;
-    (output.status.success() || output.status.code() == Some(1))
-        .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
+    let mut argv: Vec<String> = args.iter().map(|arg| (*arg).to_string()).collect();
+    argv.push(path.to_string_lossy().into_owned());
+    let output = oxi_build::process::run("git", &argv, Some(directory), GIT_TIMEOUT).ok()?;
+    (!output.timed_out && matches!(output.status, Some(0 | 1))).then_some(output.stdout)
 }
 
 #[cfg(test)]

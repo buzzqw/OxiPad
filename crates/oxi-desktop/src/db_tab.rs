@@ -331,13 +331,18 @@ fn with_db<T>(
 
 fn load_schema(db: &mut Db) -> Result<Vec<SchemaItem>, String> {
     let tables = db.tables()?;
+    // Una query per tutte le colonne; se il server la rifiuta (permessi
+    // su information_schema), si torna a una query per tabella.
+    let mut all = db.all_columns().ok();
     let mut schema = Vec::with_capacity(tables.len());
     for (index, (name, kind)) in tables.into_iter().enumerate() {
         // Oltre 500 oggetti le colonne arrivano espandendo il nodo.
-        let columns = if index < 500 {
-            db.columns(&name).unwrap_or_default()
-        } else {
+        let columns = if index >= 500 {
             Vec::new()
+        } else if let Some(all) = all.as_mut() {
+            all.remove(&name).unwrap_or_default()
+        } else {
+            db.columns(&name).unwrap_or_default()
         };
         schema.push(SchemaItem {
             name,

@@ -8,7 +8,10 @@
 //!
 //! Non usa `text_editor` di iced né `oxi-editor-view`.
 //!
+//! Con la feature `view` (iced):
+//!
 //! ```no_run
+//! # #[cfg(feature = "view")] {
 //! use oxi_editor::{Editor, Message};
 //!
 //! struct App { editor: Editor }
@@ -22,6 +25,7 @@
 //! }
 //!
 //! let editor = Editor::open("nota.txt").unwrap();
+//! # }
 //! ```
 
 #![deny(unsafe_code)]
@@ -30,8 +34,8 @@ pub mod bench;
 mod editor;
 #[cfg(feature = "highlight")]
 pub mod highlight;
-#[cfg(feature = "view")]
 mod line_index;
+#[cfg(feature = "view")]
 mod view;
 
 pub use editor::{

@@ -1649,22 +1649,6 @@ fn temporary_path(extension: &str) -> PathBuf {
     ))
 }
 
-fn combined_output(output: &std::process::Output) -> String {
-    let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    if !stderr.trim().is_empty() {
-        if !text.is_empty() && !text.ends_with('\n') {
-            text.push('\n');
-        }
-        text.push_str(&stderr);
-    }
-    text
-}
-
-/// Esegue ChkTeX/lacheck/latexindent/tex-fmt sul testo dato.
-///
-/// Il file temporaneo viene sempre rimosso. I formattatori restituiscono il
-/// nuovo testo in [`ToolRun::formatted`] solo se il comando è riuscito.
 /// Converte il sottoinsieme normalizzato di LaTeX-math in math Typst
 /// per l'anteprima formule (fedeltà lossy dichiarata, come upstream:
 /// comandi sconosciuti diventano identificatori). Gestione esplicita
@@ -1859,59 +1843,72 @@ pub fn render_math_png_typst(formula: &str) -> Result<Vec<u8>, String> {
     result
 }
 
+/// Limite per ChkTeX/lacheck/latexindent/tex-fmt: girano su un worker,
+/// ma un processo appeso non deve restare vivo per sempre.
+const EXTERNAL_TOOL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Esegue ChkTeX/lacheck/latexindent/tex-fmt sul testo dato.
+///
+/// Il file temporaneo viene sempre rimosso. I formattatori restituiscono il
+/// nuovo testo in [`ToolRun::formatted`] solo se il comando è riuscito.
 pub fn run_external_tool(tool: &str, text: &str) -> Result<ToolRun, String> {
     let source = temporary_path("tex");
     std::fs::write(&source, text).map_err(|error| format!("File temporaneo: {error}"))?;
-    let result = (|| {
-        let mut command = Command::new(tool);
-        match tool {
-            "chktex" => {
-                command.arg("-q").arg(&source);
-            }
-            "lacheck" => {
-                command.arg(&source);
-            }
-            "latexindent" => {
-                let output = source.with_extension("indent.tex");
-                command.arg("-o").arg(&output).arg(&source);
-                let run = command
-                    .output()
-                    .map_err(|error| format!("{tool}: {error}"))?;
-                if !run.status.success() {
-                    return Err(combined_output(&run));
-                }
-                let formatted =
-                    std::fs::read_to_string(&output).map_err(|error| format!("{tool}: {error}"))?;
-                let _ = std::fs::remove_file(&output);
-                return Ok(ToolRun {
-                    output: combined_output(&run),
-                    formatted: Some(formatted),
-                });
-            }
-            "tex-fmt" => {
-                command.arg(&source);
-                let run = command
-                    .output()
-                    .map_err(|error| format!("{tool}: {error}"))?;
-                if !run.status.success() {
-                    return Err(combined_output(&run));
-                }
-                let formatted =
-                    std::fs::read_to_string(&source).map_err(|error| format!("{tool}: {error}"))?;
-                return Ok(ToolRun {
-                    output: combined_output(&run),
-                    formatted: Some(formatted),
-                });
-            }
-            other => return Err(format!("Strumento sconosciuto: {other}")),
-        }
-        let run = command
-            .output()
+    let source_arg = source.to_string_lossy().into_owned();
+    let run = |args: Vec<String>| -> Result<oxi_build::process::ProcessOutput, String> {
+        let output = oxi_build::process::run(tool, &args, None, EXTERNAL_TOOL_TIMEOUT)
             .map_err(|error| format!("{tool}: {error}"))?;
-        Ok(ToolRun {
-            output: combined_output(&run),
-            formatted: None,
-        })
+        if output.timed_out {
+            let secs = EXTERNAL_TOOL_TIMEOUT.as_secs();
+            return Err(format!("{tool}: tempo scaduto ({secs} s)"));
+        }
+        Ok(output)
+    };
+    let result = (|| match tool {
+        "chktex" | "lacheck" => {
+            let mut args = Vec::new();
+            if tool == "chktex" {
+                args.push("-q".to_string());
+            }
+            args.push(source_arg.clone());
+            let output = run(args)?;
+            Ok(ToolRun {
+                output: output.combined(),
+                formatted: None,
+            })
+        }
+        "latexindent" => {
+            let target = source.with_extension("indent.tex");
+            let output = run(vec![
+                "-o".to_string(),
+                target.to_string_lossy().into_owned(),
+                source_arg.clone(),
+            ])?;
+            if !output.success() {
+                let _ = std::fs::remove_file(&target);
+                return Err(output.combined());
+            }
+            let formatted =
+                std::fs::read_to_string(&target).map_err(|error| format!("{tool}: {error}"))?;
+            let _ = std::fs::remove_file(&target);
+            Ok(ToolRun {
+                output: output.combined(),
+                formatted: Some(formatted),
+            })
+        }
+        "tex-fmt" => {
+            let output = run(vec![source_arg.clone()])?;
+            if !output.success() {
+                return Err(output.combined());
+            }
+            let formatted =
+                std::fs::read_to_string(&source).map_err(|error| format!("{tool}: {error}"))?;
+            Ok(ToolRun {
+                output: output.combined(),
+                formatted: Some(formatted),
+            })
+        }
+        other => Err(format!("Strumento sconosciuto: {other}")),
     })();
     let _ = std::fs::remove_file(&source);
     result

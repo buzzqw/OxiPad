@@ -73,6 +73,7 @@ pub(crate) fn update_panels_handles(msg: &Msg) -> bool {
             | Msg::GitPush
             | Msg::GitRefresh
             | Msg::GitSnapshotDone(..)
+            | Msg::GitInspected(..)
             | Msg::GitStageAll
             | Msg::GitStash
             | Msg::GitStashPop
@@ -1134,16 +1135,23 @@ pub(crate) fn update_panels(state: &mut State, msg: Msg) -> Task<Msg> {
         Msg::History(edit) => return local_history::update(state, edit),
         Msg::GitRefresh => {
             let dir = git_panel::search_dir(state);
+            // Processi git: su un thread bloccante, non su un worker async.
             return Task::perform(
                 async move {
-                    let root = gitview::repo_root(&dir)?;
-                    let entries = gitview::repo_entries(&root)?;
-                    let branch = gitview::current_branch(&root);
-                    Some((root, entries, branch))
+                    tokio::task::spawn_blocking(move || {
+                        let root = gitview::repo_root(&dir)?;
+                        let entries = gitview::repo_entries(&root)?;
+                        let branch = gitview::current_branch(&root);
+                        Some((root, entries, branch))
+                    })
+                    .await
+                    .ok()
+                    .flatten()
                 },
                 Msg::GitSnapshotDone,
             );
         }
+        Msg::GitInspected(result) => state.git_inspected(*result),
         Msg::GitSnapshotDone(snapshot) => {
             state.git_tab_snapshot = snapshot;
             return git_panel::refresh_tab(state);

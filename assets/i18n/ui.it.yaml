@@ -1,0 +1,12 @@
+# Visualizzazione italiana delle etichette sorgente rimaste in inglese.
+# Le etichette in `menu.rs` restano quelle dell'upstream (chiavi di
+# parità, icone e scorciatoie in `fixtures/ui/`): qui solo il testo
+# mostrato con l'interfaccia in italiano. Verificato da
+# `menu::tests::italian_menus_have_no_english_labels`.
+language: it
+strings:
+  "Column editor…": "Editor a colonne…"
+  "Column editor": "Editor a colonne"
+  "Ruota split view": "Ruota vista divisa"
+  "Web Search": "Ricerca web"
+  "Chiudi split view": "Chiudi vista divisa"

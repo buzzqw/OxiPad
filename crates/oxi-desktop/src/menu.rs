@@ -4117,6 +4117,130 @@ mod tests {
         }
     }
 
+    /// Con l'interfaccia in italiano nessuna voce resta in inglese (es.
+    /// «Column editor…»): etichette di più parole identiche nella
+    /// tabella inglese e fatte di parole inglesi comuni. Termini d'uso
+    /// corrente (File, Plugin, Build, Diff, Macro, Zoom, Bookmark…) e
+    /// nomi propri sono ammessi.
+    #[test]
+    fn italian_menus_have_no_english_labels() {
+        const ENGLISH: &[&str] = &[
+            "editor",
+            "column",
+            "new",
+            "open",
+            "close",
+            "save",
+            "find",
+            "replace",
+            "toggle",
+            "show",
+            "hide",
+            "run",
+            "view",
+            "settings",
+            "options",
+            "window",
+            "help",
+            "tools",
+            "text",
+            "select",
+            "selection",
+            "next",
+            "previous",
+            "insert",
+            "delete",
+            "copy",
+            "paste",
+            "sort",
+            "remove",
+            "duplicate",
+            "join",
+            "split",
+            "comment",
+            "export",
+            "import",
+            "print",
+            "preview",
+            "reset",
+            "record",
+            "play",
+            "stop",
+            "manager",
+            "panel",
+            "document",
+            "search",
+            "results",
+            "full",
+            "screen",
+            "wrap",
+            "whitespace",
+            "indent",
+            "trim",
+            "trailing",
+            "move",
+            "current",
+            "recent",
+            "project",
+            "session",
+            "spell",
+            "check",
+            "language",
+            "theme",
+            "size",
+            "table",
+            "list",
+            "image",
+            "link",
+            "clean",
+            "clear",
+            "count",
+            "statistics",
+            "about",
+            "update",
+            "side",
+            "bottom",
+            "type",
+            "ending",
+            "template",
+            "web",
+            "position",
+            "rotate",
+            "files",
+            "lines",
+        ];
+        let mut menus = build(&context());
+        crate::i18n::translate_menus(&mut menus, "it");
+        let english = |label: &str| {
+            let words: Vec<String> = label
+                .split(|c: char| !c.is_alphabetic())
+                .filter(|word| !word.is_empty())
+                .map(str::to_lowercase)
+                .collect();
+            let hits = words
+                .iter()
+                .filter(|word| ENGLISH.contains(&word.as_str()))
+                .count();
+            hits >= 2
+                && hits * 2 >= words.len()
+                && !words.iter().any(|word| {
+                    [
+                        "di", "il", "la", "le", "per", "del", "della", "con", "da", "e", "in",
+                    ]
+                    .contains(&word.as_str())
+                })
+        };
+        let found: Vec<String> = leaves(&menus)
+            .into_iter()
+            .filter(|(path, _)| path.split(" › ").any(english))
+            .map(|(path, _)| path)
+            .collect();
+        assert!(
+            found.is_empty(),
+            "voci in inglese nel menu italiano: {found:#?}"
+        );
+    }
+
     /// La barra dei menu non aggiunge voci a quelle dell'upstream.
     #[test]
     fn the_bar_adds_nothing_to_upstream() {

@@ -53,7 +53,18 @@ pub(crate) fn run_action(state: &mut State, action: Action) -> Task<Msg> {
     // I gestori scrivono ancora i mirror legacy: riallinea il layout
     // anche quando si entra dalle azioni (test inclusi), non solo da
     // `update`.
-    Task::batch([task, super::update_panels::reconcile_panel_layout(state)])
+    // Chiamata diretta (fuori da `update`): raccoglie anche i task in
+    // background; dentro `update` lo fa l'uscita più esterna.
+    let background = if state.update_depth == 0 {
+        state.take_background()
+    } else {
+        Task::none()
+    };
+    Task::batch([
+        task,
+        super::update_panels::reconcile_panel_layout(state),
+        background,
+    ])
 }
 
 /// Corpo del riquadro «Pannello caratteri»: il carattere al cursore e i
