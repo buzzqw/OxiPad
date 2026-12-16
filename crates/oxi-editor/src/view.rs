@@ -35,6 +35,27 @@ pub fn mark_color(color: u8) -> Color {
     Color::from_rgba8(r, g, b, 0.43)
 }
 
+/// Intervallo byte delle righe visibili. Con il word wrap `top_line()`
+/// è una riga visuale, non logica: usarlo in `offset_for` restringeva il
+/// range a una riga molto più avanti e faceva sparire le diagnostiche.
+fn visible_byte_range(editor: &Editor, rows: u64) -> (u64, u64) {
+    let wrap = editor.word_wrap();
+    let from = editor.offset_for(editor.top_logical_line(), 0).0;
+    let last_line = if wrap {
+        let last_visual =
+            (editor.top_line() + rows + 1).min(editor.visual_line_count().saturating_sub(1));
+        editor.line_at_visual_row(last_visual).0
+    } else {
+        (editor.top_line() + rows + 1).min(editor.line_count().saturating_sub(1))
+    };
+    let to = if last_line + 1 < editor.line_count() {
+        editor.offset_for(last_line + 1, 0).0
+    } else {
+        editor.len_bytes() as u64
+    };
+    (from, to)
+}
+
 /// Squiggle diagnostici ed evidenziazione della coppia corrispondente
 /// (parentesi/ambienti), disegnati sopra il testo in entrambi i rami.
 fn paint_editor_overlays(
@@ -92,8 +113,7 @@ fn paint_editor_overlays(
         }
     };
     // Parola sotto il cursore: solo le occorrenze nelle righe visibili.
-    let visible_from = editor.offset_for(editor.top_line(), 0).0;
-    let visible_to = editor.offset_for(editor.top_line() + rows + 1, 0).0;
+    let (visible_from, visible_to) = visible_byte_range(editor, rows);
     let word_color = Color::from_rgba(0.35, 0.6, 0.95, 0.28);
     let find_color = Color::from_rgba(0.55, 0.8, 0.3, 0.32);
     let words = editor.word_highlights().iter().map(|hit| (hit, word_color));
@@ -2012,6 +2032,21 @@ mod tests {
             "{rect:?}"
         );
         assert!(approx(rect.y, 20.0 + e.metrics().row_height), "{rect:?}");
+    }
+
+    #[test]
+    fn visible_byte_range_in_wrap_include_le_righe_visibili() {
+        let mut e = Editor::from_text(&"parola ".repeat(50).repeat(100));
+        e.set_viewport(20, 20);
+        e.set_word_wrap(true);
+        e.scroll_to_row(1000);
+        let (line, _) = e.line_at_visual_row(e.top_line());
+        let offset = e.offset_for(line, 0).0;
+        let (from, to) = visible_byte_range(&e, 20);
+        assert!(
+            offset >= from && offset < to,
+            "riga visibile {line} fuori range {from}..{to} (offset {offset})"
+        );
     }
 
     #[test]
