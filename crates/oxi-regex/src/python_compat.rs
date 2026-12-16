@@ -17,7 +17,7 @@
 //!
 //! Offsets are **byte** offsets; Python callers convert them to characters.
 
-use regex::Regex;
+use regex_automata::{Input, PatternID, meta};
 use std::collections::HashMap;
 
 /// Which matching engine a pattern needs.
@@ -379,8 +379,65 @@ pub struct Match {
     pub groups: Vec<Option<String>>,
 }
 
+/// Motore lineare: `regex_automata::meta::Regex` configurato come
+/// `regex::Regex::new` (stessi limiti e semantica), ma senza DFA one-pass.
+/// Il lexer compila decine di regex ancorate con gruppi; per ognuna il
+/// one-pass costruiva una tabella sull'alfabeto Unicode (~73 KB l'una,
+/// 1,5 MB vivi per il solo lexer Rust, misurati con heaptrack). Senza, le
+/// catture passano al backtracker limitato o al PikeVM.
+struct Linear(meta::Regex);
+
+impl Linear {
+    fn new(source: &str) -> Result<Self, RegexError> {
+        let config = meta::Config::new()
+            .nfa_size_limit(Some(10 * (1 << 20)))
+            .hybrid_cache_capacity(2 * (1 << 20))
+            .match_kind(regex_automata::MatchKind::LeftmostFirst)
+            .utf8_empty(true)
+            .onepass(false);
+        meta::Builder::new()
+            .configure(config)
+            .syntax(regex_automata::util::syntax::Config::new().utf8(true))
+            .build(source)
+            .map(Linear)
+            .map_err(|error| {
+                // Stesso messaggio di `regex::Regex::new`.
+                RegexError::Invalid(
+                    regex::Regex::new(source)
+                        .err()
+                        .map_or_else(|| error.to_string(), |e| e.to_string()),
+                )
+            })
+    }
+
+    fn find_at(&self, text: &str, pos: usize) -> Option<(usize, usize)> {
+        self.0
+            .search(&Input::new(text).span(pos..text.len()))
+            .map(|m| (m.start(), m.end()))
+    }
+
+    fn captures_at(&self, text: &str, pos: usize) -> Option<CaptureSpans> {
+        let mut caps = self.0.create_captures();
+        self.0
+            .search_captures(&Input::new(text).span(pos..text.len()), &mut caps);
+        caps.is_match().then(|| {
+            (0..caps.group_len())
+                .map(|index| caps.get_group(index).map(|span| (span.start, span.end)))
+                .collect()
+        })
+    }
+
+    fn captures_len(&self) -> usize {
+        self.0.group_info().group_len(PatternID::ZERO)
+    }
+
+    fn capture_names(&self) -> Vec<Option<&str>> {
+        self.0.group_info().pattern_names(PatternID::ZERO).collect()
+    }
+}
+
 enum Compiled {
-    Linear(Regex),
+    Linear(Linear),
     Fancy(fancy_regex::Regex),
 }
 
@@ -394,7 +451,7 @@ impl Compiled {
 
     fn capture_names(&self) -> Vec<Option<&str>> {
         match self {
-            Compiled::Linear(re) => re.capture_names().collect(),
+            Compiled::Linear(re) => re.capture_names(),
             Compiled::Fancy(re) => re.capture_names().collect(),
         }
     }
@@ -533,9 +590,7 @@ impl CompiledRegex {
             format!("(?{prefix}){}", classification.translated)
         };
         let compiled = match classification.engine {
-            Engine::Linear => Compiled::Linear(
-                Regex::new(&source).map_err(|e| RegexError::Invalid(e.to_string()))?,
-            ),
+            Engine::Linear => Compiled::Linear(Linear::new(&source)?),
             Engine::Fancy => Compiled::Fancy(
                 fancy_regex::Regex::new(&source).map_err(|e| RegexError::Invalid(e.to_string()))?,
             ),
@@ -565,7 +620,7 @@ impl CompiledRegex {
         let mut pos = 0usize;
         loop {
             let found = match &self.compiled {
-                Compiled::Linear(re) => re.find_at(text, pos).map(|m| (m.start(), m.end())),
+                Compiled::Linear(re) => re.find_at(text, pos),
                 Compiled::Fancy(re) => re
                     .find_from_pos(text, pos)
                     .map_err(|e| RegexError::Invalid(e.to_string()))?
@@ -591,7 +646,7 @@ impl CompiledRegex {
     /// is why the lexer matches the whole prefix and rejects a later start.
     pub fn find_at(&self, text: &str, pos: usize) -> Result<Option<(usize, usize)>, RegexError> {
         match &self.compiled {
-            Compiled::Linear(re) => Ok(re.find_at(text, pos).map(|m| (m.start(), m.end()))),
+            Compiled::Linear(re) => Ok(re.find_at(text, pos)),
             Compiled::Fancy(re) => re
                 .find_from_pos(text, pos)
                 .map(|found| found.map(|m| (m.start(), m.end())))
@@ -602,11 +657,7 @@ impl CompiledRegex {
     /// Captures for the first match at or after `pos`, with byte spans.
     pub fn captures_at(&self, text: &str, pos: usize) -> Result<Option<CaptureSpans>, RegexError> {
         match &self.compiled {
-            Compiled::Linear(re) => Ok(re.captures_at(text, pos).map(|caps| {
-                (0..caps.len())
-                    .map(|index| caps.get(index).map(|found| (found.start(), found.end())))
-                    .collect::<Vec<_>>()
-            })),
+            Compiled::Linear(re) => Ok(re.captures_at(text, pos)),
             Compiled::Fancy(re) => re
                 .captures_from_pos(text, pos)
                 .map(|found| {
@@ -623,13 +674,8 @@ impl CompiledRegex {
     /// Captures for the first match, with byte spans; `None` for groups that
     /// did not participate.
     pub fn captures(&self, text: &str) -> Result<Option<CaptureSpans>, RegexError> {
-        let collect = |caps: &regex::Captures<'_>| {
-            (0..caps.len())
-                .map(|index| caps.get(index).map(|found| (found.start(), found.end())))
-                .collect::<Vec<_>>()
-        };
         match &self.compiled {
-            Compiled::Linear(re) => Ok(re.captures(text).map(|caps| collect(&caps))),
+            Compiled::Linear(re) => Ok(re.captures_at(text, 0)),
             Compiled::Fancy(re) => re
                 .captures(text)
                 .map(|found| {
@@ -647,7 +693,7 @@ impl CompiledRegex {
     /// this stops at the first match state instead of computing the span.
     pub fn is_match(&self, text: &str) -> Result<bool, RegexError> {
         match &self.compiled {
-            Compiled::Linear(re) => Ok(re.is_match(text)),
+            Compiled::Linear(re) => Ok(re.0.is_match(text)),
             Compiled::Fancy(re) => re
                 .is_match(text)
                 .map_err(|e| RegexError::Invalid(e.to_string())),
@@ -657,7 +703,7 @@ impl CompiledRegex {
     /// The first match, if any.
     pub fn find(&self, text: &str) -> Result<Option<(usize, usize)>, RegexError> {
         match &self.compiled {
-            Compiled::Linear(re) => Ok(re.find(text).map(|m| (m.start(), m.end()))),
+            Compiled::Linear(re) => Ok(re.find_at(text, 0)),
             Compiled::Fancy(re) => re
                 .find(text)
                 .map(|found| found.map(|m| (m.start(), m.end())))

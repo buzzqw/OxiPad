@@ -12,5 +12,7 @@ proptest = "1"
 
 [dependencies]
 regex = "1"
+# Già nel grafo tramite `regex`: serve per spegnere il DFA one-pass.
+regex-automata = "0.4"
 fancy-regex = "0.14"
 unicode-normalization = "0.1"

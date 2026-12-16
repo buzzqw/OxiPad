@@ -5007,6 +5007,7 @@ dependencies = [
  "fancy-regex",
  "proptest",
  "regex",
+ "regex-automata",
  "unicode-normalization",
 ]
 
