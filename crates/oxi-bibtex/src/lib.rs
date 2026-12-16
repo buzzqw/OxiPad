@@ -27,39 +27,79 @@ pub(crate) fn collect(chars: &[char]) -> String {
 
 /// Remove `%` comments outside braced fields and quoted strings.
 pub fn strip_bib_comments(text: &str) -> String {
-    let chars = to_chars(text);
-    let mut out: Vec<char> = Vec::with_capacity(chars.len());
+    // Sui byte: tutti i delimitatori sono ASCII e i tagli cadono solo su
+    // `%` e `\n`, quindi sempre su confini di carattere. Prima due
+    // `Vec<char>` grandi quanto il testo (4 byte per carattere).
+    let bytes = text.as_bytes();
+    let length = bytes.len();
+    let mut out = String::with_capacity(length);
+    let mut kept_from = 0usize;
     let mut depth = 0usize;
     let mut in_quote = false;
-    let mut index = 0;
-    let length = chars.len();
+    let mut index = 0usize;
     while index < length {
-        let c = chars[index];
-        if c == '\\' && index + 1 < length {
-            out.push(c);
-            out.push(chars[index + 1]);
+        let c = bytes[index];
+        if c == b'\\' && index + 1 < length {
+            // Il carattere escapato resta com'è; se è multibyte, i suoi
+            // byte di continuazione (>= 0x80) non sono delimitatori.
             index += 2;
             continue;
         }
-        if c == '"' {
+        if c == b'"' {
             in_quote = !in_quote;
         } else if !in_quote {
-            if c == '{' {
+            if c == b'{' {
                 depth += 1;
-            } else if c == '}' && depth > 0 {
+            } else if c == b'}' && depth > 0 {
                 depth -= 1;
-            } else if c == '%' && depth == 0 {
-                index = chars[index..]
-                    .iter()
-                    .position(|&x| x == '\n')
-                    .map_or(length, |p| p + index);
+            } else if c == b'%' && depth == 0 {
+                out.push_str(&text[kept_from..index]);
+                index = memchr_newline(&bytes[index..]).map_or(length, |p| p + index);
+                kept_from = index;
                 continue;
             }
         }
-        out.push(c);
         index += 1;
     }
-    out.into_iter().collect()
+    out.push_str(&text[kept_from..]);
+    out
+}
+
+fn memchr_newline(bytes: &[u8]) -> Option<usize> {
+    bytes.iter().position(|&b| b == b'\n')
+}
+
+/// Prefiltro sui byte: `false` solo se `text` non può contenere
+/// intestazioni `@tipo{` / `@tipo(` (né prima né dopo aver tolto i
+/// commenti). Accetta sempre almeno tutto ciò che accettano
+/// [`parse_bibtex_entries`] e gli scanner di chiavi: i byte non ASCII
+/// contano come possibili lettere o spazi Unicode, e un `%` dopo il tipo
+/// come commento che potrebbe precedere la parentesi.
+pub fn may_contain_entries(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    let mut from = 0usize;
+    while let Some(offset) = bytes[from..].iter().position(|&b| b == b'@') {
+        let at = from + offset;
+        from = at + 1;
+        if !bytes.get(at + 1).is_some_and(u8::is_ascii_alphabetic) {
+            continue;
+        }
+        let mut j = at + 2;
+        while j < bytes.len()
+            && (bytes[j].is_ascii_alphanumeric()
+                || matches!(bytes[j], b'_' | b'-')
+                || bytes[j] >= 0x80)
+        {
+            j += 1;
+        }
+        while j < bytes.len() && (bytes[j].is_ascii_whitespace() || bytes[j] >= 0x80) {
+            j += 1;
+        }
+        if matches!(bytes.get(j), Some(b'{' | b'(' | b'%')) {
+            return true;
+        }
+    }
+    false
 }
 
 /// Split an entry body on top-level commas, respecting braces and quotes.
@@ -233,6 +273,11 @@ fn first_author_surname(author: &str) -> String {
 /// A repeated key keeps its first position and takes the last value, like a
 /// Python dict.
 pub fn parse_bibtex_entries(text: &str) -> Vec<(String, Entry)> {
+    // Un `.tex` senza voci (il caso comune: l'indice LaTeX passa qui ogni
+    // sorgente) non paga la copia a `Vec<char>` di tutto il testo.
+    if !may_contain_entries(text) {
+        return Vec::new();
+    }
     let uncommented = to_chars(&strip_bib_comments(text));
     let mut entries: Vec<(String, Entry)> = Vec::new();
     let mut index_of: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
@@ -290,6 +335,84 @@ pub fn parse_bibtex_entries(text: &str) -> Vec<(String, Entry)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// La versione a caratteri di prima, come riferimento.
+    fn strip_reference(text: &str) -> String {
+        let chars: Vec<char> = text.chars().collect();
+        let mut out: Vec<char> = Vec::new();
+        let (mut depth, mut in_quote, mut index) = (0usize, false, 0usize);
+        while index < chars.len() {
+            let c = chars[index];
+            if c == '\\' && index + 1 < chars.len() {
+                out.push(c);
+                out.push(chars[index + 1]);
+                index += 2;
+                continue;
+            }
+            if c == '"' {
+                in_quote = !in_quote;
+            } else if !in_quote {
+                if c == '{' {
+                    depth += 1;
+                } else if c == '}' && depth > 0 {
+                    depth -= 1;
+                } else if c == '%' && depth == 0 {
+                    index = chars[index..]
+                        .iter()
+                        .position(|&x| x == '\n')
+                        .map_or(chars.len(), |p| p + index);
+                    continue;
+                }
+            }
+            out.push(c);
+            index += 1;
+        }
+        out.into_iter().collect()
+    }
+
+    #[test]
+    fn byte_strip_matches_the_char_version() {
+        for text in [
+            "",
+            "%",
+            "a % c\nb",
+            "città % è\nperché",
+            "\\% non è commento % sì\n",
+            "\\é%x\ny",
+            "\\",
+            "x\\",
+            "title={50% coverage} % via\n",
+            "\"% dentro\" % fuori\nz",
+            "}}% chiusa in più\n{%",
+            "@article{k, note = {α % β}} % γ\n@book(x,)",
+            "€%\n€\\€%€",
+        ] {
+            assert_eq!(strip_bib_comments(text), strip_reference(text), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn entry_prefilter_never_rejects_a_header() {
+        for (text, expected) in [
+            ("", false),
+            ("mail a@gmail.com e \\@ifnextchar", false),
+            ("@article{k, title={T}}", true),
+            ("@book (k,)", true),
+            ("@misc%commento\n{k,}", true),
+            ("@tipo\u{a0}{k,}", true),
+            ("@@@", false),
+            ("@1abc{", false),
+        ] {
+            assert_eq!(may_contain_entries(text), expected, "{text:?}");
+            if !expected {
+                assert!(parse_bibtex_entries(text).is_empty());
+            }
+        }
+        // Mai un falso negativo rispetto al parser.
+        for text in ["@misc%c\n{k, year = {2020}}", "@tipo\u{a0}{k, a = {b}}"] {
+            assert!(may_contain_entries(text));
+        }
+    }
 
     #[test]
     fn comments_respect_braces_and_quotes() {

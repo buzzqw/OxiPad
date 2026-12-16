@@ -531,6 +531,9 @@ pub fn scan_bibitems(code: &str) -> BTreeSet<String> {
 
 /// BibTeX entry keys from a `.bib` source.
 pub fn scan_bib_entries(code: &str) -> BTreeSet<String> {
+    if !oxi_bibtex::may_contain_entries(code) {
+        return BTreeSet::new();
+    }
     let chars: Vec<char> = code.chars().collect();
     let mut keys = BTreeSet::new();
     let mut i = 0usize;

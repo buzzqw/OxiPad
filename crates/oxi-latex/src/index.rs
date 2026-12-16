@@ -38,6 +38,8 @@ fn line_starts(text: &str) -> (Vec<usize>, Vec<usize>) {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IndexedSource {
     pub path: Option<PathBuf>,
+    /// Testo originale. [`LatexIndex::build`] lo svuota (con le mappe
+    /// delle righe) a fine costruzione: dopo restano `path` e `code`.
     pub text: String,
     /// Comments masked with spaces, so offsets match the editor buffer.
     pub code: String,
@@ -561,6 +563,14 @@ impl LatexIndex {
             .collect();
         index.label_contexts = label_contexts(&definitions, &sources);
 
+        // Dopo il build servono solo `path` e `code`: il testo originale e
+        // le mappe delle righe erano una seconda copia del documento (più
+        // ~1 MB di offset su 3 MB) tenuta finché l'indice resta in cache.
+        for source in &mut index.sources {
+            source.text = String::new();
+            source.line_starts = Vec::new();
+            source.byte_line_starts = Vec::new();
+        }
         let _ = current_path;
         index
     }
