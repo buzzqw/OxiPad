@@ -681,7 +681,7 @@ pub(crate) fn update_editor(state: &mut State, msg: Msg) -> Task<Msg> {
                         Some(Modal::Prompt)
                             if matches!(
                                 state.prompt.as_ref().map(|prompt| prompt.kind),
-                                Some(PromptKind::UpdateInstall)
+                                Some(PromptKind::UpdateInstall | PromptKind::UpdateRestart)
                             ) =>
                         {
                             return update(state, Msg::PromptSubmit);

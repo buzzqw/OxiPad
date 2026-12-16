@@ -1093,7 +1093,11 @@ pub(crate) fn prompt_overlay(state: &State) -> Element<'_, Msg> {
     };
     // L'aggiornamento non chiede testo: niente campo (il cui placeholder
     // troncava il messaggio), hint come testo a capo e pulsante Aggiorna.
-    let is_update = prompt.kind == PromptKind::UpdateInstall;
+    let is_update = matches!(
+        prompt.kind,
+        PromptKind::UpdateInstall | PromptKind::UpdateRestart
+    );
+    let restart = prompt.kind == PromptKind::UpdateRestart;
     let input: Element<'_, Msg> = if is_update {
         text(prompt.hint.clone())
             .size(12)
@@ -1135,10 +1139,20 @@ pub(crate) fn prompt_overlay(state: &State) -> Element<'_, Msg> {
             input,
             row![
                 Space::new().width(Length::Fill),
-                settings_button(c, "Annulla", Msg::PromptClose),
                 settings_button(
                     c,
-                    if is_update { "Aggiorna" } else { "OK" },
+                    if restart { "Più tardi" } else { "Annulla" },
+                    Msg::PromptClose,
+                ),
+                settings_button(
+                    c,
+                    if restart {
+                        "Riavvia ora"
+                    } else if is_update {
+                        "Aggiorna"
+                    } else {
+                        "OK"
+                    },
                     Msg::PromptSubmit,
                 ),
             ]

@@ -4136,6 +4136,56 @@ fn update_check_404_says_no_release_not_failure() {
     let _ = fs::remove_dir_all(&env.root);
 }
 
+/// Mai un downgrade: una release più vecchia della versione in uso non
+/// propone l'installazione. Una più nuova mostra note e dimensione; dopo
+/// l'installazione «Più tardi» lascia la nuova versione al prossimo avvio
+/// e un nuovo controllo ripropone solo il riavvio.
+#[test]
+fn update_check_never_downgrades_and_restart_can_wait() {
+    isolate_network();
+    let env = Env::new("aggiorna-versioni");
+    let (mut state, _) = fresh(&env, 990, Doc::Tex);
+    let release = |tag: &str| crate::ReleaseInfo {
+        tag: tag.to_string(),
+        url: "https://example.test/release".to_string(),
+        asset: Some((
+            "https://example.test/oxipad".to_string(),
+            95 * 1024 * 1024,
+            Some("https://example.test/oxipad.sha256".to_string()),
+        )),
+        notes: "## Novità\n\n- più veloce\n\n**Full Changelog**: x".to_string(),
+    };
+    let _ = update(&mut state, Msg::UpdateCheckDone(Ok(release("v0.0.1"))));
+    let (_, body) = state.info.take().expect("riquadro aggiornamenti");
+    assert!(body.contains("più recente"), "{body}");
+    assert!(state.pending_update.is_none() && state.prompt.is_none());
+
+    let _ = update(&mut state, Msg::UpdateCheckDone(Ok(release("v999.0.0"))));
+    let prompt = state.prompt.clone().expect("proposta di aggiornamento");
+    assert_eq!(prompt.kind, PromptKind::UpdateInstall);
+    assert!(
+        prompt.hint.contains("95 MB") && prompt.hint.contains("più veloce"),
+        "{}",
+        prompt.hint
+    );
+    assert!(!prompt.hint.contains("Full Changelog"));
+    let _ = update(&mut state, Msg::PromptClose);
+    assert!(state.pending_update.is_none());
+
+    // Installato senza riavvio: «Più tardi», poi un nuovo controllo
+    // ripropone il riavvio invece di riscaricare.
+    state.update_installed = Some("v999.0.0".to_string());
+    let _ = update(&mut state, Msg::UpdateCheckDone(Ok(release("v999.0.0"))));
+    assert_eq!(
+        state.prompt.as_ref().map(|prompt| prompt.kind),
+        Some(PromptKind::UpdateRestart)
+    );
+    let _ = update(&mut state, Msg::PromptClose);
+    assert!(state.prompt.is_none());
+    assert!(state.status.contains("prossimo avvio"), "{}", state.status);
+    let _ = fs::remove_dir_all(&env.root);
+}
+
 /// Regressione: Esc sul dialogo «chiudere senza salvare?» deve risolvere
 /// la conferma anche nel modello (Cancel). Lasciare il pending aperto
 /// faceva ignorare al modello ogni comando successivo: la scheda

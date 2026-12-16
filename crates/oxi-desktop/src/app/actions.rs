@@ -2380,9 +2380,17 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
                         .get("assets")
                         .and_then(serde_json::Value::as_array)
                         .and_then(|assets| release_asset(assets, std::env::consts::ARCH));
-                    Ok::<(String, String, Option<(String, usize, Option<String>)>), UpdateCheckError>(
-                        (tag, url, asset),
-                    )
+                    let notes = body
+                        .get("body")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or_default()
+                        .to_string();
+                    Ok::<ReleaseInfo, UpdateCheckError>(ReleaseInfo {
+                        tag,
+                        url,
+                        asset,
+                        notes,
+                    })
                 },
                 Msg::UpdateCheckDone,
             );

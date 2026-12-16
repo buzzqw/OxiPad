@@ -2940,6 +2940,7 @@ Highlights:
 - **PDF viewer:** `/PageLabels` still missing.
 - **Git panel:** no SVN (out of scope) by design.
 - **Update check:** queries GitHub's public `releases/latest` endpoint for this repository and maps 404 to a dedicated “no release available” message.
+- **Updating (Help › Check for Updates):** only a release newer than the running version is offered (never a downgrade), with its size and release notes. Before downloading OxiPad checks that the folder of the executable is writable (a system-wide install must be updated with its package manager). The download must match the release's published SHA-256, and the new binary must start and report the expected version (`--version`) before it replaces the installed one; otherwise the installed version is left untouched. No backup copy is kept next to the executable. Afterwards **Restart now** saves the session (unsaved documents included) and starts the new version; **Later** keeps working with the current one and the new version starts next time.
 
 ---
 

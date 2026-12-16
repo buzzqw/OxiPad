@@ -393,6 +393,7 @@ impl State {
             spell_diags: Vec::new(),
             spell_last_run: None,
             pending_update: None,
+            update_installed: None,
             editorconfig_cache: std::collections::HashMap::new(),
             refcheck_open: false,
             refcheck_items: Vec::new(),

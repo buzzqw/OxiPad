@@ -212,6 +212,14 @@ impl State {
                     self.pending_update = None;
                     self.status = "Aggiornamento annullato".to_string();
                 }
+                if let Some(tag) = self.update_installed.clone().filter(|_| {
+                    matches!(
+                        self.prompt.as_ref().map(|prompt| prompt.kind),
+                        Some(PromptKind::UpdateRestart)
+                    )
+                }) {
+                    self.status = format!("OxiPad {tag} installato: parte al prossimo avvio");
+                }
                 self.prompt = None;
                 self.bib_wizard = None;
                 self.set_editor_keyboard(true);

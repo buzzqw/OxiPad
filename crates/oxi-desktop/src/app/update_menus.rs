@@ -473,14 +473,31 @@ pub(crate) fn update_menus(state: &mut State, msg: Msg) -> Task<Msg> {
                         dirs.len()
                     );
                 }
+                PromptKind::UpdateRestart => {
+                    if std::env::var_os("OXIPAD_NO_UPDATE_CHECK").is_some() {
+                        state.status =
+                            "Aggiornamento simulato nei test (rete disabilitata)".to_string();
+                    } else {
+                        return crate::app::restart_after_update(state);
+                    }
+                }
                 PromptKind::UpdateInstall => {
                     if std::env::var_os("OXIPAD_NO_UPDATE_CHECK").is_some() {
                         state.pending_update = None;
                         state.status =
                             "Aggiornamento simulato nei test (rete disabilitata)".to_string();
                     } else if let Some((tag, url, size, sha_url)) = state.pending_update.take() {
+                        // Prima di scaricare: un'installazione di sistema non
+                        // si sovrascrive dall'app.
+                        if let Err(error) = crate::updater::installed_exe()
+                            .and_then(|exe| crate::updater::check_writable(&exe))
+                        {
+                            state.status = format!("Aggiornamento non applicato: {error}");
+                            state.info = Some(("Controlla aggiornamenti".to_string(), error));
+                            return Task::none();
+                        }
                         state.status = format!("Scaricamento aggiornamento {tag}…");
-                        return start_update_download(url, size, sha_url);
+                        return start_update_download(tag, url, size, sha_url);
                     } else {
                         state.status = "Nessun aggiornamento in attesa".to_string();
                     }
@@ -702,6 +719,14 @@ pub(crate) fn update_menus(state: &mut State, msg: Msg) -> Task<Msg> {
             ) {
                 state.pending_update = None;
                 state.status = "Aggiornamento annullato".to_string();
+            }
+            if let Some(tag) = state.update_installed.clone().filter(|_| {
+                matches!(
+                    state.prompt.as_ref().map(|prompt| prompt.kind),
+                    Some(PromptKind::UpdateRestart)
+                )
+            }) {
+                state.status = format!("OxiPad {tag} installato: parte al prossimo avvio");
             }
             state.prompt = None;
             state.bib_wizard = None;

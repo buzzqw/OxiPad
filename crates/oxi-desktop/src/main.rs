@@ -146,6 +146,7 @@ fn text_input<'a, M: Clone>(
 }
 use textops::LineOp;
 mod toolbars;
+mod updater;
 mod usage;
 #[cfg(test)]
 mod visual_tests;
@@ -790,15 +791,26 @@ enum UpdateCheckError {
     Failed(String),
 }
 
-/// Esito del controllo aggiornamenti: `(tag, url release, asset)`.
-type UpdateCheckResult =
-    Result<(String, String, Option<(String, usize, Option<String>)>), UpdateCheckError>;
+/// Release trovata dal controllo aggiornamenti.
+#[derive(Debug, Clone)]
+struct ReleaseInfo {
+    tag: String,
+    url: String,
+    /// `(url asset, dimensione, url .sha256)` per questa piattaforma.
+    asset: Option<(String, usize, Option<String>)>,
+    /// Note di rilascio (testo della release GitHub).
+    notes: String,
+}
+
+/// Esito del controllo aggiornamenti.
+type UpdateCheckResult = Result<ReleaseInfo, UpdateCheckError>;
 
 /// Eventi del download di aggiornamento (thread dedicato, progresso incluso).
 #[derive(Debug, Clone)]
 enum UpdateEvent {
     Progress(usize, usize),
-    Done(Result<PathBuf, String>),
+    /// `(tag, file scaricato)` oppure l'errore.
+    Done(Result<(String, PathBuf), String>),
 }
 
 /// Formato scelto per «File › Esporta come…».
@@ -1521,6 +1533,8 @@ enum PromptKind {
     CwlDirs,
     /// Conferma aggiornamento online: il pulsante «Aggiorna» lo applica.
     UpdateInstall,
+    /// Aggiornamento installato: «Riavvia ora» / «Più tardi».
+    UpdateRestart,
     /// File browser: nome del nuovo file nella cartella target.
     FileNewFile,
     /// File browser: nome della nuova cartella nella cartella target.
@@ -2263,6 +2277,8 @@ struct State {
     /// Release trovata da «Controlla aggiornamenti» in attesa di conferma:
     /// `(tag, url asset, dimensione attesa, url .sha256 opzionale)`.
     pending_update: Option<(String, String, usize, Option<String>)>,
+    /// Tag dell'aggiornamento già installato in attesa di riavvio.
+    update_installed: Option<String>,
     /// Cache `.editorconfig` per scheda: `(percorso, proprietà risolte)`.
     editorconfig_cache:
         std::collections::HashMap<TabId, (PathBuf, oxi_config::editorconfig::Properties)>,
@@ -3249,11 +3265,14 @@ fn main() -> iced::Result {
     let args_os: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
     let cli = cli::parse(&args_os);
     let _ = CLI_ARGS.set(cli.clone());
+    let update_wait_pid = std::env::var(updater::WAIT_PID_ENV).ok();
     // Effetti collaterali delle opzioni, prima di qualunque uscita: un
     // flag esplicito vince sull'ambiente già impostato. Nessun thread è
     // ancora partito (parse e stash sono puri), quindi `set_var` è sicuro.
     // SAFETY: vedi sopra; vale anche per `select_gpu_drivers` più sotto.
     unsafe {
+        // Non va ereditata dai processi figli (terminale, strumenti).
+        std::env::remove_var(updater::WAIT_PID_ENV);
         if let Some(dir) = &cli.user_data_dir {
             std::env::set_var("OXIPAD_HOME", dir);
         }
@@ -3361,6 +3380,12 @@ fn main() -> iced::Result {
     if std::env::var_os("OXIPAD_P2_BENCH").is_some() {
         return run_p2_benchmark();
     }
+    // Riavvio dopo un aggiornamento: prima che il processo vecchio esca
+    // risponderebbe lui a `hand_over` e questo avvio andrebbe perso.
+    if let Some(pid) = &update_wait_pid {
+        updater::wait_for_exit(pid);
+    }
+    updater::cleanup_previous();
     if !cli.new_window && single_instance::hand_over(&cli) {
         return Ok(());
     }
@@ -6071,11 +6096,17 @@ fn follow_file_tick(state: &mut State) {
 
 /// Avvia il download dell'aggiornamento su un thread: eventi di progresso
 /// via canale, verifica dimensione e (se pubblicato) hash SHA-256.
-fn start_update_download(url: String, expected_size: usize, sha_url: Option<String>) -> Task<Msg> {
+fn start_update_download(
+    tag: String,
+    url: String,
+    expected_size: usize,
+    sha_url: Option<String>,
+) -> Task<Msg> {
     use futures::StreamExt as _;
     let (sender, receiver) = futures::channel::mpsc::unbounded::<UpdateEvent>();
     std::thread::spawn(move || {
-        let result = download_update_thread(&url, expected_size, sha_url.as_deref(), &sender);
+        let result = download_update_thread(&url, expected_size, sha_url.as_deref(), &sender)
+            .map(|path| (tag, path));
         let _ = sender.unbounded_send(UpdateEvent::Done(result));
     });
     Task::stream(receiver.map(Msg::UpdateDownloadStream))
@@ -6112,9 +6143,11 @@ fn download_update_thread(
             if hex.len() != 64 {
                 return Err("file .sha256 illeggibile".to_string());
             }
-            Some(hex.to_ascii_lowercase())
+            hex.to_ascii_lowercase()
         }
-        None => None,
+        None => {
+            return Err("la release non pubblica il checksum SHA-256: download rifiutato".to_string());
+        }
     };
     let response = agent
         .get(url)
@@ -6162,45 +6195,12 @@ fn download_update_thread(
             "dimensione scaricata {received} ≠ attesa {expected_size}"
         ));
     }
-    if let Some(expected) = expected_sha {
-        let actual = format!("{:x}", hasher.finalize());
-        if actual != expected {
-            let _ = fs::remove_file(&path);
-            return Err("SHA-256 non corrispondente: download scartato".to_string());
-        }
+    let actual = format!("{:x}", hasher.finalize());
+    if actual != expected_sha {
+        let _ = fs::remove_file(&path);
+        return Err("SHA-256 non corrispondente: download scartato".to_string());
     }
     Ok(path)
-}
-
-/// Sostituisce il binario in esecuzione con quello scaricato: prima salva
-/// il binario corrente come `oxipad.bak` (rollback manuale), poi copia
-/// accanto all'eseguibile, permessi di esecuzione, rename atomico.
-/// Restituisce una nota con l'esito del backup.
-fn apply_update(path: &Path) -> Result<String, String> {
-    let exe = std::env::current_exe().map_err(|error| error.to_string())?;
-    let dir = exe.parent().ok_or("eseguibile senza cartella")?;
-    let backup = dir.join("oxipad.bak");
-    let backup_note = match fs::copy(&exe, &backup) {
-        Ok(_) => format!(" (precedente salvato in {})", backup.display()),
-        Err(_) => String::new(),
-    };
-    let staged = dir.join("oxipad.new");
-    fs::copy(path, &staged).map_err(|error| error.to_string())?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mut permissions = fs::metadata(&staged)
-            .map_err(|error| error.to_string())?
-            .permissions();
-        permissions.set_mode(0o755);
-        fs::set_permissions(&staged, permissions).map_err(|error| error.to_string())?;
-    }
-    fs::rename(&staged, &exe).map_err(|error| {
-        let _ = fs::remove_file(&staged);
-        error.to_string()
-    })?;
-    let _ = fs::remove_file(path);
-    Ok(backup_note)
 }
 
 /// PDF del Markdown impaginato (titoli, elenchi, tabelle, codice) con

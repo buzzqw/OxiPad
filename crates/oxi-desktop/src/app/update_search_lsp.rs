@@ -613,17 +613,47 @@ pub(crate) fn update_search_lsp(state: &mut State, msg: Msg) -> Task<Msg> {
         Msg::UpdateCheckDone(result) => {
             let versione = env!("OXIPAD_VERSION");
             match result {
-                Ok((tag, url, _asset)) if tag.trim_start_matches('v') == versione => {
-                    let body = format!("OxiPad {versione} è l'ultima release ({tag}).\n\n{url}");
+                Ok(release) if state.update_installed.as_deref() == Some(release.tag.as_str()) => {
+                    show_restart_prompt(state, &release.tag);
+                    return Task::none();
+                }
+                Ok(release)
+                    if crate::updater::compare_release(&release.tag, versione)
+                        .is_some_and(|order| order != std::cmp::Ordering::Greater) =>
+                {
+                    let tag = &release.tag;
+                    let url = &release.url;
+                    let body = if crate::updater::compare_release(tag, versione)
+                        == Some(std::cmp::Ordering::Equal)
+                    {
+                        format!("OxiPad {versione} è l'ultima release ({tag}).\n\n{url}")
+                    } else {
+                        format!(
+                            "OxiPad {versione} è più recente dell'ultima release pubblicata ({tag}): nessun aggiornamento.\n\n{url}"
+                        )
+                    };
                     state.info = Some(("Controlla aggiornamenti".to_string(), body));
                 }
-                Ok((tag, url, Some((asset_url, size, sha_url)))) => {
+                Ok(ReleaseInfo {
+                    tag,
+                    url,
+                    asset: Some((asset_url, size, sha_url)),
+                    notes,
+                }) => {
                     state.pending_update = Some((tag.clone(), asset_url, size, sha_url));
+                    let megabytes = size.div_ceil(1024 * 1024);
+                    let notes = crate::updater::notes_excerpt(&notes);
+                    let notes = if notes.is_empty() {
+                        String::new()
+                    } else {
+                        format!("{notes}\n\n")
+                    };
                     state.prompt = Some(Prompt {
                         title: format!("Aggiornamento {tag} disponibile"),
                         hint: format!(
-                            "OxiPad {versione}: scarica il nuovo binario e sostituisci \
-                             quello in esecuzione. Al termine riavvia l'app.\n\n{url}"
+                            "OxiPad {versione} → {tag} ({megabytes} MB)\n\n{notes}\
+                             Il download viene verificato (SHA-256 e avvio di prova) prima di \
+                             sostituire la versione installata; poi puoi scegliere quando riavviare.\n\n{url}"
                         ),
                         value: String::new(),
                         kind: PromptKind::UpdateInstall,
@@ -632,7 +662,7 @@ pub(crate) fn update_search_lsp(state: &mut State, msg: Msg) -> Task<Msg> {
                     state.status = format!("Aggiornamento {tag} disponibile");
                     return Task::none();
                 }
-                Ok((tag, url, None)) => {
+                Ok(ReleaseInfo { tag, url, .. }) => {
                     let body = format!(
                         "OxiPad {versione}: disponibile la release {tag}, ma nessun \
                          binario scaricabile per questa piattaforma.\n\n{url}"
@@ -665,29 +695,26 @@ pub(crate) fn update_search_lsp(state: &mut State, msg: Msg) -> Task<Msg> {
                     format!("Scaricamento aggiornamento… {} KB", received / 1024)
                 };
             }
-            UpdateEvent::Done(Ok(path)) => match apply_update(&path) {
-                Ok(note) => {
-                    // Installa e riavvia (come Zed): salva la sessione,
-                    // lancia il nuovo binario, esci.
-                    state.save_workspace();
-                    recovery::clear();
-                    match std::env::current_exe().map(|exe| std::process::Command::new(exe).spawn())
-                    {
-                        Ok(Ok(_)) => return iced::exit(),
-                        Ok(Err(error)) => {
-                            state.status = format!(
-                                "Aggiornamento installato{note}, avvio fallito ({error}): riavvia a mano"
-                            );
-                        }
-                        Err(error) => {
-                            state.status = format!(
-                                "Aggiornamento installato{note}, avvio fallito ({error}): riavvia a mano"
-                            );
-                        }
+            UpdateEvent::Done(Ok((tag, path))) => {
+                let installed = crate::updater::installed_exe()
+                    .and_then(|exe| crate::updater::install(&path, &exe, &tag));
+                match installed {
+                    Ok(()) => {
+                        state.update_installed = Some(tag.clone());
+                        show_restart_prompt(state, &tag);
+                    }
+                    Err(error) => {
+                        let _ = std::fs::remove_file(&path);
+                        state.status = format!("Aggiornamento non applicato: {error}");
+                        state.info = Some((
+                            "Controlla aggiornamenti".to_string(),
+                            format!(
+                                "Aggiornamento non applicato: {error}\n\nLa versione installata non è stata modificata."
+                            ),
+                        ));
                     }
                 }
-                Err(error) => state.status = format!("Aggiornamento non applicato: {error}"),
-            },
+            }
             UpdateEvent::Done(Err(error)) => {
                 state.status = format!("Scaricamento aggiornamento fallito: {error}");
             }
@@ -1002,4 +1029,32 @@ pub(crate) fn update_search_lsp(state: &mut State, msg: Msg) -> Task<Msg> {
         _ => unreachable!("variante fuori dal gruppo"),
     }
     Task::none()
+}
+
+/// Dialogo «Riavvia ora / Più tardi» dopo l'installazione.
+fn show_restart_prompt(state: &mut State, tag: &str) {
+    state.prompt = Some(Prompt {
+        title: format!("OxiPad {tag} installato"),
+        hint: "Riavvia ora per usare la nuova versione: sessione e documenti non salvati vengono ripristinati. Con «Più tardi» la nuova versione parte al prossimo avvio.".to_string(),
+        value: String::new(),
+        kind: PromptKind::UpdateRestart,
+    });
+    state.set_editor_keyboard(false);
+    state.status = format!("OxiPad {tag} installato: riavvia per usarlo");
+}
+
+/// Riavvio dopo l'aggiornamento: salva la sessione (documenti non salvati
+/// inclusi), avvia la nuova versione e chiude questa.
+pub(crate) fn restart_after_update(state: &mut State) -> Task<Msg> {
+    state.save_workspace();
+    recovery::clear();
+    match crate::updater::installed_exe().and_then(|exe| {
+        crate::updater::spawn_successor(&exe).map_err(|error| error.to_string())
+    }) {
+        Ok(()) => iced::exit(),
+        Err(error) => {
+            state.status = format!("Riavvio non riuscito ({error}): riavvia OxiPad a mano");
+            Task::none()
+        }
+    }
 }
