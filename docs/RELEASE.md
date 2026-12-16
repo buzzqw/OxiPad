@@ -1,49 +1,49 @@
-# Release Linux
+# Linux Release
 
-Gli asset pubblicati (GitHub Releases, updater in-app) si buildano
-**solo in Docker**, mai sulla macchina locale:
+Published assets (GitHub Releases, in-app updater) are built
+**only in Docker**, never on the local machine:
 
 ```bash
-./tools/release.sh            # tag da VERSION
-./tools/release.sh v1.0.99    # tag esplicito
+./tools/release.sh            # tag from VERSION
+./tools/release.sh v1.0.99    # explicit tag
 ```
 
-Perché: `docker/Dockerfile.release` usa la base Ubuntu 22.04
-(glibc **2.35**) — la più bassa che copre ancora una distro supportata e
-diffusa (Ubuntu 22.04 LTS, Debian 12+, Fedora 37+; scendere a 2.31
-significherebbe puntare solo a sistemi fuori supporto). La build locale
-su una distro rolling (es. CachyOS, glibc 2.44) produce binari che su
-quelle macchine non partono (`version 'GLIBC_2.44' not found`); resta
-libera per sviluppo, test e uso personale (`./install.sh`), ma non va
-mai in `dist/`.
+Why: `docker/Dockerfile.release` uses the Ubuntu 22.04 base
+(glibc **2.35**) — the lowest version that still covers a supported,
+widely used distribution (Ubuntu 22.04 LTS, Debian 12+, Fedora 37+; going
+down to 2.31 would target only unsupported systems). Local builds
+on a rolling distribution (e.g. CachyOS, glibc 2.44) produce binaries that do
+not start on those machines (`version 'GLIBC_2.44' not found`); local builds
+remain available for development, testing and personal use (`./install.sh`),
+but must never go into `dist/`.
 
-Il gate è doppio: il Dockerfile verifica il tetto GLIBC a fine build
-(argomento `GLIBC_MAX`, default `2.35`) e `tools/release.sh` +
-`tools/package-release.sh` lo riverificano sull'host prima di scrivere
-gli asset. Se il gate fallisce, l'asset non è pubblicabile.
+The gate is twofold: the Dockerfile checks the GLIBC ceiling at the end of the
+build (argument `GLIBC_MAX`, default `2.35`) and `tools/release.sh` +
+`tools/package-release.sh` re-check it on the host before writing
+the assets. If the gate fails, the asset cannot be published.
 
 Output in `dist/`:
 
-- `oxipad-<tag>-linux-x86_64` (+ `.sha256`) — binario grezzo per l'updater
-- `oxipad-<tag>-linux-x86_64.tar.gz` (+ `.sha256`) — binario + documentazione
+- `oxipad-<tag>-linux-x86_64` (+ `.sha256`) — raw binary for the updater
+- `oxipad-<tag>-linux-x86_64.tar.gz` (+ `.sha256`) — binary + documentation
 
-## Checklist di pubblicazione (release corretta e completa)
+## Publication checklist (correct and complete release)
 
-Una release è "completa" solo quando tutti i punti sono verificati:
+A release is "complete" only when every item is verified:
 
-1. Albero committato e pushato su `master`; `VERSION` = tag da pubblicare.
-2. `./tools/release.sh` (Docker): gate GLIBC ≤ 2.35 in immagine e su host,
-   e `--version` del binario riporta il commit reale (niente `sconosciuto`).
-3. Tag `v<versione>` pushato: parte il workflow Windows che allega
-   `oxipad-<tag>-windows-x86_64.exe` (+ `.sha256`) alla release.
-4. Release GitHub `OxiPad <versione>` con i 4 asset Linux
-   (`gh release create v<versione> dist/oxipad-<tag>-linux-x86_64*`).
-5. Attendere che il workflow Windows sia `success` e verificare che
-   tutti i 6 asset siano presenti sulla pagina della release.
-6. `sha256sum -c` sugli asset scaricati (o in `dist/`) prima dell'annuncio.
+1. Tree committed and pushed to `master`; `VERSION` = tag to publish.
+2. `./tools/release.sh` (Docker): GLIBC ≤ 2.35 gate in the image and on the
+   host, and the binary's `--version` reports the real commit (not `unknown`).
+3. Tag `v<version>` pushed: starts the Windows workflow that attaches
+   `oxipad-<tag>-windows-x86_64.exe` (+ `.sha256`) to the release.
+4. GitHub release `OxiPad <version>` with the 4 Linux assets
+   (`gh release create v<version> dist/oxipad-<tag>-linux-x86_64*`).
+5. Wait for the Windows workflow to be `success` and verify that
+   all 6 assets are present on the release page.
+6. `sha256sum -c` on the downloaded assets (or in `dist/`) before announcing.
 
-Verifica manuale del tetto su un binario esistente:
+Manual check of the ceiling on an existing binary:
 
 ```bash
-objdump -T <binario> | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -1
+objdump -T <binary> | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -1
 ```

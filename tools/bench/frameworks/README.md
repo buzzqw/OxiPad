@@ -1,25 +1,25 @@
 # Benchmark UI: iced vs GPUI
 
-Due app **equivalenti**: mmap dello stesso file, 50 righe visibili, 200 salti,
-stessa finestra 1200×800. Non sono un editor: misurano il costo di
-costruzione+layout+frame del toolkit, non la logica di editing.
+Two **equivalent** applications: mmap of the same file, 50 visible lines, 200 jumps,
+same 1200×800 window. They are not an editor: they measure the cost of
+toolkit construction+layout+frame, not editing logic.
 
 ```bash
 python tools/bench/frameworks/gen_data.py /home/andres/oxi-bench-data
 
-# iced (Rust stabile)
+# iced (stable Rust)
 cd tools/bench/frameworks/iced
 cargo build --release
 DISPLAY=:99 PQ_BENCH_FILE=/home/andres/oxi-bench-data/bench-100k.txt \
   ./target/release/oxi-bench-iced
 
-# GPUI (richiede nightly: usa std::mem::DropGuard)
+# GPUI (requires nightly: uses std::mem::DropGuard)
 cd tools/bench/frameworks/gpui
 cargo +nightly build --release
 DISPLAY=:99 PQ_BENCH_FILE=/home/andres/oxi-bench-data/bench-100k.txt \
   ./target/release/oxi-bench-gpui
 ```
 
-Su Linux servono `xvfb`, `libfontconfig1-dev`, `libxkbcommon-dev`,
-`libxkbcommon-x11-dev`, `libxcb1-dev`, `libxcb-xkb-dev` e un ICD Vulkan.
-I risultati completi sono negli output degli script di benchmark in questa cartella.
+On Linux you need `xvfb`, `libfontconfig1-dev`, `libxkbcommon-dev`,
+`libxkbcommon-x11-dev`, `libxcb1-dev`, `libxcb-xkb-dev` and a Vulkan ICD.
+Full results are in the outputs of the benchmark scripts in this folder.

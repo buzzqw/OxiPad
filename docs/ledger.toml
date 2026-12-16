@@ -1,29 +1,29 @@
-# Ledger — seed iniziale
+# Ledger — initial seed
 #
-# Schema e regole: "completo" e' una lista verificabile, non una
-# percentuale: ogni voce ha stato e, per gli stati con test, almeno un
-# test che esiste davvero su disco. Validazione:
-# python3 tools/ledger_check.py --strict (un 'done' senza test e' errore).
-# Fonti delle voci (scritte a mano, niente dedup automatica): i manuali
-# (docs/manuali/), le azioni utente (menu.rs), le chiavi impostazioni
-# (oxi-config/src/schema.rs), le stringhe i18n (assets/i18n/).
-# Schema per voce: id "area.nome" stabile e mai riusato; title;
-# area (latex|editor|build|ui|plugin|data|platform); source (percorsi
-# esistenti); crate ("" finche' non assegnato); state; tests (percorsi
-# che devono esistere); notes.
-# Stati: todo (inventariata) | spec (firme/comportamento scritti) |
-# test (test presenti, in rosso) | port (implementazione presente,
-# test verdi) | review (revisionata) | done (chiusa: test esistenti
-# E verdi) | cut (non si fara'). Solo 'done' richiede prova oggettiva.
-# Anti-pattern: il ledger come sondaggio; voci troppo grandi da
-# verificare (spezzarle); 'done' senza test; duplicati con nomi diversi.
+# Schema and rules: "complete" is a verifiable list, not a
+# percentage: every entry has a state and, for states with tests, at least one
+# test that actually exists on disk. Validation:
+# python3 tools/ledger_check.py --strict (a 'done' without tests is an error).
+# Sources of entries (hand-written, no automatic dedup): the manuals
+# (docs/manuali/), user actions (menu.rs), settings keys
+# (oxi-config/src/schema.rs), i18n strings (assets/i18n/).
+# Per-entry schema: id "area.name" stable and never reused; title;
+# area (latex|editor|build|ui|plugin|data|platform); source (existing
+# paths); crate ("" until assigned); state; tests (paths
+# that must exist); notes.
+# States: todo (inventoried) | spec (signatures/behaviour written) |
+# test (tests present, red) | port (implementation present,
+# tests green) | review (reviewed) | done (closed: tests exist
+# AND green) | cut (will not be done). Only 'done' requires objective proof.
+# Anti-patterns: the ledger as a survey; entries too large to
+# verify (split them); 'done' without tests; duplicates under different names.
 
 schema = 1
 
 
 [[feature]]
 id = "packaging.wheel"
-title = "Wheel con i moduli nativi precompilati"
+title = "Wheel with precompiled native modules"
 area = "build"
 source = ["README.md"]
 crate = "oxi-build"
@@ -32,37 +32,37 @@ tests = ["crates/oxi-build/src/lib.rs", "crates/oxi-build/src/aux_files.rs", "cr
 
 [[feature]]
 id = "ui.editor"
-title = "Editor editabile iced sopra oxi-text"
+title = "Iced editable editor on top of oxi-text"
 area = "editor"
 source = ["crates/oxi-text/src/lib.rs", "crates/oxi-desktop/src/main.rs"]
 crate = "oxi-editor"
 state = "done"
 tests = ["crates/oxi-editor/src/tests.rs", "crates/oxi-editor/src/highlight.rs", "crates/oxi-editor/src/view.rs"]
-notes = "Widget canvas editabile: cursore/selezione byte, tastiera, click/drag, scroll, undo/redo. Usa oxi-text (mmap per i file grandi) e sostituisce text_editor/oxi-editor-view in OxiPad. Apertura/salvataggio con encoding preservato via oxi-encoding. Highlight delle sole righe visibili (LaTeX con stato, 11 lingue di codice): 8 test differenziali, p99 0,15 ms/frame su OBSSv2. IME per il canvas via wrapper delegante EditorWidget (ADR-0014): commit mappato su Message::Key, preedit in passthrough all'overlay winit, focus iniziale in tutti i dialoghi con campi di testo; 9 test puri su caret_rect/ime_for/apply_ime."
+notes = "Editable canvas widget: byte cursor/selection, keyboard, click/drag, scroll, undo/redo. Uses oxi-text (mmap for large files) and replaces text_editor/oxi-editor-view in OxiPad. Open/save with encoding preserved via oxi-encoding. Highlighting only visible lines (LaTeX with state, 11 code languages): 8 differential tests, p99 0.15 ms/frame on OBSSv2. Canvas IME via delegating EditorWidget wrapper (ADR-0014): commit mapped to Message::Key, preedit passthrough to the winit overlay, initial focus in all dialogs with text fields; 9 pure tests on caret_rect/ime_for/apply_ime."
 
 [[feature]]
 id = "ui.highlight"
-title = "Highlight delle righe visibili in OxiPad"
+title = "Visible-line highlighting in OxiPad"
 area = "editor"
 source = ["crates/oxi-editor/src/highlight.rs"]
 crate = "oxi-editor"
 state = "done"
 tests = ["crates/oxi-editor/src/highlight.rs", "crates/oxi-editor/examples/highlight_bench.rs", "crates/oxi-desktop/src/main.rs"]
-notes = "Finestra visibile soltanto: LaTeX riusa oxi-latex-lexer con checkpoint di stato (math/ambienti mantenuti anche dopo un salto); il codice riusa oxi-syntax partendo dall'ultima riga vuota entro 400 righe/64 KiB. Colori dai temi Dark/Light. OBSSv2 45.177 righe: p99 0,15 ms/frame, cold 6 ms al salto di posizione. Selettore/override lingua per file senza estensione tramite il menu Documento › Imposta tipo di file (la statusbar non è cliccabile; Ctrl+Alt+L è ToggleTask)."
+notes = "Visible window only: LaTeX reuses oxi-latex-lexer with state checkpoints (math/environments preserved even after a jump); code reuses oxi-syntax starting from the last blank line within 400 lines/64 KiB. Colors from the Dark/Light themes. OBSSv2 45,177 lines: p99 0.15 ms/frame, cold 6 ms on position jump. Language selector/override for files without an extension via the Document › Set File Type menu (the statusbar is not clickable; Ctrl+Alt+L is ToggleTask)."
 
 [[feature]]
 id = "ui.editor-view"
-title = "Vista a viewport per file di testo grandi"
+title = "Viewport view for large text files"
 area = "ui"
 source = ["crates/oxi-desktop/src/main.rs"]
 crate = "oxi-editor-view"
 state = "cut"
 tests = ["crates/oxi-editor-view/src/tests.rs"]
-notes = "Spike superato: OxiPad usa il widget canvas di oxi-editor (mmap via oxi-text) anche per i file grandi; nessun crate dipende da oxi-editor-view. Escluso dal workspace il 2026-12-16 (Cargo.toml `exclude`), sorgenti conservati."
+notes = "Spike superseded: OxiPad uses the oxi-editor canvas widget (mmap via oxi-text) for large files too; no crate depends on oxi-editor-view. Excluded from the workspace on 2026-12-16 (Cargo.toml `exclude`), sources kept."
 
 [[feature]]
 id = "ui.model"
-title = "Modello UI: tab, MRU, chiusura"
+title = "UI model: tabs, MRU, closing"
 area = "ui"
 source = ["crates/oxi-ui-model/src/lib.rs"]
 crate = "oxi-ui-model"
@@ -83,57 +83,57 @@ tests = ["crates/oxi-latex-lexer/src/lib.rs"]
 
 [[feature]]
 id = "editor.syntax-engine"
-title = "Interprete delle grammatiche Pygments"
+title = "Interpreter for Pygments grammars"
 area = "editor"
 source = ["crates/oxi-syntax/src/engine.rs", "tools/oracle/gen_pygments_tables.py"]
 crate = "oxi-syntax"
 state = "done"
 tests = ["crates/oxi-syntax/tests/fixture.rs"]
-notes = "Interprete RegexLexer/ExtendedRegexLexer: 32 linguaggi token-identici a Pygments 2.21 (differenziale in fixtures/syntax/differential.json), inclusi using(OtherLexer), combined, lookbehind contestuale, i lexer manuali JSON/Makefile, i callback Ruby (heredoc/interpolazione) e YAML (indentazione/block scalar). RST è interpretato per intero; i code-block con alias fuori dai 32 esportati ricadono su un unico token String (DIV-020, fissato da rst_unknown_code_alias_is_a_single_string_token)."
+notes = "RegexLexer/ExtendedRegexLexer interpreter: 32 languages token-identical to Pygments 2.21 (differential in fixtures/syntax/differential.json), including using(OtherLexer), combined, contextual lookbehind, the manual JSON/Makefile lexers, Ruby callbacks (heredoc/interpolation) and YAML (indentation/block scalar). RST is interpreted in full; code blocks with aliases outside the 32 exported fall back to a single String token (DIV-020, pinned by rst_unknown_code_alias_is_a_single_string_token)."
 
 [[feature]]
 id = "editor.syntax-tables"
-title = "Tabelle Pygments esportate per il motore Rust"
+title = "Pygments tables exported for the Rust engine"
 area = "editor"
 source = []
 crate = "oxi-syntax"
 state = "done"
 tests = ["crates/oxi-syntax/src/lib.rs", "crates/oxi-syntax/tests/fixture.rs", "crates/oxi-syntax/src/engine.rs"]
-notes = "U0: generator e fixture deterministici dei 12 lexer (759 match, 119 include, 11 default) e dei post-filtri. 11 pattern con classi negate \\W/\\S restano non supportati e sono elencati nel fixture."
+notes = "U0: deterministic generator and fixtures for the 12 lexers (759 matches, 119 includes, 11 defaults) and post-filters. 11 patterns with negated classes \\W/\\S remain unsupported and are listed in the fixture."
 
 [[feature]]
 id = "editor.syntax-style"
-title = "Stili e classificazione dei token di sintassi"
+title = "Syntax token styles and classification"
 area = "editor"
 source = []
 crate = "oxi-syntax"
 state = "done"
 tests = ["crates/oxi-syntax/src/lib.rs", "crates/oxi-syntax/tests/fixture.rs", "crates/oxi-syntax/src/engine.rs"]
-notes = "U1 del piano originale: Style 0-16, nomi, chiavi tema, safe restart e classify Pygments. Il motore delle grammatiche resta todo in editor.syntax-highlight."
+notes = "U1 of the original plan: Style 0-16, names, theme keys, safe restart and classify Pygments. The grammar engine remains todo in editor.syntax-highlight."
 
 [[feature]]
 id = "editor.syntax-highlight"
-title = "Highlighting del codice (Pygments sostituito)"
+title = "Code highlighting (Pygments replaced)"
 area = "editor"
 source = []
 crate = "oxi-syntax"
 state = "done"
 tests = ["crates/oxi-syntax/src/lib.rs", "crates/oxi-syntax/tests/fixture.rs", "crates/oxi-syntax/src/engine.rs"]
-notes = "Motore Pygments in Rust: U0-U3 completi; 12 lingue token-identiche a Pygments (Go, Rust, PHP, Swift, Kotlin, Scala, Dart, R, Haskell, Elixir, Julia, TOML), inclusi post-filtri Swift/PHP/Elixir, `#pop` nei push, ancore `^`, guardia lineare/relaxed per le regole fancy e bygroups con lookahead finale. 11 lingue usano il kernel di default (<=3,5 ms su 8 KB); PHP resta su C++/Pygments per `startinline`."
+notes = "Pygments engine in Rust: U0-U3 complete; 12 languages token-identical to Pygments (Go, Rust, PHP, Swift, Kotlin, Scala, Dart, R, Haskell, Elixir, Julia, TOML), including Swift/PHP/Elixir post-filters, `#pop` in pushes, `^` anchors, linear/relaxed guard for fancy rules and bygroups with final lookahead. 11 languages use the default kernel (<=3.5 ms on 8 KB); PHP remains on C++/Pygments for `startinline`."
 
 [[feature]]
 id = "text.buffer"
-title = "Buffer UTF-8 con piece table, offset e undo"
+title = "UTF-8 buffer with piece table, offsets and undo"
 area = "editor"
 source = ["crates/oxi-text/src/lib.rs"]
 crate = "oxi-text"
 state = "done"
 tests = ["crates/oxi-text/src/tests.rs"]
-notes = "Byte offset tipizzati, original mmap/owned + edit buffer, batch atomico, undo/redo a transazioni, line/char/UTF-16 lazy. 10.000 inserzioni in una transazione sotto 16 ms. Fuzz deterministico: 200 edit casuali con undo/redo completo e confronto con modello stringa. Non ancora cablato nell'editor iced (U6)."
+notes = "Typed byte offsets, original mmap/owned + edit buffer, atomic batch, transactional undo/redo, lazy line/char/UTF-16. 10,000 insertions in one transaction under 16 ms. Deterministic fuzzing: 200 random edits with full undo/redo and comparison against a string model. Not yet wired into the iced editor (U6)."
 
 [[feature]]
 id = "latex.parser"
-title = "Parser del documento LaTeX"
+title = "LaTeX document parser"
 area = "latex"
 source = []
 crate = "oxi-latex"
@@ -143,7 +143,7 @@ tests = ["crates/oxi-latex/src/lib.rs", "crates/oxi-latex/src/annotations.rs", "
 
 [[feature]]
 id = "latex.project"
-title = "Risoluzione del progetto LaTeX (root, inclusi, magic comment)"
+title = "LaTeX project resolution (root, includes, magic comments)"
 area = "latex"
 source = []
 crate = "oxi-latex-project"
@@ -152,7 +152,7 @@ tests = ["crates/oxi-latex-project/src/lib.rs"]
 
 [[feature]]
 id = "latex.structure"
-title = "Struttura del documento (sezioni, ambienti)"
+title = "Document structure (sections, environments)"
 area = "latex"
 source = []
 crate = "oxi-latex"
@@ -162,17 +162,17 @@ tests = ["crates/oxi-latex/src/lib.rs", "crates/oxi-latex/src/annotations.rs", "
 
 [[feature]]
 id = "latex.labels"
-title = "Classificazione del contesto dei label"
+title = "Label context classification"
 area = "latex"
 source = []
 crate = "oxi-latex"
 state = "done"
 tests = ["crates/oxi-latex/src/lib.rs", "crates/oxi-latex/src/annotations.rs", "crates/oxi-latex/src/checks.rs"]
-notes = "Kernel Rust puro in oxi-latex::labels, cablato con fallback. Prefisso, sezione/ambiente piu' vicino, commenti rimossi."
+notes = "Pure Rust kernel in oxi-latex::labels, wired with fallback. Prefix, nearest section/environment, comments removed."
 
 [[feature]]
 id = "latex.index"
-title = "Indice di progetto incrementale"
+title = "Incremental project index"
 area = "latex"
 source = []
 crate = "oxi-latex"
@@ -182,7 +182,7 @@ tests = ["crates/oxi-latex/src/lib.rs", "crates/oxi-latex/src/annotations.rs", "
 
 [[feature]]
 id = "latex.text"
-title = "Utility di testo LaTeX (ambienti aperti, conteggi, math mode)"
+title = "LaTeX text utilities (open environments, counts, math mode)"
 area = "latex"
 source = []
 crate = "oxi-latex"
@@ -191,7 +191,7 @@ tests = ["crates/oxi-latex/src/lib.rs", "crates/oxi-latex/src/annotations.rs", "
 
 [[feature]]
 id = "latex.checks"
-title = "Checker e diagnostiche LaTeX"
+title = "LaTeX checker and diagnostics"
 area = "latex"
 source = []
 crate = "oxi-latex"
@@ -200,13 +200,13 @@ tests = ["crates/oxi-latex/src/lib.rs", "crates/oxi-latex/src/annotations.rs", "
 
 [[feature]]
 id = "latex.quickfixes"
-title = "Quickfix LaTeX"
+title = "LaTeX quickfixes"
 area = "latex"
 source = []
 crate = "oxi-latex"
 state = "done"
 tests = ["crates/oxi-latex/src/lib.rs", "crates/oxi-latex/src/annotations.rs", "crates/oxi-latex/src/checks.rs"]
-notes = "Kernel Rust in oxi-latex::quickfix, cablato con fallback; edit in caratteri."
+notes = "Rust kernel in oxi-latex::quickfix, wired with fallback; edits in characters."
 
 [[feature]]
 id = "latex.magic-program"
@@ -219,7 +219,7 @@ tests = ["crates/oxi-build/src/lib.rs", "crates/oxi-build/src/aux_files.rs", "cr
 
 [[feature]]
 id = "build.variables"
-title = "Espansione variabili ${FILE} e $(FILE)"
+title = "Expansion of ${FILE} and $(FILE) variables"
 area = "build"
 source = []
 crate = "oxi-build"
@@ -228,17 +228,17 @@ tests = ["crates/oxi-build/src/lib.rs", "crates/oxi-build/src/aux_files.rs", "cr
 
 [[feature]]
 id = "build.diagnostics"
-title = "Parser delle diagnostiche dai log di compilazione"
+title = "Parser for diagnostics from build logs"
 area = "build"
 source = []
 crate = "oxi-build"
 state = "done"
 tests = ["crates/oxi-build/src/lib.rs", "crates/oxi-build/src/aux_files.rs", "crates/oxi-build/src/diagnostics.rs"]
-notes = "Kernel Rust in oxi-build::diagnostics, cablato con fallback; il sorgente reale e latex_external_tools.py, non diagnostics.py."
+notes = "Rust kernel in oxi-build::diagnostics, wired with fallback; the real source is latex_external_tools.py, not diagnostics.py."
 
 [[feature]]
 id = "search.redos-guard"
-title = "Guardia contro regex con backtracking catastrofico"
+title = "Guard against catastrophic backtracking regexes"
 area = "editor"
 source = []
 crate = "oxi-regex"
@@ -247,7 +247,7 @@ tests = ["crates/oxi-regex/src/lib.rs", "crates/oxi-regex/src/python_compat.rs",
 
 [[feature]]
 id = "search.regex-python"
-title = "Ricerca e sostituzione con sintassi Python re"
+title = "Search and replace with Python re syntax"
 area = "editor"
 source = []
 crate = "oxi-regex"
@@ -256,7 +256,7 @@ tests = ["crates/oxi-regex/src/lib.rs", "crates/oxi-regex/src/python_compat.rs",
 
 [[feature]]
 id = "search.find-in-files"
-title = "Cerca nei file (matcher per-file)"
+title = "Find in files (per-file matcher)"
 area = "editor"
 source = []
 crate = "oxi-search"
@@ -265,7 +265,7 @@ tests = ["crates/oxi-search/src/lib.rs"]
 
 [[feature]]
 id = "encoding.detect"
-title = "Rilevamento encoding ed EOL"
+title = "Encoding and EOL detection"
 area = "editor"
 source = []
 crate = "oxi-encoding"
@@ -274,7 +274,7 @@ tests = ["crates/oxi-encoding/src/lib.rs", "crates/oxi-encoding/tests/detect.rs"
 
 [[feature]]
 id = "bibtex.parse"
-title = "Parser BibTeX"
+title = "BibTeX parser"
 area = "latex"
 source = []
 crate = "oxi-bibtex"
@@ -283,7 +283,7 @@ tests = ["crates/oxi-bibtex/src/lib.rs", "crates/oxi-bibtex/src/format.rs"]
 
 [[feature]]
 id = "crypto.envelopes"
-title = "Buste cifrate NPQ1:AGCM, NPQ1:C20P, legacy"
+title = "Encrypted envelopes NPQ1:AGCM, NPQ1:C20P, legacy"
 area = "platform"
 source = []
 crate = "oxi-crypto"
@@ -292,7 +292,7 @@ tests = ["crates/oxi-crypto/src/lib.rs"]
 
 [[feature]]
 id = "session.read"
-title = "Lettura e validazione di session.json"
+title = "Reading and validating session.json"
 area = "editor"
 source = []
 crate = "oxi-session"
@@ -301,7 +301,7 @@ tests = ["crates/oxi-session/src/lib.rs"]
 
 [[feature]]
 id = "session.restore"
-title = "Ripristino sessione e layout di tiling"
+title = "Session restore and tiling layout"
 area = "platform"
 source = []
 crate = "oxi-session"
@@ -310,7 +310,7 @@ tests = ["crates/oxi-session/src/lib.rs", "crates/oxi-session/src/workspace.rs"]
 
 [[feature]]
 id = "config.import-qsettings"
-title = "Import delle impostazioni QSettings"
+title = "QSettings settings import"
 area = "platform"
 source = []
 crate = "oxi-config"
@@ -319,7 +319,7 @@ tests = ["crates/oxi-config/src/lib.rs", "crates/oxi-config/tests/oracle.rs", "c
 
 [[feature]]
 id = "latex.cwl"
-title = "Completamenti CWL"
+title = "CWL completions"
 area = "latex"
 source = []
 crate = "oxi-cwl"
@@ -328,47 +328,47 @@ tests = ["crates/oxi-cwl/src/tests.rs"]
 
 [[feature]]
 id = "ui.panels"
-title = "Pannelli desktop: file browser, outline, build, terminale, preview"
+title = "Desktop panels: file browser, outline, build, terminal, preview"
 area = "ui"
 source = ["crates/oxi-desktop/src/main.rs"]
 crate = "oxi-desktop"
 state = "done"
 tests = ["crates/oxi-desktop/src/main.rs"]
-notes = "Sidebar con file browser e outline LaTeX (oxi-latex::index), pannello inferiore con build (oxi-build::process), terminale e preview. Layout e tab dei pannelli persistiti in oxi-session::workspace. Verificato a schermo: navigazione, outline, comando terminale, preview e plugin."
+notes = "Sidebar with file browser and LaTeX outline (oxi-latex::index), bottom panel with build (oxi-build::process), terminal and preview. Panel layout and tabs persisted in oxi-session::workspace. Verified on screen: navigation, outline, terminal command, preview and plugins."
 
 [[feature]]
 id = "ui.settings"
-title = "Impostazioni TOML collegate alla UI"
+title = "TOML settings wired to the UI"
 area = "ui"
 source = ["crates/oxi-desktop/src/settings.rs", "crates/oxi-desktop/src/paths.rs"]
 crate = "oxi-desktop"
 state = "done"
 tests = ["crates/oxi-desktop/src/settings.rs"]
-notes = "Font, tab width, numeri di riga, tema Dark/Light, toolbar, statusbar, ripristino sessione, motore build (`build/engine`: latexmk/pdflatex), minimap (`editor/show_minimap`) e toggle word wrap (`editor/word_wrap`). Salvataggio TOML atomico e import QSettings 2.x una tantum con backup `.toml.bak-2x`; 3 test desktop."
+notes = "Fonts, tab width, line numbers, Dark/Light theme, toolbar, statusbar, session restore, build engine (`build/engine`: latexmk/pdflatex), minimap (`editor/show_minimap`) and word wrap toggle (`editor/word_wrap`). Atomic TOML save and one-time QSettings 2.x import with `.toml.bak-2x` backup; 3 desktop tests."
 
 [[feature]]
 id = "build.process"
-title = "Esecuzione comandi di build con timeout"
+title = "Running build commands with timeout"
 area = "build"
 source = ["crates/oxi-build/src/process.rs"]
 crate = "oxi-build"
 state = "done"
 tests = ["crates/oxi-build/src/process.rs"]
-notes = "stdout/stderr catturati da thread dedicati, timeout con kill del gruppo di processi (nix), nessun deadlock sulle pipe. 3 test (uscita, timeout, programma mancante)."
+notes = "stdout/stderr captured by dedicated threads, timeout with process-group kill (nix), no pipe deadlocks. 3 tests (exit, timeout, missing program)."
 
 [[feature]]
 id = "plugin.runtime"
-title = "Runtime plugin WASM firmati"
+title = "Signed WASM plugin runtime"
 area = "plugin"
 source = ["crates/oxi-plugin/src/runtime.rs", "crates/oxi-plugin/src/signature.rs", "docs/plugin-format.md"]
 crate = "oxi-plugin"
 state = "done"
 tests = ["crates/oxi-plugin/src/runtime.rs", "crates/oxi-plugin/src/signature.rs"]
-notes = "Firma Ed25519 obbligatoria su manifest+wasm, wasmi con memoria 64 MiB e fuel, capability visibili solo se dichiarate, nessun import per rete/processi/filesystem nell'ABI 1. ABI JSON versionata; tool oxipad-plugin-sign. 8 test tra runtime e firma, incluso end-to-end firmato."
+notes = "Mandatory Ed25519 signature on manifest+wasm, wasmi with 64 MiB memory and fuel, capabilities visible only if declared, no imports for network/processes/filesystem in ABI 1. Versioned JSON ABI; oxipad-plugin-sign tool. 8 tests across runtime and signing, including a signed end-to-end test."
 
 [[feature]]
 id = "plugin.builtin"
-title = "Plugin integrati in Rust"
+title = "Built-in Rust plugins"
 area = "plugin"
 source = ["crates/oxi-plugin/src/builtin.rs"]
 crate = "oxi-plugin"
@@ -377,17 +377,17 @@ tests = ["crates/oxi-plugin/src/builtin.rs", "crates/oxi-desktop/src/main.rs"]
 
 [[feature]]
 id = "ui.preview"
-title = "Anteprima Markdown e PDF nel pannello inferiore"
+title = "Markdown and PDF preview in the bottom panel"
 area = "ui"
 source = ["crates/oxi-desktop/src/main.rs", "crates/oxi-pdf/src/lib.rs"]
 crate = "oxi-pdf"
 state = "done"
 tests = ["crates/oxi-pdf/src/lib.rs", "crates/oxi-desktop/src/main.rs"]
-notes = "Markdown renderizzato col widget nativo iced (pulldown-cmark, nessuna WebView), cache per revisione. PDF: oxi-pdf rasterizza con hayro (puro Rust, CPU) tramite sessione PdfDocument (parse unico per documento, niente re-parse/clone per pagina); anteprima pigra a finestra (+/-2 pagine, evizione oltre +/-8, slot mancanti come scatole della stessa geometria) con cache per tab e invalidazione su mtime — prima pagina di un PDF da 576 pagine in <2s (verifica Xvfb 2026-12-11); test con PDF minimale e pagina reale verificata."
+notes = "Markdown rendered with the native iced widget (pulldown-cmark, no WebView), cache per revision. PDF: oxi-pdf rasterizes with hayro (pure Rust, CPU) via a PdfDocument session (single parse per document, no re-parse/clone per page); lazy windowed preview (+/-2 pages, eviction beyond +/-8, missing slots as boxes with the same geometry) with per-tab cache and invalidation on mtime — first page of a 576-page PDF in <2s (Xvfb check 2026-12-11); tests with a minimal PDF and a verified real page."
 
 [[feature]]
 id = "ui.synctex"
-title = "SyncTeX bidirezionale sorgente ↔ PDF"
+title = "Bidirectional SyncTeX source ↔ PDF"
 area = "ui"
 source = ["crates/oxi-synctex/src/lib.rs", "crates/oxi-desktop/src/main.rs", "crates/oxi-pdf/src/lib.rs"]
 crate = "oxi-synctex"
@@ -396,27 +396,27 @@ tests = ["crates/oxi-synctex/src/lib.rs", "crates/oxi-synctex/tests/cli.rs", "cr
 
 [[feature]]
 id = "ui.typst"
-title = "Supporto Typst: highlight e compilazione"
+title = "Typst support: highlighting and compilation"
 area = "ui"
 source = ["crates/oxi-editor/src/highlight.rs", "crates/oxi-desktop/src/main.rs"]
 crate = "oxi-desktop"
 state = "done"
 tests = ["crates/oxi-editor/src/highlight.rs", "crates/oxi-desktop/src/main.rs"]
-notes = "File `.typ` riconosciuti con `HighlightMode::Typst` (parser `typst-syntax`); il pannello Build compila con `typst compile` e l'anteprima PDF riusa `oxi-pdf`. Test highlight Typst dedicato."
+notes = "`.typ` files recognized with `HighlightMode::Typst` (`typst-syntax` parser); the Build panel compiles with `typst compile` and the PDF preview reuses `oxi-pdf`. Dedicated Typst highlighting test."
 
 [[feature]]
 id = "ui.find-in-files"
-title = "Find in Files nel pannello laterale"
+title = "Find in Files in the side panel"
 area = "ui"
 source = ["crates/oxi-desktop/src/main.rs", "crates/oxi-search/src/lib.rs"]
 crate = "oxi-desktop"
 state = "done"
 tests = ["crates/oxi-desktop/src/main.rs"]
-notes = "Pannello Find (Ctrl+Shift+F): query, case-sensitive, filtri glob ed esclusioni fnmatch separati da `;` (default `*.py;*.txt;*.md;*.tex`), WalkOptions ricorsive con limite 4 MiB, matcher oxi-search, massimo 500 risultati; click su un risultato apre il file alla riga. Test walker in oxi-search."
+notes = "Find panel (Ctrl+Shift+F): query, case-sensitive, glob filters and fnmatch exclusions separated by `;` (default `*.py;*.txt;*.md;*.tex`), recursive WalkOptions with a 4 MiB limit, oxi-search matcher, maximum 500 results; clicking a result opens the file at the line. Walker tests in oxi-search."
 
 [[feature]]
 id = "ui.replace"
-title = "Sostituzione globale in Find in Files"
+title = "Global replace in Find in Files"
 area = "ui"
 source = ["crates/oxi-desktop/src/main.rs", "crates/oxi-regex/src/python_compat.rs"]
 crate = "oxi-desktop"
@@ -425,330 +425,330 @@ tests = ["crates/oxi-desktop/src/main.rs", "crates/oxi-regex/src/python_compat.r
 
 [[feature]]
 id = "ui.outline-project"
-title = "Outline LaTeX di progetto con inclusi"
+title = "Project LaTeX outline with includes"
 area = "ui"
 source = ["crates/oxi-desktop/src/main.rs", "crates/oxi-latex-project/src/lib.rs"]
 crate = "oxi-desktop"
 state = "done"
 tests = ["crates/oxi-desktop/src/main.rs"]
-notes = "Root resolution e collect_included_files, indice su tutti i sorgenti, click che apre il file incluso alla sezione. Verificato con main.tex + \\input{part}."
+notes = "Root resolution and collect_included_files, index over all sources, clicking opens the included file at the section. Verified with main.tex + \\input{part}."
 
 [[feature]]
 id = "ui.clipboard"
-title = "Copia, taglia, incolla e cronologia appunti"
+title = "Copy, cut, paste and clipboard history"
 area = "ui"
 source = ["crates/oxi-desktop/src/main.rs", "crates/oxi-editor/src/editor.rs"]
 crate = "oxi-desktop"
 state = "done"
 tests = ["crates/oxi-editor/src/tests.rs"]
-notes = "Ctrl+C/X/V via clipboard iced, cronologia ultime 30 voci nel pannello Clip con reinserimento al click. Il gate tastiera evita che la digitazione negli input finisca nel documento; test editor su gate e revisione."
+notes = "Ctrl+C/X/V via iced clipboard, history of the last 30 entries in the Clip panel with reinsertion on click. The keyboard gate prevents typing in inputs from ending up in the document; editor tests on gate and revision."
 
 [[feature]]
 id = "plugin.git"
-title = "Plugin Git in Rust"
+title = "Git plugin in Rust"
 area = "plugin"
 source = ["crates/oxi-plugin/src/builtin.rs"]
 crate = "oxi-plugin"
 state = "done"
 tests = ["crates/oxi-plugin/src/builtin.rs"]
-notes = "status/branch/log/diff in sola lettura nella directory del documento, output nel pannello Plugins. Test con repository temporaneo."
+notes = "Read-only status/branch/log/diff in the document directory, output in the Plugins panel. Tests with a temporary repository."
 
 [[feature]]
 id = "plugin.hex"
-title = "Plugin Hex viewer in Rust"
+title = "Hex viewer plugin in Rust"
 area = "plugin"
 source = ["crates/oxi-plugin/src/builtin.rs"]
 crate = "oxi-plugin"
 state = "done"
 tests = ["crates/oxi-plugin/src/builtin.rs"]
-notes = "Dump esadecimale con righe da 16 byte e decodifica esadecimale UTF-8."
+notes = "Hex dump with 16-byte rows and UTF-8 hex decoding."
 
 [[feature]]
 id = "plugin.compare"
-title = "Plugin Compare in Rust"
+title = "Compare plugin in Rust"
 area = "plugin"
 source = ["crates/oxi-plugin/src/builtin.rs"]
 crate = "oxi-plugin"
 state = "done"
 tests = ["crates/oxi-plugin/src/builtin.rs"]
-notes = "Diff unificato (similar) tra selezione e appunti, letto asincronamente da iced; output nel pannello Plugins."
+notes = "Unified diff (similar) between selection and clipboard, read asynchronously by iced; output in the Plugins panel."
 
 [[feature]]
 id = "plugin.formatter"
-title = "Plugin Formatter in Rust"
+title = "Formatter plugin in Rust"
 area = "plugin"
 source = ["crates/oxi-plugin/src/builtin.rs"]
 crate = "oxi-plugin"
 state = "done"
 tests = ["crates/oxi-plugin/src/builtin.rs"]
-notes = "rustfmt/black/prettier su file temporaneo, replacement della selezione; errore leggibile se lo strumento non è installato. Capability process dichiarata."
+notes = "rustfmt/black/prettier on a temporary file, replacement of the selection; readable error if the tool is not installed. Declared process capability."
 
 [[feature]]
 id = "ui.build-diagnostics"
-title = "Diagnostiche di build cliccabili"
+title = "Clickable build diagnostics"
 area = "ui"
 source = ["crates/oxi-desktop/src/main.rs", "crates/oxi-build/src/diagnostics.rs"]
 crate = "oxi-desktop"
 state = "done"
 tests = ["crates/oxi-build/src/diagnostics.rs"]
-notes = "Le righe del log Build vengono passate a parse_latex_diagnostics; ogni diagnostica è cliccabile e apre file:riga:colonna. Funziona con ChkTeX/lacheck/formato file:line."
+notes = "Build log lines are passed to parse_latex_diagnostics; every diagnostic is clickable and opens file:line:column. Works with ChkTeX/lacheck/file:line format."
 
 [[feature]]
 id = "ui.unsaved-session"
-title = "Buffer non salvati nella sessione"
+title = "Unsaved buffers in the session"
 area = "ui"
 source = ["crates/oxi-session/src/workspace.rs", "crates/oxi-desktop/src/main.rs"]
 crate = "oxi-session"
 state = "done"
 tests = ["crates/oxi-session/src/workspace.rs"]
-notes = "I tab modificati (con path o untitled) salvano contenuto, cursore e path nella sessione; al riavvio il contenuto torna con lo stato modificato, senza toccare il file su disco. Round-trip testato; verificato end-to-end con chiusura e riapertura."
+notes = "Modified tabs (with path or untitled) save content, cursor and path in the session; on restart the content returns with the modified state, without touching the file on disk. Round-trip tested; verified end-to-end with close and reopen."
 
 [[feature]]
 id = "ui.dock-resize"
-title = "Sidebar e pannello inferiore ridimensionabili col mouse"
+title = "Sidebar and bottom panel resizable with the mouse"
 area = "ui"
 source = ["crates/oxi-desktop/src/main.rs"]
 crate = "oxi-desktop"
 state = "done"
 tests = ["crates/oxi-desktop/src/main.rs"]
-notes = "Splitter da 5 px con eventi globali del puntatore; larghezza/altezza con limiti, persistite nella sessione. Verificato con drag reale in Xvfb."
+notes = "5 px splitter with global pointer events; width/height with limits, persisted in the session. Verified with real drag in Xvfb."
 
 [[feature]]
 id = "ui.file-tree"
-title = "File browser ad albero espandibile"
+title = "Expandable tree file browser"
 area = "ui"
 source = ["crates/oxi-desktop/src/main.rs"]
 crate = "oxi-desktop"
 state = "done"
 tests = ["crates/oxi-desktop/src/main.rs"]
-notes = "Albero ricorsivo con espansione/collasso, profondità massima 6, skip di .git/target/node_modules/venv; click su file apre, '..' cambia radice. I file inclusi dal progetto LaTeX attivo sono evidenziati con icona piena e sfondo distinto. Verificato espandendo crates/ nel repo e con test desktop."
+notes = "Recursive tree with expand/collapse, maximum depth 6, skips .git/target/node_modules/venv; clicking a file opens it, '..' changes root. Files included by the active LaTeX project are highlighted with a filled icon and distinct background. Verified by expanding crates/ in the repo and with desktop tests."
 
 [[feature]]
 id = "plugin.rest"
-title = "Plugin REST client in Rust"
+title = "REST client plugin in Rust"
 area = "plugin"
 source = ["crates/oxi-plugin/src/builtin.rs", "crates/oxi-http/src/lib.rs"]
 crate = "oxi-plugin"
 state = "done"
 tests = ["crates/oxi-plugin/src/builtin.rs", "crates/oxi-http/src/lib.rs"]
-notes = "GET esplicito dell'URL selezionato, solo http/https, timeout 20 s, corpo massimo 2 MiB; risposta nel pannello Plugins. Test HTTP locale senza rete esterna."
+notes = "Explicit GET of the selected URL, http/https only, 20 s timeout, maximum 2 MiB body; response in the Plugins panel. Local HTTP tests without external network."
 
 [[feature]]
 id = "plugin.websearch"
-title = "Plugin ricerca Wikipedia in Rust"
+title = "Wikipedia search plugin in Rust"
 area = "plugin"
 source = ["crates/oxi-plugin/src/builtin.rs"]
 crate = "oxi-plugin"
 state = "done"
 tests = ["crates/oxi-plugin/src/builtin.rs"]
-notes = "API MediaWiki it.wikipedia, massimo 10 risultati, snippet HTML ripulito. Parsing testato con JSON reale; nessuna richiesta di rete nei test."
+notes = "MediaWiki it.wikipedia API, maximum 10 results, cleaned HTML snippet. Parsing tested with real JSON; no network requests in tests."
 
 [[feature]]
 id = "lsp.client"
-title = "Client LSP one-shot per diagnostiche"
+title = "One-shot LSP client for diagnostics"
 area = "editor"
 source = ["crates/oxi-lsp/src/lib.rs", "crates/oxi-desktop/src/main.rs"]
 crate = "oxi-lsp"
 state = "done"
 tests = ["crates/oxi-lsp/src/lib.rs"]
-notes = "JSON-RPC 2.0 su stdio con framing Content-Length: initialize, initialized, didOpen, attesa publishDiagnostics con timeout, shutdown/exit. Selezione server per estensione (texlab, rust-analyzer, pylsp, gopls, typescript-language-server), override OXIPAD_LSP_COMMAND. Pulsante LSP nel pannello Build; diagnostiche cliccabili. 3 test di framing/parsing/selezione."
+notes = "JSON-RPC 2.0 over stdio with Content-Length framing: initialize, initialized, didOpen, wait for publishDiagnostics with timeout, shutdown/exit. Server selection by extension (texlab, rust-analyzer, pylsp, gopls, typescript-language-server), OXIPAD_LSP_COMMAND override. LSP button in the Build panel; clickable diagnostics. 3 framing/parsing/selection tests."
 
 [[feature]]
 id = "plugin.languagetool"
-title = "Plugin LanguageTool in Rust"
+title = "LanguageTool plugin in Rust"
 area = "plugin"
 source = ["crates/oxi-plugin/src/builtin.rs", "crates/oxi-http/src/lib.rs"]
 crate = "oxi-plugin"
 state = "done"
 tests = ["crates/oxi-plugin/src/builtin.rs"]
-notes = "POST form a LanguageTool (default 127.0.0.1:8081/v2/check), lingua da OXIPAD_LANGUAGETOOL_LANG, output con offset/regola/suggerimenti. Parsing JSON testato; nessuna rete nei test."
+notes = "Form POST to LanguageTool (default 127.0.0.1:8081/v2/check), language from OXIPAD_LANGUAGETOOL_LANG, output with offset/rule/suggestions. JSON parsing tested; no network in tests."
 
 [[feature]]
 id = "plugin.spreadsheet"
-title = "Spreadsheet CSV in Rust"
+title = "CSV spreadsheet in Rust"
 area = "plugin"
 source = ["crates/oxi-spreadsheet/src/lib.rs", "crates/oxi-plugin/src/builtin.rs"]
 crate = "oxi-spreadsheet"
 state = "done"
 tests = ["crates/oxi-spreadsheet/src/lib.rs", "crates/oxi-plugin/src/builtin.rs"]
-notes = "Parser CSV/TSV con virgolette, newline interni, BOM, rilevamento delimitatore; output allineato e conversioni CSV/TSV. Plugin anteprima/converti. 5 test crate + test plugin."
+notes = "CSV/TSV parser with quotes, embedded newlines, BOM, delimiter detection; aligned output and CSV/TSV conversions. Preview/convert plugin. 5 crate tests + plugin test."
 
 [[feature]]
 id = "plugin.ai"
-title = "Plugin AI OpenAI-compatibile in Rust"
+title = "OpenAI-compatible AI plugin in Rust"
 area = "plugin"
 source = ["crates/oxi-plugin/src/builtin.rs", "crates/oxi-http/src/lib.rs"]
 crate = "oxi-plugin"
 state = "done"
 tests = ["crates/oxi-plugin/src/builtin.rs"]
-notes = "POST JSON a OXIPAD_AI_ENDPOINT (default OpenAI chat completions), chiave solo da OXIPAD_AI_KEY, modello da OXIPAD_AI_MODEL; output nel pannello. Nessuna chiave incorporata, parsing testato con fixture."
+notes = "JSON POST to OXIPAD_AI_ENDPOINT (default OpenAI chat completions), key only from OXIPAD_AI_KEY, model from OXIPAD_AI_MODEL; output in the panel. No embedded key, parsing tested with fixtures."
 
 [[feature]]
 id = "plugin.db"
-title = "Plugin database SQLite in Rust"
+title = "SQLite database plugin in Rust"
 area = "plugin"
 source = ["crates/oxi-plugin/src/builtin.rs"]
 crate = "oxi-plugin"
 state = "done"
 tests = ["crates/oxi-plugin/src/builtin.rs"]
-notes = "Limbo (SQLite in Rust puro) su OXIPAD_DB_PATH, query SELECT/WITH/PRAGMA/EXPLAIN in sola lettura, output tabellare. Test su :memory: e rifiuto delle scritture."
+notes = "Limbo (pure-Rust SQLite) on OXIPAD_DB_PATH, read-only SELECT/WITH/PRAGMA/EXPLAIN queries, tabular output. Tests on :memory: and rejection of writes."
 
 [[feature]]
 id = "plugin.ftp"
-title = "Plugin FTP in Rust"
+title = "FTP plugin in Rust"
 area = "plugin"
 source = ["crates/oxi-plugin/src/builtin.rs"]
 crate = "oxi-plugin"
 state = "done"
 tests = ["crates/oxi-plugin/src/builtin.rs"]
-notes = "suppaftp, elenco directory da URL ftp:// (o OXIPAD_FTP_URL); parser URL con utente/porta/percorso testato, nessuna rete nei test."
+notes = "suppaftp, directory listing from ftp:// URL (or OXIPAD_FTP_URL); URL parser with user/port/path tested, no network in tests."
 
 [[feature]]
 id = "plugin.richtext"
-title = "Plugin rich text: Markdown → HTML/testo"
+title = "Rich text plugin: Markdown → HTML/text"
 area = "plugin"
 source = ["crates/oxi-plugin/src/builtin.rs"]
 crate = "oxi-plugin"
 state = "done"
 tests = ["crates/oxi-plugin/src/builtin.rs"]
-notes = "pulldown-cmark: HTML con tabelle/strike/task list e conversione a testo. L'editor WYSIWYG completo resta un lavoro separato."
+notes = "pulldown-cmark: HTML with tables/strike/task list and text conversion. The full WYSIWYG editor remains separate work."
 
 [[feature]]
 id = "ui.spreadsheet"
-title = "Vista tabellare CSV/TSV"
+title = "CSV/TSV tabular view"
 area = "ui"
 source = ["crates/oxi-desktop/src/main.rs", "crates/oxi-spreadsheet/src/lib.rs"]
 crate = "oxi-desktop"
 state = "done"
 tests = ["crates/oxi-spreadsheet/src/lib.rs", "crates/oxi-desktop/src/main.rs"]
-notes = "Tab Data nel pannello inferiore: griglia con numeri di riga, scroll verticale/orizzontale, cache per revisione; parser CSV/TSV di oxi-spreadsheet."
+notes = "Data tab in the bottom panel: grid with row numbers, vertical/horizontal scroll, cache per revision; CSV/TSV parser from oxi-spreadsheet."
 
 [[feature]]
 id = "ui.markdown"
-title = "Highlight Markdown nell'editor"
+title = "Markdown highlighting in the editor"
 area = "editor"
 source = ["crates/oxi-editor/src/highlight.rs", "crates/oxi-editor/src/view.rs"]
 crate = "oxi-editor"
 state = "done"
 tests = ["crates/oxi-editor/src/highlight.rs"]
-notes = "Titoli, citazioni, liste, codice inline, link, grassetto/corsivo, blocchi fence con stato tra le righe; solo righe visibili, checkpoint del fence per i salti. 2 test dedicati."
+notes = "Headings, quotes, lists, inline code, links, bold/italic, fence blocks with state across lines; visible lines only, fence checkpoint for jumps. 2 dedicated tests."
 
 [[feature]]
 id = "ui.csv-editor"
-title = "Gestione CSV/TSV: tabella editabile e import"
+title = "CSV/TSV management: editable table and import"
 area = "ui"
 source = ["crates/oxi-desktop/src/main.rs", "crates/oxi-spreadsheet/src/lib.rs"]
 crate = "oxi-desktop"
 state = "done"
 tests = ["crates/oxi-spreadsheet/src/lib.rs", "crates/oxi-desktop/src/main.rs"]
-notes = "Selezione cella, modifica valore, aggiunta/rimozione righe e colonne, cambio delimitatore, salvataggio nel buffer, `Salva come…` CSV/TSV con delimitatore automatico, import CSV/TSV con filtro. La tabella è sincronizzata col testo tramite commit; verificato a schermo e con test desktop."
+notes = "Cell selection, value editing, adding/removing rows and columns, delimiter change, saving to the buffer, `Save as…` CSV/TSV with automatic delimiter, CSV/TSV import with filter. The table is synchronized with the text via commit; verified on screen and with desktop tests."
 
 [[feature]]
 id = "spreadsheet.import-xlsx"
-title = "Import valori da XLS/XLSX/ODS"
+title = "Import values from XLS/XLSX/ODS"
 area = "data"
 source = ["crates/oxi-spreadsheet/src/lib.rs", "crates/oxi-desktop/src/main.rs"]
 crate = "oxi-spreadsheet"
 state = "done"
 tests = ["crates/oxi-spreadsheet/src/lib.rs", "crates/oxi-desktop/src/main.rs"]
-notes = "calamine (Rust puro) legge il primo foglio e importa i valori salvati, non le formule; il foglio diventa un buffer CSV editabile. Fixture XLSX minimale nel repo; filtro Importa esteso a xlsx/xls/ods/xlsb."
+notes = "calamine (pure Rust) reads the first sheet and imports stored values, not formulas; the sheet becomes an editable CSV buffer. Minimal XLSX fixture in the repo; Import filter extended to xlsx/xls/ods/xlsb."
 
 [[feature]]
 id = "spreadsheet.csv-save"
-title = "Salvataggio vincolato a CSV per fogli importati"
+title = "CSV-only saving for imported sheets"
 area = "ui"
 source = ["crates/oxi-desktop/src/main.rs", "crates/oxi-session/src/workspace.rs"]
 crate = "oxi-desktop"
 state = "done"
 tests = ["crates/oxi-desktop/src/main.rs", "crates/oxi-session/src/workspace.rs"]
-notes = "Un foglio aperto/importato da XLS/XLSX/ODS è salvabile solo come .csv, con modale esplicita su perdita di formule/formattazione/multifoglio/tipi. L'estensione viene forzata a .csv; l'origine è persistita nella sessione per mantenere l'avviso dopo il riavvio."
+notes = "A sheet opened/imported from XLS/XLSX/ODS can be saved only as .csv, with an explicit modal about loss of formulas/formatting/multiple sheets/types. The extension is forced to .csv; the origin is persisted in the session to keep the warning after restart."
 
 [[feature]]
 id = "ui.odt"
-title = "Apertura ODT come Markdown"
+title = "Opening ODT as Markdown"
 area = "editor"
 source = ["crates/oxi-odf/src/lib.rs", "crates/oxi-desktop/src/main.rs"]
 crate = "oxi-odf"
 state = "done"
 tests = ["crates/oxi-odf/src/lib.rs"]
-notes = "ODT estratto in Markdown (titoli, paragrafi, liste, tabelle, tab, interruzioni di riga) con quick-xml; apertura da CLI/dialogo, highlight Markdown e preview. Salvataggio solo .md con modale di avviso; origine ODT persistita nella sessione. Fixture ODT nel repo."
+notes = "ODT extracted to Markdown (headings, paragraphs, lists, tables, tabs, line breaks) with quick-xml; opened from CLI/dialog, Markdown highlighting and preview. Save only as .md with a warning modal; ODT origin persisted in the session. ODT fixture in the repo."
 
 [[feature]]
 id = "editor.macros"
-title = "Macro per azioni (comandi, Trova/Sostituisci, tasti) e script Rhai"
+title = "Action macros (commands, Find/Replace, keys) and Rhai scripts"
 area = "editor"
 source = ["crates/oxi-desktop/src/macros.rs", "crates/oxi-desktop/src/macro_script.rs"]
 crate = "oxi-desktop"
 state = "done"
 tests = ["crates/oxi-desktop/src/macros.rs", "crates/oxi-desktop/src/menu_audit.rs"]
-notes = "Passi JSON leggibili: comando (percorso di menu italiano), ricerca con tutti i parametri, tasto; i file storici di soli tasti si caricano. Esecuzione N volte e fino a fine file, macro salvate come voci di menu (palette e scorciatoie). Script Rhai su thread proprio con canale verso l'interfaccia (niente unsafe), limite 10 s / 50 M operazioni. Annullamento passo per passo: manca un gruppo di annullamento unico."
+notes = "Readable JSON steps: command (Italian menu path), search with all parameters, key; legacy key-only files still load. Execution N times and until end of file, macros saved as menu entries (palette and shortcuts). Rhai script on its own thread with a channel to the UI (no unsafe), 10 s / 50 M operations limit. Step-by-step undo: a single undo group is missing."
 
 [[feature]]
 id = "ui.shortcut-profiles"
-title = "Profili di scorciatoie Notepad++/UltraEdit/VS Code e menu LaTeX compatto"
+title = "Notepad++/UltraEdit/VS Code shortcut profiles and compact LaTeX menu"
 area = "ui"
 source = ["crates/oxi-desktop/src/keymaps.rs", "crates/oxi-desktop/src/menu.rs"]
 crate = "oxi-desktop"
 state = "done"
 tests = ["crates/oxi-desktop/src/keymaps.rs"]
-notes = "Profilo come strato sopra le scorciatoie (le personalizzate vincono); i tasti che l'editor userebbe passano all'applicazione solo se il profilo li reclama. Menu LaTeX compatto spento per impostazione predefinita (barra di riferimento intatta): i sottomenu di snippet restano nella palette. Sequenze a due tasti di VS Code non supportate."
+notes = "Profile as a layer over shortcuts (custom shortcuts win); keys the editor would use pass to the application only if the profile claims them. Compact LaTeX menu off by default (reference bar intact): snippet submenus remain in the palette. VS Code two-key sequences not supported."
 
 [[feature]]
 id = "editor.piecewise-snapshot"
-title = "File enormi: snapshot a pezzi, indice a blocchi, salvataggio e ricerca in streaming"
+title = "Huge files: piecewise snapshot, block index, streaming save and search"
 area = "editor"
 source = ["crates/oxi-editor/src/editor.rs", "crates/oxi-editor/src/line_index.rs", "crates/oxi-text/src/lib.rs"]
 crate = "oxi-editor"
 state = "done"
 tests = ["crates/oxi-editor/src/tests.rs", "crates/oxi-editor/src/line_index.rs", "crates/oxi-desktop/src/menu_audit.rs"]
-notes = "Prima modifica senza copia (1 GB: 97 ms, RSS 137 MB); tasto 15 µs; undo incrementale. Limiti in modalità a pezzi: niente colori, piegatura e completamento locale; ricerca a finestre (corrispondenze > 64 KB a cavallo possono sfuggire); Sostituisci tutto e file non UTF-8 fanno ancora una copia."
+notes = "First edit without copying (1 GB: 97 ms, RSS 137 MB); keystroke 15 µs; incremental undo. Limits in piecewise mode: no colors, folding and local completion; windowed search (matches > 64 KB spanning boundaries may be missed); Replace All and non-UTF-8 files still make a copy."
 
 [[feature]]
 id = "file.crash-recovery"
-title = "Ripristino dei buffer non salvati dopo un arresto anomalo"
+title = "Restoring unsaved buffers after a crash"
 area = "editor"
 source = ["crates/oxi-desktop/src/recovery.rs"]
 crate = "oxi-desktop"
 state = "done"
 tests = ["crates/oxi-desktop/src/recovery.rs", "crates/oxi-desktop/src/menu_audit.rs"]
-notes = "recovery.json ogni 30 s se cambia; uscita regolare lo cancella; dialogo all'avvio; Scarta lo conserva come recovery.prev.json"
+notes = "recovery.json every 30 s if changed; regular exit deletes it; dialog at startup; Discard keeps it as recovery.prev.json"
 
 [[feature]]
 id = "editor.user-languages"
-title = "Linguaggi definiti dall'utente (TOML in languages/)"
+title = "User-defined languages (TOML in languages/)"
 area = "editor"
 source = ["crates/oxi-syntax/src/user.rs", "crates/oxi-desktop/src/user_languages.rs"]
 crate = "oxi-syntax"
 state = "done"
 tests = ["crates/oxi-syntax/src/user.rs", "crates/oxi-desktop/src/user_languages.rs", "crates/oxi-desktop/src/menu_audit.rs"]
-notes = "parole chiave, tipi, builtin, commenti, stringhe, operatori; stesso motore dei linguaggi predefiniti; ricarica al salvataggio"
+notes = "keywords, types, builtins, comments, strings, operators; same engine as the built-in languages; reload on save"
 
 [[feature]]
 id = "tools.hex-editor"
-title = "Editor esadecimale con modifica, sostituzione e salvataggio atomico"
+title = "Hex editor with editing, replacement and atomic save"
 area = "editor"
 source = ["crates/oxi-desktop/src/hex_edit.rs", "crates/oxi-desktop/src/hex_view.rs"]
 crate = "oxi-desktop"
 state = "done"
 tests = ["crates/oxi-desktop/src/hex_edit.rs", "crates/oxi-desktop/src/menu_audit.rs", "crates/oxi-desktop/src/visual_tests.rs"]
-notes = "tabella a pezzi di byte: file di qualunque dimensione, solo righe visibili lette; annulla/ripeti; salvataggio in streaming"
+notes = "piece table of bytes: files of any size, only visible rows read; undo/redo; streaming save"
 
 [[feature]]
 id = "plugin.catalog"
-title = "Catalogo plugin firmato: installa, aggiorna, disinstalla dal Plugin Manager"
+title = "Signed plugin catalog: install, update, uninstall from Plugin Manager"
 area = "plugin"
 source = ["crates/oxi-plugin/src/catalog.rs", "crates/oxi-desktop/src/plugin_manager.rs"]
 crate = "oxi-plugin"
 state = "done"
 tests = ["crates/oxi-plugin/src/catalog.rs", "crates/oxi-desktop/src/visual_tests.rs"]
-notes = "index.json firmato Ed25519 (dominio proprio), SHA-256 e dimensione per file, firma del bundle, sostituzione atomica; manca la pubblicazione del repository (manutentore)"
+notes = "Ed25519-signed index.json (own domain), SHA-256 and size per file, bundle signature, atomic replacement; repository publication is still missing (maintainer)"
 
 [[feature]]
 id = "ui.accessibility"
-title = "Accessibilità: Alt+lettera e lettere nei menu, contrasto WCAG AA, zoom dell'interfaccia"
+title = "Accessibility: Alt+letter and letters in menus, WCAG AA contrast, UI zoom"
 area = "ui"
 source = ["crates/oxi-desktop/src/menu_view.rs", "crates/oxi-desktop/src/themes.rs", "crates/oxi-desktop/src/app/state_documents.rs"]
 crate = "oxi-desktop"
 state = "done"
 tests = ["crates/oxi-desktop/src/menu_audit.rs", "crates/oxi-desktop/src/themes.rs"]
-notes = "lettori di schermo bloccati da iced 0.14 senza AccessKit"
+notes = "screen readers blocked by iced 0.14 without AccessKit"
