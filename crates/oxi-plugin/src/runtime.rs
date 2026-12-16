@@ -908,6 +908,34 @@ mod tests {
     use super::*;
     use crate::manifest::{Manifest, PluginCommand};
 
+    /// Legge tutta la richiesta HTTP (header + `Content-Length` byte di
+    /// corpo) prima che il server finto risponda e chiuda: con una sola
+    /// `read`, sotto carico il corpo poteva arrivare dopo, restare non
+    /// letto e far mandare al kernel un RST alla chiusura (il client
+    /// vedeva «connection reset» invece della risposta).
+    fn read_full_request(stream: &mut std::net::TcpStream) {
+        use std::io::Read;
+        let mut data = Vec::new();
+        let mut chunk = [0u8; 4096];
+        loop {
+            if let Some(end) = data.windows(4).position(|w| w == b"\r\n\r\n") {
+                let head = String::from_utf8_lossy(&data[..end]).to_ascii_lowercase();
+                let length = head
+                    .lines()
+                    .find_map(|line| line.strip_prefix("content-length:"))
+                    .and_then(|value| value.trim().parse::<usize>().ok())
+                    .unwrap_or(0);
+                if data.len() >= end + 4 + length {
+                    return;
+                }
+            }
+            match stream.read(&mut chunk) {
+                Ok(0) | Err(_) => return,
+                Ok(read) => data.extend_from_slice(&chunk[..read]),
+            }
+        }
+    }
+
     fn manifest() -> Manifest {
         Manifest::builtin(
             "test.echo",
@@ -1221,14 +1249,13 @@ mod tests {
 
     #[test]
     fn abi2_http_get_requires_net_capability_and_allow_network() {
-        use std::io::{Read, Write};
+        use std::io::Write;
         use std::net::TcpListener;
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let server = std::thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
-            let mut buffer = [0u8; 1024];
-            let _ = stream.read(&mut buffer);
+            read_full_request(&mut stream);
             let body = "ciao http";
             write!(
                 stream,
@@ -1283,14 +1310,13 @@ mod tests {
 
     #[test]
     fn abi3_ai_chat_uses_host_template_and_requires_capability() {
-        use std::io::{Read, Write};
+        use std::io::Write;
         use std::net::TcpListener;
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let server = std::thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
-            let mut buffer = [0u8; 2048];
-            let _ = stream.read(&mut buffer);
+            read_full_request(&mut stream);
             let body = r#"{"message":{"role":"assistant","content":"risposta ai"}}"#;
             write!(
                 stream,
@@ -1354,14 +1380,13 @@ mod tests {
 
     #[test]
     fn abi3_ai_stream_begin_next_and_unknown_session() {
-        use std::io::{Read, Write};
+        use std::io::Write;
         use std::net::TcpListener;
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let server = std::thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
-            let mut buffer = [0u8; 4096];
-            let _ = stream.read(&mut buffer);
+            read_full_request(&mut stream);
             // Due righe NDJSON ollama, poi chiusura della connessione.
             let body = "{\"message\":{\"role\":\"assistant\",\"content\":\"ciao \"}}\n{\"message\":{\"role\":\"assistant\",\"content\":\"mondo\"},\"done\":true}\n";
             write!(

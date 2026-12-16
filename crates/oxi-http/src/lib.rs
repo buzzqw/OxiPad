@@ -294,6 +294,34 @@ pub fn encode_query(value: &str) -> String {
 mod tests {
     use super::*;
 
+    /// Legge tutta la richiesta HTTP (header + `Content-Length` byte di
+    /// corpo) prima che il server finto risponda e chiuda: con una sola
+    /// `read`, sotto carico il corpo poteva arrivare dopo, restare non
+    /// letto e far mandare al kernel un RST alla chiusura (il client
+    /// vedeva «connection reset» invece della risposta).
+    fn read_full_request(stream: &mut std::net::TcpStream) {
+        use std::io::Read;
+        let mut data = Vec::new();
+        let mut chunk = [0u8; 4096];
+        loop {
+            if let Some(end) = data.windows(4).position(|w| w == b"\r\n\r\n") {
+                let head = String::from_utf8_lossy(&data[..end]).to_ascii_lowercase();
+                let length = head
+                    .lines()
+                    .find_map(|line| line.strip_prefix("content-length:"))
+                    .and_then(|value| value.trim().parse::<usize>().ok())
+                    .unwrap_or(0);
+                if data.len() >= end + 4 + length {
+                    return;
+                }
+            }
+            match stream.read(&mut chunk) {
+                Ok(0) | Err(_) => return,
+                Ok(read) => data.extend_from_slice(&chunk[..read]),
+            }
+        }
+    }
+
     #[test]
     fn streamed_lines_are_split_and_capped() {
         let mut lines = Vec::new();
@@ -319,7 +347,7 @@ mod tests {
         assert_eq!(seen, 1);
     }
 
-    use std::io::{Read, Write};
+    use std::io::Write;
     use std::net::TcpListener;
     use std::thread;
 
@@ -329,8 +357,7 @@ mod tests {
         let address = listener.local_addr().unwrap();
         let server = thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
-            let mut buffer = [0u8; 1024];
-            let _ = stream.read(&mut buffer);
+            read_full_request(&mut stream);
             let body = "ciao da oxi-http";
             write!(
                 stream,
@@ -354,8 +381,7 @@ mod tests {
         let address = listener.local_addr().unwrap();
         let server = thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
-            let mut buffer = [0u8; 1024];
-            let _ = stream.read(&mut buffer);
+            read_full_request(&mut stream);
             // Un carattere di due byte a cavallo del limite di 2 MiB.
             let body = format!(
                 "{}è{}",
