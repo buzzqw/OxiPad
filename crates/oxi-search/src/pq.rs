@@ -399,41 +399,6 @@ pub struct Scope {
     pub hidden: bool,
 }
 
-/// Elabora una riga e accoda i risultati; `true` se raggiunto il limite.
-#[allow(clippy::too_many_arguments)]
-fn scan_line(
-    path: &Path,
-    raw: &[u8],
-    index: usize,
-    matcher: &Matcher,
-    limit: usize,
-    outcome: &mut FilesOutcome,
-    batch: &mut Vec<Hit>,
-    on_event: &mut impl FnMut(FilesEvent),
-) -> bool {
-    let raw = raw.strip_suffix(b"\r").unwrap_or(raw);
-    let line = String::from_utf8_lossy(raw);
-    matcher.for_each_column(&line, |col| {
-        if outcome.results >= limit {
-            return;
-        }
-        batch.push(Hit {
-            file: path.to_path_buf(),
-            line: index,
-            col,
-            text: line.to_string(),
-        });
-        outcome.results += 1;
-        if batch.len() >= BATCH_SIZE {
-            on_event(FilesEvent::Batch(std::mem::take(batch)));
-        }
-        if outcome.results >= limit {
-            outcome.limited = true;
-        }
-    });
-    outcome.results >= limit
-}
-
 /// Cerca nei file della base (o nel file indicato), un thread a parte.
 pub fn search_files(
     base: &Path,
@@ -478,126 +443,188 @@ pub fn search_files(
                 }),
         )
     };
-    let mut batch = Vec::new();
-    'files: for path in candidates {
-        if cancel.load(Ordering::Relaxed) {
-            break;
-        }
-        if !path.is_file() || (!hidden && hidden_below(&path, base)) {
-            continue;
-        }
-        outcome.files += 1;
-        let Ok(file) = std::fs::File::open(&path) else {
-            continue;
-        };
-        // Prima 8 KiB per il test binario, poi lettura a righe: prima si
-        // caricava ogni file intero in memoria (più copia lossy).
-        use std::io::BufRead as _;
-        let mut reader = std::io::BufReader::with_capacity(64 * 1024, file);
-        let mut head = Vec::new();
-        while head.len() < 8192 {
-            let Ok(filled) = reader.fill_buf() else {
-                break;
-            };
-            if filled.is_empty() {
-                break;
-            }
-            let take = filled.len().min(8192 - head.len());
-            head.extend_from_slice(&filled[..take]);
-            reader.consume(take);
-        }
-        if head.contains(&0) {
-            continue;
-        }
-        let mut index = 0usize;
-        let mut stop = false;
-        // Righe già lette nel prefisso; l'ultima può essere parziale.
-        let mut carry: Vec<u8> = Vec::new();
-        let mut chunks = head.split(|byte| *byte == b'\n').peekable();
-        while let Some(chunk) = chunks.next() {
-            if chunks.peek().is_none() {
-                carry.extend_from_slice(chunk);
-                break;
-            }
-            if scan_line(
-                &path,
-                chunk,
-                index,
-                matcher,
-                limit,
-                &mut outcome,
-                &mut batch,
-                &mut on_event,
-            ) {
-                stop = true;
-                break;
-            }
-            index += 1;
-        }
-        while !stop {
-            if cancel.load(Ordering::Relaxed) {
-                break 'files;
-            }
-            let mut line = std::mem::take(&mut carry);
-            match reader.read_until(b'\n', &mut line) {
-                Ok(0) => {
-                    if !line.is_empty()
-                        && scan_line(
-                            &path,
-                            &line,
-                            index,
-                            matcher,
-                            limit,
-                            &mut outcome,
-                            &mut batch,
-                            &mut on_event,
-                        )
-                    {
-                        stop = true;
-                    }
-                    break;
-                }
-                Ok(_) => {
-                    let had_newline = line.last() == Some(&b'\n');
-                    if had_newline {
-                        line.pop();
-                    }
-                    if scan_line(
-                        &path,
-                        &line,
-                        index,
-                        matcher,
-                        limit,
-                        &mut outcome,
-                        &mut batch,
-                        &mut on_event,
-                    ) {
-                        stop = true;
+    let files: Vec<PathBuf> = candidates
+        .filter(|path| path.is_file() && (hidden || !hidden_below(path, base)))
+        .collect();
+    outcome.files = files.len();
+    if files.is_empty() {
+        outcome.cancelled = cancel.load(Ordering::Relaxed);
+        return outcome;
+    }
+    let workers = std::thread::available_parallelism()
+        .map_or(1, std::num::NonZero::get)
+        .min(4)
+        .min(files.len());
+    let next_file = std::sync::atomic::AtomicUsize::new(0);
+    let stop = AtomicBool::new(false);
+    let (sender, receiver) = std::sync::mpsc::channel::<(usize, Vec<Hit>)>();
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            let sender = sender.clone();
+            let files = &files;
+            let next_file = &next_file;
+            let stop = &stop;
+            scope.spawn(move || {
+                loop {
+                    if cancel.load(Ordering::Relaxed) || stop.load(Ordering::Relaxed) {
                         break;
                     }
-                    index += 1;
-                    if index % 512 == 511 && cancel.load(Ordering::Relaxed) {
-                        break 'files;
+                    let index = next_file.fetch_add(1, Ordering::Relaxed);
+                    if index >= files.len() {
+                        break;
                     }
-                    if !had_newline {
-                        carry = line;
+                    let hits = file_hits(&files[index], matcher, limit, cancel, stop);
+                    if sender.send((index, hits)).is_err() {
+                        break;
                     }
                 }
-                Err(_) => break,
+            });
+        }
+        drop(sender);
+        let mut pending = std::collections::BTreeMap::new();
+        let mut next_emit = 0usize;
+        let mut batch = Vec::new();
+        while let Ok((index, hits)) = receiver.recv() {
+            pending.insert(index, hits);
+            while let Some(mut hits) = pending.remove(&next_emit) {
+                for hit in hits.drain(..) {
+                    if outcome.results >= limit {
+                        outcome.limited = true;
+                        stop.store(true, Ordering::Relaxed);
+                        break;
+                    }
+                    batch.push(hit);
+                    outcome.results += 1;
+                    if batch.len() >= BATCH_SIZE {
+                        on_event(FilesEvent::Batch(std::mem::take(&mut batch)));
+                    }
+                    if outcome.results >= limit {
+                        outcome.limited = true;
+                        stop.store(true, Ordering::Relaxed);
+                    }
+                }
+                next_emit += 1;
+                if outcome.limited {
+                    break;
+                }
+                if next_emit % 25 == 0 {
+                    on_event(FilesEvent::Progress(next_emit));
+                }
+            }
+            if outcome.limited {
+                break;
             }
         }
-        if stop {
-            break 'files;
+        if !batch.is_empty() {
+            on_event(FilesEvent::Batch(batch));
         }
-        if outcome.files % 25 == 0 {
-            on_event(FilesEvent::Progress(outcome.files));
-        }
-    }
-    if !batch.is_empty() {
-        on_event(FilesEvent::Batch(batch));
-    }
-    outcome.cancelled = cancel.load(Ordering::Relaxed);
+    });
+    outcome.cancelled = cancel.load(Ordering::Relaxed) && !outcome.limited;
     outcome
+}
+
+/// Cerca in un singolo file, riga per riga, fermandosi al limite o
+/// all'annullamento. Usata dai worker paralleli.
+fn file_hits(
+    path: &Path,
+    matcher: &Matcher,
+    limit: usize,
+    cancel: &AtomicBool,
+    stop: &AtomicBool,
+) -> Vec<Hit> {
+    let Ok(file) = std::fs::File::open(path) else {
+        return Vec::new();
+    };
+    let mut reader = std::io::BufReader::with_capacity(64 * 1024, file);
+    let mut head = Vec::new();
+    while head.len() < 8192 {
+        let Ok(filled) = std::io::BufRead::fill_buf(&mut reader) else {
+            break;
+        };
+        if filled.is_empty() {
+            break;
+        }
+        let take = filled.len().min(8192 - head.len());
+        head.extend_from_slice(&filled[..take]);
+        std::io::BufRead::consume(&mut reader, take);
+    }
+    if head.contains(&0) {
+        return Vec::new();
+    }
+    let mut hits = Vec::new();
+    let mut index = 0usize;
+    let process = |raw: &[u8], index: usize, hits: &mut Vec<Hit>| -> bool {
+        if cancel.load(Ordering::Relaxed) || stop.load(Ordering::Relaxed) {
+            return true;
+        }
+        let raw = raw.strip_suffix(b"\r").unwrap_or(raw);
+        let line = String::from_utf8_lossy(raw);
+        let mut stop_here = false;
+        matcher.for_each_column(&line, |col| {
+            if stop_here || hits.len() >= limit {
+                stop_here = true;
+                return;
+            }
+            hits.push(Hit {
+                file: path.to_path_buf(),
+                line: index,
+                col,
+                text: line.to_string(),
+            });
+            if hits.len() >= limit {
+                stop_here = true;
+            }
+        });
+        stop_here
+    };
+    let mut carry: Vec<u8> = Vec::new();
+    let mut chunks = head.split(|byte| *byte == b'\n').peekable();
+    let mut saw_line = false;
+    while let Some(chunk) = chunks.next() {
+        if chunks.peek().is_none() {
+            carry.extend_from_slice(chunk);
+            break;
+        }
+        saw_line = true;
+        if process(chunk, index, &mut hits) {
+            return hits;
+        }
+        index += 1;
+    }
+    if !saw_line && head.is_empty() {
+        // File vuoto: `split('\n')` produce una riga vuota.
+        let _ = process(&[], 0, &mut hits);
+        return hits;
+    }
+    loop {
+        if cancel.load(Ordering::Relaxed) || stop.load(Ordering::Relaxed) {
+            break;
+        }
+        let mut line = std::mem::take(&mut carry);
+        match std::io::BufRead::read_until(&mut reader, b'\n', &mut line) {
+            Ok(0) => {
+                if !line.is_empty() {
+                    let _ = process(&line, index, &mut hits);
+                }
+                break;
+            }
+            Ok(_) => {
+                let had_newline = line.last() == Some(&b'\n');
+                if had_newline {
+                    line.pop();
+                }
+                if process(&line, index, &mut hits) {
+                    break;
+                }
+                index += 1;
+                if !had_newline {
+                    carry = line;
+                }
+            }
+            Err(_) => break,
+        }
+    }
+    hits
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
