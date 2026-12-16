@@ -74,9 +74,12 @@ ENV OXIPAD_GIT_HASH=$OXIPAD_GIT_HASH
 # macchina (le dipendenze non ricompilano se cambiano solo i nostri
 # sorgenti). Il contenuto dei cache mount NON entra nel layer dell'immagine,
 # da qui /release come destinazione intermedia.
+# `nice -n 19` qui dentro: cargo gira sotto il demone Docker, non come
+# figlio di `release.sh`, quindi il nice dello script non gli arriva
+# (regola 4c di AGENTS.md: compilazione a priorità minima).
 RUN --mount=type=cache,target=/root/.cargo/registry \
     --mount=type=cache,target=/src/target,sharing=locked \
-    cargo build --release --locked -p oxi-desktop && \
+    nice -n 19 cargo build --release --locked -p oxi-desktop && \
     mkdir -p /release && cp target/release/oxipad /release/oxipad && \
     max=$(objdump -T /release/oxipad | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -n 1 | sed 's/^GLIBC_//') && \
     echo "gate GLIBC: binario richiede <= $max (tetto: $GLIBC_MAX)" && \
