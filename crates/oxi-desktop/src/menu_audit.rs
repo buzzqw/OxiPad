@@ -9587,7 +9587,7 @@ fn spell_diagnostics_apply_to_untitled_document() {
     assert!(
         editor.diagnostics().iter().any(|diag| diag.start == 0
             && diag.end == 6
-            && diag.kind == oxi_editor::DiagKind::Warning),
+            && diag.kind == oxi_editor::DiagKind::Spell),
         "diagnostiche: {:?}",
         editor.diagnostics()
     );
@@ -9614,7 +9614,7 @@ fn spell_diagnostics_are_not_truncated_in_long_documents() {
             .iter()
             .any(|diag| diag.start == (end - 7) as u64
                 && diag.end == end as u64
-                && diag.kind == oxi_editor::DiagKind::Warning),
+                && diag.kind == oxi_editor::DiagKind::Spell),
         "ultima occorrenza non segnalata ({} diagnostiche)",
         editor.diagnostics().len()
     );
@@ -9651,7 +9651,7 @@ fn spell_check_rechecks_after_typing() {
     assert!(
         editor.diagnostics().iter().any(|diag| diag.start == 0
             && diag.end == 6
-            && diag.kind == oxi_editor::DiagKind::Warning),
+            && diag.kind == oxi_editor::DiagKind::Spell),
         "diagnostiche: {:?}",
         editor.diagnostics()
     );

@@ -171,7 +171,7 @@ impl State {
                             .map(|word| oxi_editor::Diagnostic {
                                 start: word.start as u64,
                                 end: word.end as u64,
-                                kind: oxi_editor::DiagKind::Warning,
+                                kind: oxi_editor::DiagKind::Spell,
                             }),
                     );
                 }

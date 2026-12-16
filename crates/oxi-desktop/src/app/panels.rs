@@ -1776,6 +1776,7 @@ pub(crate) fn build_diagnostics_panel(state: &State) -> Element<'_, Msg> {
             oxi_editor::DiagKind::Error => "Errore",
             oxi_editor::DiagKind::Warning => "Avviso",
             oxi_editor::DiagKind::Info => "Info",
+            oxi_editor::DiagKind::Spell => "Ortografia",
             oxi_editor::DiagKind::Grammar => "LanguageTool",
         };
         let label = format!("{kind}  riga {line}:{column}");

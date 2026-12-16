@@ -171,26 +171,43 @@ fn paint_editor_overlays(
         } else {
             bounds.width
         };
-        let color = match diag.kind {
-            crate::DiagKind::Error => Color::from_rgb(0.9, 0.25, 0.25),
-            crate::DiagKind::Warning => Color::from_rgb(0.95, 0.65, 0.15),
-            crate::DiagKind::Info => Color::from_rgb(0.3, 0.6, 0.95),
-            crate::DiagKind::Grammar => Color::from_rgb8(220, 160, 40),
+        let (color, width) = match diag.kind {
+            crate::DiagKind::Error => (Color::from_rgb8(0xd9, 0x26, 0x26), 1.8),
+            crate::DiagKind::Spell => (Color::from_rgb8(0xe5, 0x39, 0x35), 2.0),
+            crate::DiagKind::Warning => (Color::from_rgb8(0xe6, 0x84, 0x00), 1.6),
+            crate::DiagKind::Info => (Color::from_rgb8(0x2e, 0x86, 0xde), 1.6),
+            crate::DiagKind::Grammar => (Color::from_rgb8(0xdc, 0xa0, 0x28), 1.8),
         };
-        let mut x = x1;
-        let mut phase = 0usize;
-        while x < x2 {
-            frame.fill_rectangle(
-                Point::new(x, y + row_h - 2.5 + (phase % 2) as f32),
-                Size::new(2.0, 1.0),
-                color,
-            );
-            x += 4.0;
-            phase += 1;
-            if phase > 4096 {
-                break;
+        // Ondulata continua (zig-zag) ben visibile, invece di puntini
+        // chiari larghi 2 px separati da 2 px di vuoto.
+        let base_y = y + row_h - 2.2;
+        let amplitude = 1.15;
+        let half_period = 2.2;
+        let path = canvas::Path::new(|builder| {
+            builder.move_to(Point::new(x1, base_y));
+            let mut x = x1;
+            let mut up = true;
+            let mut steps = 0usize;
+            while x < x2 && steps < 2048 {
+                x = (x + half_period).min(x2);
+                let wave_y = if up {
+                    base_y - amplitude
+                } else {
+                    base_y + amplitude
+                };
+                builder.line_to(Point::new(x, wave_y));
+                up = !up;
+                steps += 1;
             }
-        }
+        });
+        frame.stroke(
+            &path,
+            canvas::Stroke::default()
+                .with_color(color)
+                .with_width(width)
+                .with_line_cap(canvas::LineCap::Round)
+                .with_line_join(canvas::LineJoin::Round),
+        );
     }
 }
 

@@ -184,6 +184,8 @@ pub enum DiagKind {
     Error,
     Warning,
     Info,
+    /// Errore ortografico (ondulata rossa piena).
+    Spell,
     /// Suggerimento LanguageTool (ondulata ambra, come upstream).
     Grammar,
 }
