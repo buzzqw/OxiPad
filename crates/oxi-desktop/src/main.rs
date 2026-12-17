@@ -9158,6 +9158,16 @@ mod tests {
     }
 
     #[test]
+    fn lsp_completion_triggers_after_member_and_scope_separators() {
+        for trigger in [".", ">", ":", "/", "\"", "'"] {
+            assert!(lsp_completion_trigger(trigger), "{trigger:?}");
+        }
+        for text in ["", "a", "ab", "(", " "] {
+            assert!(!lsp_completion_trigger(text), "{text:?}");
+        }
+    }
+
+    #[test]
     fn lsp_outline_items_map_kinds_depths_and_hidden() {
         let symbols = vec![
             oxi_lsp::LspSymbol {

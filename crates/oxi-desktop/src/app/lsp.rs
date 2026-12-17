@@ -266,6 +266,16 @@ pub(crate) fn start_lsp_rename(state: &mut State, new_name: String) -> Task<Msg>
     )
 }
 
+/// Caratteri che aprono il completamento LSP nei file di codice: accesso a
+/// membri/campi (`.`, `->`, `::`), percorsi (`/`) e stringhe (virgolette).
+pub(crate) fn lsp_completion_trigger(text: &str) -> bool {
+    text.chars().count() == 1
+        && text
+            .chars()
+            .next()
+            .is_some_and(|ch| matches!(ch, '.' | '>' | ':' | '/' | '"' | '\''))
+}
+
 /// Hover LSP automatico sotto il puntatore: azzera il tooltip corrente,
 /// incrementa la generazione e, se il documento è di codice con LSP attivo,
 /// programma la richiesta dopo un breve debounce.
