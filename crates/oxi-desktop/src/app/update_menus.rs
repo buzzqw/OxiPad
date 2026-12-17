@@ -274,6 +274,7 @@ pub(crate) fn update_menus(state: &mut State, msg: Msg) -> Task<Msg> {
             state.goto_anything_query = value;
             state.goto_anything_selection = 0;
             state.goto_lsp_symbols.clear();
+            state.goto_cache_generation = state.goto_cache_generation.wrapping_add(1);
             // Simboli workspace LSP (one-shot, debounce) fusi nei risultati.
             if state.goto_anything_query.trim().len() >= 3
                 && tokio::runtime::Handle::try_current().is_ok()

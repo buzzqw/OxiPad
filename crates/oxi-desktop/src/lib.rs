@@ -1804,6 +1804,9 @@ type PaletteCacheEntry = (
     Vec<(String, Action, String)>,
 );
 
+/// `(query, generazione dei target, voci filtrate)` di «Vai a qualsiasi cosa».
+type GotoCacheEntry = (String, u64, Vec<GotoTarget>);
+
 struct State {
     /// Indice del menu aperto nella barra.
     open_top: Option<usize>,
@@ -1836,6 +1839,8 @@ struct State {
     goto_anything_query: String,
     goto_anything_selection: usize,
     goto_anything_all: Vec<GotoTarget>,
+    goto_cache: RefCell<Option<GotoCacheEntry>>,
+    goto_cache_generation: u64,
     /// Dialogo «Ordina righe…» e criterio scelto.
     sort_dialog: bool,
     sort_choice: SortChoice,

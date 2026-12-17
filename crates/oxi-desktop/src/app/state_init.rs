@@ -147,6 +147,8 @@ impl State {
             goto_anything_query: String::new(),
             goto_anything_selection: 0,
             goto_anything_all: Vec::new(),
+            goto_cache: RefCell::new(None),
+            goto_cache_generation: 0,
             sort_dialog: false,
             sort_choice: SortChoice::default(),
             prompt: None,

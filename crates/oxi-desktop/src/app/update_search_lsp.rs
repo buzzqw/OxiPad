@@ -699,6 +699,7 @@ pub(crate) fn update_search_lsp(state: &mut State, msg: Msg) -> Task<Msg> {
                     )
                 })
                 .collect();
+            state.goto_cache_generation = state.goto_cache_generation.wrapping_add(1);
         }
         Msg::GotoLspDebounce(generation) => {
             if generation == state.goto_lsp_generation

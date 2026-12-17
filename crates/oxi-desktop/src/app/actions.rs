@@ -1277,6 +1277,7 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
             state.goto_anything_selection = 0;
             let targets = goto_targets(state);
             state.goto_anything_all = targets;
+            state.goto_cache_generation = state.goto_cache_generation.wrapping_add(1);
             state.set_editor_keyboard(false);
             return operation::focus(GOTO_ANYTHING_INPUT);
         }

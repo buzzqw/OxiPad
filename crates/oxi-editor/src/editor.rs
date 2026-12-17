@@ -609,6 +609,21 @@ enum WrapDirty {
     All,
 }
 
+/// Geometria delle righe visuali di una riga logica, calcolata in un solo
+/// passaggio: colonne di inizio, offset byte di ogni riga e fine contenuto
+/// (senza spazi finali). Evita che il rendering con wrap ripercorra la riga
+/// dall'inizio per ogni riga visuale (O(righe_visive × lunghezza_riga)).
+#[derive(Debug, Default)]
+struct WrapLineCache {
+    line: usize,
+    revision: u64,
+    wrap_width: usize,
+    tab_width: usize,
+    columns: Vec<usize>,
+    bytes: Vec<usize>,
+    content_ends: Vec<u64>,
+}
+
 /// Dimensione minima (byte) per usare la mappa come istantanea.
 ///
 /// Sotto soglia l'istantanea resta una copia posseduta, come prima dello
@@ -705,6 +720,7 @@ pub struct Editor {
     wrap_width: Cell<usize>,
     wrap_index: RefCell<WrapIndex>,
     wrap_dirty: Cell<WrapDirty>,
+    wrap_line_cache: RefCell<WrapLineCache>,
     wheel_rest: f32,
     /// `(righe, colonne)` interamente visibili; aggiornato dal widget.
     viewport: Cell<(usize, usize)>,
@@ -921,6 +937,7 @@ impl Editor {
             wrap_width: Cell::new(0),
             wrap_index: RefCell::new(WrapIndex::default()),
             wrap_dirty: Cell::new(WrapDirty::All),
+            wrap_line_cache: RefCell::new(WrapLineCache::default()),
             wheel_rest: 0.0,
             viewport: Cell::new((DEFAULT_ROWS, DEFAULT_COLUMNS)),
             screen_bounds: Cell::new(None),
@@ -1501,6 +1518,14 @@ impl Editor {
     /// blocco che la circonda.
     #[must_use]
     pub fn indent_guides(&self, line: u64) -> Vec<u64> {
+        let mut out = Vec::new();
+        self.indent_guides_into(line, &mut out);
+        out
+    }
+
+    /// Come [`Self::indent_guides`], riusando il vettore del chiamante:
+    /// il rendering chiama questa per ogni riga visibile a ogni frame.
+    pub fn indent_guides_into(&self, line: u64, out: &mut Vec<u64>) {
         /// Righe vuote esaminate al massimo cercando il blocco.
         const REACH: u64 = 50;
         let tab = self.metrics.tab_width.max(1) as u64;
@@ -1524,10 +1549,12 @@ impl Editor {
             let below = (line + 1..total.min(line + REACH)).find_map(indent);
             above.unwrap_or(0).min(below.unwrap_or(0))
         });
-        (1..)
-            .map(|step| step * tab)
-            .take_while(|column| *column < depth)
-            .collect()
+        out.clear();
+        let mut column = tab;
+        while column < depth {
+            out.push(column);
+            column += tab;
+        }
     }
 
     pub fn set_show_fold_margin(&mut self, show: bool) {
@@ -2219,29 +2246,100 @@ impl Editor {
         }
     }
 
+    fn ensure_wrap_line_cache(&self, line: usize) -> usize {
+        let line = self.clamp_line(line as u64);
+        let wrap_width = self.wrap_width.get();
+        let tab_width = self.metrics.tab_width;
+        let revision = self.revision;
+        {
+            let cache = self.wrap_line_cache.borrow();
+            if cache.line == line
+                && cache.revision == revision
+                && cache.wrap_width == wrap_width
+                && cache.tab_width == tab_width
+                && !cache.columns.is_empty()
+            {
+                return line;
+            }
+        }
+        self.ensure_wrap_index();
+        let columns: Vec<usize> = self
+            .wrap_index
+            .borrow()
+            .rows_of(line)
+            .map(|starts| starts.to_vec())
+            .unwrap_or_default();
+        let text = self.line_text(line as u64);
+        let mut bytes = vec![text.len(); columns.len()];
+        let mut content_ends = vec![0u64; columns.len()];
+        if !columns.is_empty() {
+            let mut byte_row = 0usize;
+            while byte_row < columns.len() && columns[byte_row] == 0 {
+                bytes[byte_row] = 0;
+                byte_row += 1;
+            }
+            let mut content_row = 0usize;
+            let mut nonws = vec![0usize; columns.len()];
+            let mut column = 0usize;
+            for (byte, c) in text.char_indices() {
+                while byte_row < columns.len() && columns[byte_row] <= column {
+                    bytes[byte_row] = byte;
+                    byte_row += 1;
+                }
+                let next = self.advance(column, c);
+                while content_row + 1 < columns.len() && next > columns[content_row + 1] {
+                    content_row += 1;
+                }
+                if !c.is_whitespace() {
+                    nonws[content_row] = next;
+                }
+                column = next;
+            }
+            while byte_row < columns.len() {
+                bytes[byte_row] = text.len();
+                byte_row += 1;
+            }
+            for index in 0..columns.len() {
+                content_ends[index] = nonws[index].max(columns[index]) as u64;
+            }
+        }
+        *self.wrap_line_cache.borrow_mut() = WrapLineCache {
+            line,
+            revision,
+            wrap_width,
+            tab_width,
+            columns,
+            bytes,
+            content_ends,
+        };
+        line
+    }
+
+    /// `(offset byte, colonna iniziale, fine contenuto)` di una riga visuale.
+    fn wrap_row_geometry(&self, line: u64, row: u64) -> Option<(usize, usize, u64)> {
+        if !self.word_wrap {
+            return None;
+        }
+        self.ensure_wrap_line_cache(line as usize);
+        let cache = self.wrap_line_cache.borrow();
+        let row = row as usize;
+        Some((
+            *cache.bytes.get(row)?,
+            *cache.columns.get(row)?,
+            *cache.content_ends.get(row)?,
+        ))
+    }
+
     /// Fine del contenuto visibile della riga visuale, senza spazi finali.
     pub fn visual_row_content_end(&self, line: u64, row: u64) -> u64 {
         if !self.word_wrap {
             return self.visual_row_end(line, row);
         }
-        let start = self.visual_row_start(line, row) as usize;
-        let end = self.visual_row_end(line, row) as usize;
-        if end <= start {
-            return start as u64;
+        let line = self.ensure_wrap_line_cache(line as usize);
+        if let Some(&end) = self.wrap_line_cache.borrow().content_ends.get(row as usize) {
+            return end;
         }
-        let mut content_end = start;
-        let mut column = 0_usize;
-        for c in self.line_text(line).chars() {
-            let next = self.advance(column, c);
-            if next > end {
-                break;
-            }
-            if !c.is_whitespace() {
-                content_end = next;
-            }
-            column = next;
-        }
-        content_end.max(start) as u64
+        self.visual_row_start(line as u64, row)
     }
 
     /// Riga visuale interna del byte `byte` nella sua riga logica.
@@ -2268,6 +2366,7 @@ impl Editor {
         // da 100M+ righe sarebbero GB di vettori vuoti anche a wrap
         // spento. `ensure_wrap_index` ricostruisce da `WrapDirty::All`.
         self.wrap_index.borrow_mut().clear();
+        self.wrap_line_cache.replace(WrapLineCache::default());
         self.wrap_dirty.set(WrapDirty::All);
     }
 
@@ -4843,6 +4942,7 @@ impl Editor {
     // ----- geometria del testo --------------------------------------------
 
     fn refresh(&mut self) {
+        self.wrap_line_cache.replace(WrapLineCache::default());
         self.refresh_highlighter(None);
         self.materialized = std::cell::OnceCell::new();
         self.slices = elsa::FrozenMap::new();
@@ -4940,6 +5040,7 @@ impl Editor {
     }
 
     fn refresh_from_inner(&mut self, edits: &[(usize, usize, &str)], clear_folds: bool) {
+        self.wrap_line_cache.replace(WrapLineCache::default());
         self.refresh_highlighter(edits.first().map(|&(start, _, _)| start));
         // Da snapshot mappato la prima modifica materializza lo stato
         // già post-edit del buffer: niente doppia applicazione.
@@ -5424,25 +5525,39 @@ impl Editor {
         left: usize,
         columns: usize,
     ) -> String {
+        if let Some((byte_start, row_start, row_end)) = self.wrap_row_geometry(line, row) {
+            let start = left.max(row_start);
+            let end = start.saturating_add(columns).min(row_end as usize);
+            return self.visible_segment_slice_abs(line, byte_start, row_start, start, end);
+        }
         let row_start = self.visual_row_start(line, row) as usize;
         let row_end = self.visual_row_content_end(line, row) as usize;
         let start = left.max(row_start);
-        // Finestra relativa alla riga visuale (come `styled_runs_for_row`):
-        // con `left + columns` le continuazioni di una riga a capo venivano
-        // troncate alla colonna assoluta della larghezza dello schermo.
         let end = start.saturating_add(columns).min(row_end);
         self.visible_segment_abs(line, start, end)
     }
 
     fn visible_segment_abs(&self, line: u64, left: usize, right: usize) -> String {
+        self.visible_segment_slice_abs(line, 0, 0, left, right)
+    }
+
+    fn visible_segment_slice_abs(
+        &self,
+        line: u64,
+        start_byte: usize,
+        start_column: usize,
+        left: usize,
+        right: usize,
+    ) -> String {
         if right <= left {
             return String::new();
         }
-        let clamped = self.clamp_line(line);
-        let capacity = (right - left).min(self.line_end(clamped) - self.line_starts.get(clamped));
+        let text = self.line_text(line);
+        let source = text.get(start_byte..).unwrap_or("");
+        let capacity = (right - left).min(source.len());
         let mut out = String::with_capacity(capacity);
-        let mut column = 0;
-        for c in self.line_text(line).chars() {
+        let mut column = start_column;
+        for c in source.chars() {
             let next = self.advance(column, c);
             if next > left {
                 if c == '\t' {
@@ -5508,6 +5623,11 @@ impl Editor {
         columns: usize,
         spans: &[HighlightSpan],
     ) -> Vec<StyledRun> {
+        if let Some((byte_start, row_start, row_end)) = self.wrap_row_geometry(line, row) {
+            let left = left.max(row_start);
+            let right = left.saturating_add(columns).min(row_end as usize);
+            return self.styled_runs_slice_abs(line, byte_start, row_start, left, right, spans);
+        }
         let row_start = self.visual_row_start(line, row) as usize;
         let row_end = self.visual_row_content_end(line, row) as usize;
         let left = left.max(row_start);
@@ -5522,6 +5642,18 @@ impl Editor {
         right: usize,
         spans: &[HighlightSpan],
     ) -> Vec<StyledRun> {
+        self.styled_runs_slice_abs(line, 0, 0, left, right, spans)
+    }
+
+    fn styled_runs_slice_abs(
+        &self,
+        line: u64,
+        start_byte: usize,
+        start_column: usize,
+        left: usize,
+        right: usize,
+        spans: &[HighlightSpan],
+    ) -> Vec<StyledRun> {
         // Un solo passaggio: i caratteri si accodano direttamente al run
         // corrente. Prima: una `String` per carattere visibile e, a ogni
         // fusione, `chars().count()` dell'intero run (O(run²) per riga).
@@ -5530,9 +5662,12 @@ impl Editor {
         // carattere largo interrompe il run).
         let mut runs: Vec<StyledRun> = Vec::new();
         let mut merge_at = usize::MAX;
-        let mut column = 0usize;
+        let mut column = start_column;
         let mut span_index = 0usize;
-        for (index, c) in self.line_text(line).char_indices() {
+        let text = self.line_text(line);
+        let source = text.get(start_byte..).unwrap_or("");
+        for (offset, c) in source.char_indices() {
+            let index = start_byte + offset;
             let next = self.advance(column, c);
             if next > left && column < right {
                 while span_index < spans.len() && spans[span_index].end <= index {

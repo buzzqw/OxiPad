@@ -1191,6 +1191,60 @@ fn wrap_cell_at_somma_lo_start_della_riga_visuale() {
 }
 
 #[test]
+fn wrap_row_geometry_matches_full_line_scan() {
+    let text = "abc defghij\tklmnop\tqrstuvwxyz 日本 abcdefghijklmnop";
+    let mut editor = Editor::from_text(text);
+    editor.set_viewport(10, 6);
+    editor.set_word_wrap(true);
+    let line = editor.line_text(0).to_string();
+    let tab = editor.metrics().tab_width.max(1);
+    let total = editor.line_at_visual_row(editor.visual_line_count() - 1).0;
+    assert_eq!(total, 0, "una sola riga logica");
+    let rows = editor.visual_line_count();
+    assert!(rows > 2, "la riga deve occupare più righe visuali: {rows}");
+    let advance = |column: usize, c: char| {
+        if c == '\t' {
+            (column / tab + 1) * tab
+        } else {
+            column + 1
+        }
+    };
+    for row in 0..rows {
+        let start = editor.visual_row_start(0, row) as usize;
+        let end = editor.visual_row_end(0, row) as usize;
+        let mut expected = start;
+        let mut column = 0usize;
+        for c in line.chars() {
+            let next = advance(column, c);
+            if next > end {
+                break;
+            }
+            if !c.is_whitespace() {
+                expected = next;
+            }
+            column = next;
+        }
+        let expected = expected.max(start) as u64;
+        assert_eq!(
+            editor.visual_row_content_end(0, row),
+            expected,
+            "riga {row}"
+        );
+        let columns = expected.saturating_sub(start as u64) as usize;
+        assert_eq!(
+            editor.visible_segment_for_row(0, row, 0, columns),
+            editor.visible_segment(0, start, columns),
+            "segmento riga {row}"
+        );
+        assert_eq!(
+            editor.styled_runs_for_row(0, row, start, columns, &[]),
+            editor.styled_runs(0, start, columns, &[]),
+            "tratti riga {row}"
+        );
+    }
+}
+
+#[test]
 fn wrap_nessuno_scroll_orizzontale() {
     let mut e = Editor::from_text(&"x".repeat(300));
     e.set_viewport(10, 80);

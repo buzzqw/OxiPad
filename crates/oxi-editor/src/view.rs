@@ -1295,6 +1295,7 @@ impl Program<'_> {
                 Vec::new()
             };
             let first_highlighted_line = editor.top_logical_line();
+            let mut indent_guides = Vec::new();
             for visual in top..end {
                 let (line, row_in_line) = editor.line_at_visual_row(visual);
                 let y = (visual - top) as f32 * row_h;
@@ -1314,7 +1315,8 @@ impl Program<'_> {
                     );
                 }
                 if row_in_line == 0 {
-                    for column in editor.indent_guides(line) {
+                    editor.indent_guides_into(line, &mut indent_guides);
+                    for &column in &indent_guides {
                         frame.fill_rectangle(
                             Point::new(row_column_x(column), y),
                             Size::new(1.0, row_h),
@@ -1514,6 +1516,7 @@ impl Program<'_> {
         };
 
         let mut drawn_rows = 0usize;
+        let mut indent_guides = Vec::new();
         for line in top..end {
             if editor.is_line_folded(line as usize) {
                 continue;
@@ -1530,7 +1533,8 @@ impl Program<'_> {
                     palette.current_line,
                 );
             }
-            for column in editor.indent_guides(line) {
+            editor.indent_guides_into(line, &mut indent_guides);
+            for &column in &indent_guides {
                 if column >= left {
                     frame.fill_rectangle(
                         Point::new(column_x(column), y),

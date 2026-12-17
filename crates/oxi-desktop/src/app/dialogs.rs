@@ -769,6 +769,12 @@ pub(crate) fn goto_file_rank(path: &Path) -> u8 {
 /// parole cercate (come la palette comandi).
 pub(crate) fn goto_anything_matches(state: &State) -> Vec<GotoTarget> {
     let query = state.goto_anything_query.trim().to_lowercase();
+    if let Some((cached_query, generation, entries)) = state.goto_cache.borrow().as_ref()
+        && *cached_query == query
+        && *generation == state.goto_cache_generation
+    {
+        return entries.clone();
+    }
     let mut out = Vec::new();
     if let Some((line, column)) = parse_goto_anything_line(&query) {
         out.push(GotoTarget::line(line, column));
@@ -811,6 +817,7 @@ pub(crate) fn goto_anything_matches(state: &State) -> Vec<GotoTarget> {
         out.extend(scored.into_iter().map(|(_, _, target)| target));
     }
     out.truncate(200);
+    *state.goto_cache.borrow_mut() = Some((query, state.goto_cache_generation, out.clone()));
     out
 }
 
