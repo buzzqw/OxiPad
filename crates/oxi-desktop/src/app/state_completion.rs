@@ -1072,7 +1072,7 @@ impl State {
             let start = self.completion_replace_start;
             // Voce LSP con modifiche aggiuntive (auto-import, qualificatori):
             // si applicano insieme all'inserimento.
-            if candidate.kind == "lsp"
+            if candidate.lsp_index.is_some()
                 && let Some(item) = candidate
                     .lsp_index
                     .and_then(|index| self.lsp_completions.get(index))

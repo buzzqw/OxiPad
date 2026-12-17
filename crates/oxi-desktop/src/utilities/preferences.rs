@@ -26,6 +26,8 @@ pub(crate) enum Edit {
     ExternalViewerPrompt,
     AutobackupDirPrompt,
     CwlPrompt,
+    LspCommandsPrompt,
+    LspToggle(&'static str),
     RecentMax(i64),
     Timeout(i64),
     OutputMax(i64),
@@ -260,6 +262,30 @@ pub(crate) fn update(state: &mut State, edit: Edit) -> Task<Msg> {
             });
             state.set_editor_keyboard(false);
             return operation::focus(PROMPT_INPUT);
+        }
+        Edit::LspCommandsPrompt => {
+            state.prompt = Some(Prompt {
+                title: "Comandi LSP".to_string(),
+                hint: "est=comando separati da ; (es. rs=rust-analyzer; go=gopls; ts=typescript-language-server --stdio)".to_string(),
+                value: state.settings.lsp_commands(),
+                kind: PromptKind::LspCommands,
+            });
+            state.set_editor_keyboard(false);
+            return operation::focus(PROMPT_INPUT);
+        }
+        Edit::LspToggle(key) => {
+            let value = state.settings.toggle_lsp_flag(key);
+            state.status = format!(
+                "LSP {}: {}",
+                match key {
+                    "diagnostics" => "diagnostica al salvataggio",
+                    "semantic" => "semantic tokens",
+                    "inlay" => "inlay hints",
+                    "format" => "formattazione al salvataggio",
+                    _ => key,
+                },
+                if value { "attivo" } else { "disattivo" }
+            );
         }
         Edit::FontFamilyPick(name) => {
             let family = if name == AUTO_FONT { "" } else { name.as_str() };
@@ -687,6 +713,63 @@ pub(crate) fn view(state: &State) -> Element<'_, Msg> {
                         settings.cwl_directories().join("; "),
                         Msg::Preferences(Edit::CwlPrompt)
                     ),
+                    combo_row(
+                        c,
+                        "Comandi LSP (lsp/commands)",
+                        settings.lsp_commands(),
+                        Msg::Preferences(Edit::LspCommandsPrompt)
+                    ),
+                    row![
+                        dynamic_button(
+                            c,
+                            &format!(
+                                "{} Diagnostica LSP al salvataggio",
+                                if settings.lsp_diagnostics_on_save() {
+                                    "●"
+                                } else {
+                                    "○"
+                                }
+                            ),
+                            Msg::Preferences(Edit::LspToggle("diagnostics")),
+                        ),
+                        dynamic_button(
+                            c,
+                            &format!(
+                                "{} Semantic tokens LSP",
+                                if settings.lsp_semantic_tokens() {
+                                    "●"
+                                } else {
+                                    "○"
+                                }
+                            ),
+                            Msg::Preferences(Edit::LspToggle("semantic")),
+                        ),
+                        dynamic_button(
+                            c,
+                            &format!(
+                                "{} Inlay hints LSP (fine riga)",
+                                if settings.lsp_inlay_hints() {
+                                    "●"
+                                } else {
+                                    "○"
+                                }
+                            ),
+                            Msg::Preferences(Edit::LspToggle("inlay")),
+                        ),
+                        dynamic_button(
+                            c,
+                            &format!(
+                                "{} Formattazione LSP al salvataggio",
+                                if settings.lsp_format_on_save() {
+                                    "●"
+                                } else {
+                                    "○"
+                                }
+                            ),
+                            Msg::Preferences(Edit::LspToggle("format")),
+                        ),
+                    ]
+                    .spacing(8),
                 ]
                 .spacing(8)
                 .into(),

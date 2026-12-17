@@ -22,8 +22,14 @@ pub(crate) fn update_build_pdf_handles(msg: &Msg) -> bool {
             | Msg::DapSelectFrame(..)
             | Msg::DapSnapshot(..)
             | Msg::DapWatchDone(..)
+            | Msg::DapToggleVariable(..)
+            | Msg::DapVariables(..)
+            | Msg::DapSelectThread(..)
+            | Msg::DapReplDone(..)
             | Msg::DebugWatchInput(..)
             | Msg::DebugWatchSubmit
+            | Msg::DebugReplInput(..)
+            | Msg::DebugReplSubmit
             | Msg::ExternalDone(..)
             | Msg::MathPreviewClose
             | Msg::MathPreviewDone(..)
@@ -66,6 +72,10 @@ pub(crate) fn update_build_pdf_handles(msg: &Msg) -> bool {
             | Msg::ProfilesSetActive
             | Msg::SyncTexBackwardDone(..)
             | Msg::SyncTexForwardDone(..)
+            | Msg::TestDiscover
+            | Msg::TestRunAll
+            | Msg::TestRunFailed
+            | Msg::TestRunItem(..)
             | Msg::TerminalArea(..)
             | Msg::TerminalCopy
             | Msg::TerminalPaste(..)
@@ -744,6 +754,10 @@ pub(crate) fn update_build_pdf(state: &mut State, msg: Msg) -> Task<Msg> {
             }
             Err(error) => state.status = error,
         },
+        Msg::TestDiscover => test_runner::ensure_discovered(state, true),
+        Msg::TestRunItem(index) => return test_runner::run_item(state, index),
+        Msg::TestRunAll => return test_runner::run_all_project(state),
+        Msg::TestRunFailed => return test_runner::rerun_failed(state),
         Msg::DapEvent(message) => return debug_session::handle_event(state, message),
         Msg::DapLaunched(label, result) => debug_session::handle_launched(state, label, result),
         Msg::DapSnapshot(result) => debug_session::handle_snapshot(state, result),
@@ -755,6 +769,18 @@ pub(crate) fn update_build_pdf(state: &mut State, msg: Msg) -> Task<Msg> {
         }
         Msg::DebugWatchInput(value) => state.debug_watch = value,
         Msg::DebugWatchSubmit => return debug_session::evaluate_watch(state),
+        Msg::DapToggleVariable(reference) => {
+            return debug_session::toggle_variable(state, reference);
+        }
+        Msg::DapVariables(reference, result) => {
+            debug_session::handle_variables(state, reference, result);
+        }
+        Msg::DapSelectThread(thread_id) => return debug_session::select_thread(state, thread_id),
+        Msg::DebugReplInput(value) => state.debug_repl = value,
+        Msg::DebugReplSubmit => return debug_session::evaluate_repl(state),
+        Msg::DapReplDone(expression, result) => {
+            debug_session::handle_repl_done(state, expression, result);
+        }
         _ => unreachable!("variante fuori dal gruppo"),
     }
     Task::none()

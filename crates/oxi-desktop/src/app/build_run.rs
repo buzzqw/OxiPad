@@ -294,11 +294,20 @@ pub(crate) fn finish_build(
         return task;
     }
     state.build_reruns = 0;
+    // Debug richiesto su un binario da compilare: al termine di una build
+    // riuscita lo si avvia automaticamente.
+    let start_debug = std::mem::take(&mut state.debug_after_build);
+    if start_debug && !succeeded {
+        state.status = format!("{} — build fallita, debug non avviato", state.status);
+    }
     // A fine build il log resta sull'ultima riga utile, sempre.
     state.build_log_follow = true;
     let mut task = build_log_bottom_task();
     if state.panels.right_open {
         task = Task::batch([task, request_pdf_preview(state)]);
+    }
+    if start_debug && succeeded {
+        task = Task::batch([task, debug_session::start(state)]);
     }
     task
 }

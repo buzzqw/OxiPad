@@ -250,6 +250,8 @@ pub enum Action {
     DebugStepOut,
     DebugToggleBreakpoint,
     DebugClearBreakpoints,
+    DebugConditionalBreakpoint,
+    DebugLogpoint,
     ToggleLeftPanelSide,
     SetPreviewPosition(PreviewPosition),
     OpenContainingFolder,
@@ -311,6 +313,7 @@ pub enum Action {
     LspDefinition,
     LspCodeActions,
     LspReferences,
+    LspCallHierarchy,
     LspRename,
     LspFormat,
     // Plugin
@@ -3514,6 +3517,12 @@ fn build_menu(ctx: &Context) -> Vec<Entry> {
             Action::LspReferences,
             "Shift+F12",
         )
+        .when(
+            doc,
+            "Gerarchia chiamate (LSP)",
+            Action::LspCallHierarchy,
+            "",
+        )
         .when(doc, "Rinomina simbolo", Action::LspRename, "Shift+F6")
         .when(
             doc,
@@ -3544,6 +3553,13 @@ fn build_menu(ctx: &Context) -> Vec<Entry> {
             Action::DebugToggleBreakpoint,
             "Ctrl+F9",
         )
+        .when(
+            doc,
+            "Breakpoint condizionale…",
+            Action::DebugConditionalBreakpoint,
+            "",
+        )
+        .when(doc, "Logpoint…", Action::DebugLogpoint, "")
         .when(
             doc,
             "Rimuovi tutti i breakpoint",

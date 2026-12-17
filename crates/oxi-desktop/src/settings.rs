@@ -936,7 +936,73 @@ impl AppSettings {
     }
 
     pub fn autocomplete_lsp(&self) -> bool {
-        self.file.get_bool("autocomplete/lsp").unwrap_or(false)
+        self.file.get_bool("autocomplete/lsp").unwrap_or(true)
+    }
+
+    /// Vero se l'utente ha scelto esplicitamente LSP on/off (non il default).
+    pub fn autocomplete_lsp_explicit(&self) -> bool {
+        self.file.get("autocomplete/lsp").is_some()
+    }
+
+    /// Comandi LSP per estensione (`rs=rust-analyzer; go=gopls`).
+    pub fn lsp_commands(&self) -> String {
+        self.file.get_str("lsp/commands").unwrap_or_default()
+    }
+
+    pub fn set_lsp_commands(&mut self, value: &str) -> bool {
+        self.set(
+            "lsp/commands",
+            SettingValue::String(value.trim().to_string()),
+        )
+    }
+
+    /// Comando LSP configurato per un'estensione (senza punto), se presente.
+    pub fn lsp_command_override(&self, extension: &str) -> Option<String> {
+        let wanted = extension.trim_start_matches('.').to_ascii_lowercase();
+        for entry in self.lsp_commands().split([';', '\n']) {
+            let Some((key, command)) = entry.split_once('=') else {
+                continue;
+            };
+            let key = key.trim().trim_start_matches('.').to_ascii_lowercase();
+            let command = command.trim();
+            if key == wanted && !command.is_empty() {
+                return Some(command.to_string());
+            }
+        }
+        None
+    }
+
+    pub fn lsp_diagnostics_on_save(&self) -> bool {
+        self.file
+            .get_bool("lsp/diagnostics_on_save")
+            .unwrap_or(true)
+    }
+
+    pub fn lsp_semantic_tokens(&self) -> bool {
+        self.file.get_bool("lsp/semantic_tokens").unwrap_or(true)
+    }
+
+    pub fn lsp_inlay_hints(&self) -> bool {
+        self.file.get_bool("lsp/inlay_hints").unwrap_or(true)
+    }
+
+    pub fn lsp_format_on_save(&self) -> bool {
+        self.file.get_bool("lsp/format_on_save").unwrap_or(false)
+    }
+
+    pub fn toggle_lsp_flag(&mut self, key: &'static str) -> bool {
+        let (setting, value) = match key {
+            "diagnostics" => ("lsp/diagnostics_on_save", !self.lsp_diagnostics_on_save()),
+            "semantic" => ("lsp/semantic_tokens", !self.lsp_semantic_tokens()),
+            "inlay" => ("lsp/inlay_hints", !self.lsp_inlay_hints()),
+            "format" => ("lsp/format_on_save", !self.lsp_format_on_save()),
+            _ => return false,
+        };
+        if self.set(setting, SettingValue::Bool(value)) {
+            value
+        } else {
+            !value
+        }
     }
 
     pub fn autocomplete_flag(&self, key: &str) -> bool {

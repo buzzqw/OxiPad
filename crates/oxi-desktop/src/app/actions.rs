@@ -2099,6 +2099,10 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
         Action::DebugStepOut => return debug_session::step(state, "stepOut"),
         Action::DebugToggleBreakpoint => return debug_session::toggle_breakpoint(state),
         Action::DebugClearBreakpoints => return debug_session::clear_breakpoints(state),
+        Action::DebugConditionalBreakpoint => {
+            return debug_session::edit_breakpoint_condition(state, false);
+        }
+        Action::DebugLogpoint => return debug_session::edit_breakpoint_condition(state, true),
         Action::ProjectTasks => {
             let dir = active_path(state)
                 .map(|path| project_directory(&path))
@@ -2320,6 +2324,7 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
         Action::LspDefinition => return start_lsp_definition(state),
         Action::LspCodeActions => return start_lsp_code_actions(state),
         Action::LspReferences => return start_lsp_references(state),
+        Action::LspCallHierarchy => return start_lsp_call_hierarchy(state),
         Action::LspRename => {
             let selected = state
                 .active_editor()

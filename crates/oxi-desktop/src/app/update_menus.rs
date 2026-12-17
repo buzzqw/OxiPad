@@ -440,6 +440,18 @@ pub(crate) fn update_menus(state: &mut State, msg: Msg) -> Task<Msg> {
                         format!("Autobackup in {}", state.settings.autobackup_dir())
                     };
                 }
+                PromptKind::DebugBreakpointCondition | PromptKind::DebugBreakpointLog => {
+                    return debug_session::apply_breakpoint_prompt(
+                        state,
+                        &prompt.value,
+                        matches!(prompt.kind, PromptKind::DebugBreakpointLog),
+                    );
+                }
+                PromptKind::LspCommands => {
+                    if state.settings.set_lsp_commands(&prompt.value) {
+                        state.status = "Comandi LSP aggiornati".to_string();
+                    }
+                }
                 PromptKind::CwlDirs => {
                     let dirs: Vec<String> = prompt
                         .value

@@ -148,8 +148,8 @@ pub fn discover_tasks(directory: &Path) -> Vec<ProjectTask> {
     if directory.join("CMakeLists.txt").exists() {
         push(
             &mut tasks,
-            "cmake -S . -B build",
-            "cmake -S . -B build",
+            "cmake: configure",
+            "cmake -S . -B build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON",
             "CMake",
         );
         push(

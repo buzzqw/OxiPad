@@ -1179,7 +1179,10 @@ pub(crate) fn update_panels(state: &mut State, msg: Msg) -> Task<Msg> {
             return git_panel::refresh_tab(state);
         }
         Msg::BuildTab(index) => {
-            state.build_tab = index.min(4);
+            state.build_tab = index.min(5);
+            if state.build_tab == 5 {
+                test_runner::ensure_discovered(state, false);
+            }
             if state.build_tab == 3 {
                 state.build_tasks = collect_project_tasks(state);
                 if state.build_tasks.is_empty() {

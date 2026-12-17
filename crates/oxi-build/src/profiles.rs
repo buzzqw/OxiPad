@@ -224,6 +224,25 @@ pub fn default_profiles() -> Vec<BuildProfile> {
         ..BuildProfile::default()
     });
 
+    profiles.push(BuildProfile {
+        name: "CMake".to_string(),
+        extensions: [
+            ".c", ".cc", ".cp", ".cpp", ".cxx", ".c++", ".h", ".hh", ".hpp", ".hxx", ".h++",
+        ]
+        .iter()
+        .map(|e| (*e).to_string())
+        .collect(),
+        compile: "cmake --build build".to_string(),
+        run: String::new(),
+        build: "cmake -S . -B build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON && cmake --build build"
+            .to_string(),
+        error_regex: r"([^:]+):(\d+):(\d+): (?:fatal )?(?:error|warning): (.+)".to_string(),
+        error_file_group: 1,
+        error_line_group: 2,
+        error_column_group: 3,
+        ..BuildProfile::default()
+    });
+
     let latex_ext: Vec<String> = [".tex", ".ltx", ".latex"]
         .iter()
         .map(|e| (*e).to_string())
@@ -1685,6 +1704,7 @@ mod tests {
                 "Python (uv)",
                 "C (gcc)",
                 "C++ (g++)",
+                "CMake",
                 "LaTeX (pdflatex)",
                 "LaTeX (xelatex)",
                 "LaTeX (lualatex)",
@@ -1716,6 +1736,9 @@ mod tests {
         assert_eq!(tsc.build, "tsc");
         let cpp = store.get("C++ (g++)").unwrap();
         assert_eq!(cpp.error_column_group, 3);
+        let cmake = store.get("CMake").unwrap();
+        assert!(cmake.build.contains("CMAKE_EXPORT_COMPILE_COMMANDS=ON"));
+        assert_eq!(cmake.error_column_group, 3);
         let go = store.get("Go").unwrap();
         assert_eq!(go.error_column_group, 3);
     }

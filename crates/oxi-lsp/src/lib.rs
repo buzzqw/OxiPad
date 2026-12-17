@@ -64,6 +64,13 @@ pub struct LspServer {
 
 impl LspServer {
     pub fn for_path(path: &Path) -> Option<Self> {
+        Self::for_path_with_command(path, None)
+    }
+
+    /// Come [`Self::for_path`], con un comando per linguaggio che sostituisce
+    /// programma e argomenti predefiniti (la variabile `OXIPAD_LSP_COMMAND`
+    /// resta prioritaria su tutto).
+    pub fn for_path_with_command(path: &Path, command: Option<&str>) -> Option<Self> {
         if let Ok(command) = std::env::var("OXIPAD_LSP_COMMAND") {
             let mut parts = command.split_whitespace();
             let program = parts.next()?.to_string();
@@ -78,7 +85,7 @@ impl LspServer {
             .and_then(|value| value.to_str())
             .unwrap_or_default()
             .to_ascii_lowercase();
-        let (program, args): (&str, &[&str]) = match extension.as_str() {
+        let (default_program, default_args): (&str, &[&str]) = match extension.as_str() {
             "tex" | "latex" => ("texlab", &[]),
             "rs" => ("rust-analyzer", &[]),
             "py" => ("pylsp", &[]),
@@ -89,9 +96,20 @@ impl LspServer {
             "ts" | "tsx" | "mts" | "cts" => ("typescript-language-server", &["--stdio"]),
             _ => return None,
         };
+        let (program, args): (String, Vec<String>) = match command {
+            Some(command) => {
+                let mut parts = command.split_whitespace();
+                let program = parts.next()?;
+                (program.to_string(), parts.map(str::to_string).collect())
+            }
+            None => (
+                default_program.to_string(),
+                default_args.iter().map(|arg| arg.to_string()).collect(),
+            ),
+        };
         Some(Self {
-            program: program.to_string(),
-            args: args.iter().map(|arg| arg.to_string()).collect(),
+            program,
+            args,
             language_id: language_id(path).to_string(),
         })
     }
@@ -140,6 +158,27 @@ pub struct SemanticToken {
     pub start: usize,
     pub end: usize,
     pub kind: String,
+}
+
+/// Voce della gerarchia di chiamate (`callHierarchy/*`): il valore JSON
+/// originale viene rimandato al server nelle richieste successive.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CallHierarchyItem {
+    pub name: String,
+    pub kind: String,
+    pub path: PathBuf,
+    pub line: u64,
+    pub column: u64,
+    pub item: Value,
+}
+
+/// Inlay hint LSP (posizione 0-based, testo da mostrare).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InlayHint {
+    pub line: u64,
+    pub column: u64,
+    pub text: String,
+    pub kind: u64,
 }
 
 /// Un parametro di una firma (`signatureHelp`).
@@ -205,7 +244,35 @@ pub struct LspSymbol {
 pub struct LspCodeAction {
     pub title: String,
     pub edits: Vec<(PathBuf, Vec<TextEdit>)>,
+    /// Operazioni su file (create/rename/delete) incluse nella code action.
+    pub resources: Vec<ResourceOperation>,
     pub command: Option<(String, Value)>,
+}
+
+/// Operazione su file di un `WorkspaceEdit` (`documentChanges`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ResourceOperation {
+    Create {
+        path: PathBuf,
+        overwrite: bool,
+    },
+    Rename {
+        old_path: PathBuf,
+        new_path: PathBuf,
+        overwrite: bool,
+    },
+    Delete {
+        path: PathBuf,
+        recursive: bool,
+        ignore_if_not_exists: bool,
+    },
+}
+
+/// Modifiche testuali più operazioni su file di un `WorkspaceEdit`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WorkspaceEdit {
+    pub edits: Vec<(PathBuf, Vec<TextEdit>)>,
+    pub resources: Vec<ResourceOperation>,
 }
 
 /// Applica le modifiche dal fondo, così gli offset precedenti restano validi.
@@ -304,7 +371,12 @@ fn text_edits_of(value: &Value) -> Vec<TextEdit> {
 }
 
 fn parse_workspace_edit(result: &Value) -> Vec<(PathBuf, Vec<TextEdit>)> {
+    parse_workspace_edit_full(result).edits
+}
+
+fn parse_workspace_edit_full(result: &Value) -> WorkspaceEdit {
     let mut files: Vec<(PathBuf, Vec<TextEdit>)> = Vec::new();
+    let mut resources: Vec<ResourceOperation> = Vec::new();
     if let Some(changes) = result.get("changes").and_then(Value::as_object) {
         for (uri, edits) in changes {
             if let Some(path) = uri_to_path(uri) {
@@ -314,21 +386,79 @@ fn parse_workspace_edit(result: &Value) -> Vec<(PathBuf, Vec<TextEdit>)> {
     }
     if let Some(changes) = result.get("documentChanges").and_then(Value::as_array) {
         for change in changes {
-            let Some(uri) = change
+            if let Some(uri) = change
                 .get("textDocument")
                 .and_then(|document| document.get("uri"))
                 .and_then(Value::as_str)
-            else {
+            {
+                if let Some(path) = uri_to_path(uri) {
+                    let edits = text_edits_of(change.get("edits").unwrap_or(&Value::Null));
+                    files.push((path, edits));
+                }
+                continue;
+            }
+            let Some(kind) = change.get("kind").and_then(Value::as_str) else {
                 continue;
             };
-            let Some(path) = uri_to_path(uri) else {
-                continue;
+            let options = change.get("options");
+            let flag = |name: &str| {
+                options
+                    .and_then(|options| options.get(name))
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false)
             };
-            let edits = text_edits_of(change.get("edits").unwrap_or(&Value::Null));
-            files.push((path, edits));
+            match kind {
+                "create" => {
+                    if let Some(path) = change
+                        .get("uri")
+                        .and_then(Value::as_str)
+                        .and_then(uri_to_path)
+                    {
+                        resources.push(ResourceOperation::Create {
+                            path,
+                            overwrite: flag("overwrite") || flag("ignoreIfExists"),
+                        });
+                    }
+                }
+                "rename" => {
+                    if let (Some(old_path), Some(new_path)) = (
+                        change
+                            .get("oldUri")
+                            .and_then(Value::as_str)
+                            .and_then(uri_to_path),
+                        change
+                            .get("newUri")
+                            .and_then(Value::as_str)
+                            .and_then(uri_to_path),
+                    ) {
+                        resources.push(ResourceOperation::Rename {
+                            old_path,
+                            new_path,
+                            overwrite: flag("overwrite"),
+                        });
+                    }
+                }
+                "delete" => {
+                    if let Some(path) = change
+                        .get("uri")
+                        .and_then(Value::as_str)
+                        .and_then(uri_to_path)
+                    {
+                        resources.push(ResourceOperation::Delete {
+                            path,
+                            recursive: flag("recursive"),
+                            ignore_if_not_exists: flag("ignoreIfNotExists"),
+                        });
+                    }
+                }
+                _ => {}
+            }
         }
     }
-    files
+    WorkspaceEdit {
+        edits: group_edits(files),
+        resources,
+    }
 }
 
 /// Numero massimo di simboli restituiti da [`workspace_symbols`].
@@ -488,13 +618,14 @@ fn parse_code_actions(result: &Value) -> Vec<LspCodeAction> {
             Some(title) => title.to_string(),
             None => continue,
         };
-        let edits = item
+        let edit = item
             .get("edit")
-            .map(parse_workspace_edit)
+            .map(parse_workspace_edit_full)
             .unwrap_or_default();
         actions.push(LspCodeAction {
             title,
-            edits: group_edits(edits),
+            edits: edit.edits,
+            resources: edit.resources,
             command,
         });
     }
@@ -516,6 +647,7 @@ struct PersistentSession {
     recent_diagnostics: DiagnosticsCache,
     /// Modifiche ricevute via `workspace/applyEdit` durante un comando.
     pending_edits: Vec<(PathBuf, Vec<TextEdit>)>,
+    pending_resources: Vec<ResourceOperation>,
     /// Legenda `semanticTokensProvider.legend.tokenTypes` del server.
     semantic_token_types: Vec<String>,
 }
@@ -652,7 +784,9 @@ impl PersistentSession {
                 let edit = params
                     .and_then(|params| params.get("edit"))
                     .unwrap_or(&Value::Null);
-                self.pending_edits.extend(parse_workspace_edit(edit));
+                let workspace = parse_workspace_edit_full(edit);
+                self.pending_edits.extend(workspace.edits);
+                self.pending_resources.extend(workspace.resources);
                 write_message(
                     &mut self.stdin,
                     &json!({"jsonrpc":"2.0","id":request_id,"result":{"applied":true}}),
@@ -692,7 +826,7 @@ impl PersistentSession {
         Ok(())
     }
 
-    fn execute_command(
+    fn execute_command_workspace(
         &mut self,
         server: &LspServer,
         path: &Path,
@@ -700,9 +834,10 @@ impl PersistentSession {
         command: &str,
         arguments: Value,
         timeout: Duration,
-    ) -> Result<Vec<(PathBuf, Vec<TextEdit>)>, LspError> {
+    ) -> Result<WorkspaceEdit, LspError> {
         self.ensure_document(server, path, text)?;
         self.pending_edits.clear();
+        self.pending_resources.clear();
         let id = self.next_id;
         self.next_id += 1;
         write_message(
@@ -716,9 +851,15 @@ impl PersistentSession {
         )?;
         let response = self.wait_response(id, timeout)?;
         let mut edits = std::mem::take(&mut self.pending_edits);
+        let mut resources = std::mem::take(&mut self.pending_resources);
         let result = response.get("result").unwrap_or(&Value::Null);
-        edits.extend(command_result_edits(result));
-        Ok(group_edits(edits))
+        let direct = command_result_workspace(result);
+        edits.extend(direct.edits);
+        resources.extend(direct.resources);
+        Ok(WorkspaceEdit {
+            edits: group_edits(edits),
+            resources,
+        })
     }
 
     fn semantic_tokens(
@@ -944,6 +1085,7 @@ fn spawn_session(
                                 }
                             },
                             "publishDiagnostics": {"relatedInformation": false},
+                            "inlayHint": {},
                             "definition": {"linkSupport": true},
                             "references": {},
                             "rename": {"prepareSupport": false},
@@ -991,6 +1133,7 @@ fn spawn_session(
             documents: HashMap::new(),
             recent_diagnostics: recent,
             pending_edits: Vec::new(),
+            pending_resources: Vec::new(),
             semantic_token_types,
         }),
         Err(error) => {
@@ -1459,6 +1602,196 @@ pub fn document_symbols(
     ))
 }
 
+fn parse_call_item(item: &Value) -> Option<CallHierarchyItem> {
+    let name = item.get("name")?.as_str()?.to_string();
+    let path = item
+        .get("uri")
+        .and_then(Value::as_str)
+        .and_then(uri_to_path)?;
+    let (line, column) = item
+        .get("selectionRange")
+        .or_else(|| item.get("range"))
+        .and_then(range_start)
+        .unwrap_or((0, 0));
+    Some(CallHierarchyItem {
+        name,
+        kind: symbol_kind_label(item.get("kind").and_then(Value::as_u64)),
+        path,
+        line: line + 1,
+        column: column + 1,
+        item: item.clone(),
+    })
+}
+
+fn parse_call_items(result: &Value) -> Vec<CallHierarchyItem> {
+    match result {
+        Value::Array(items) => items.iter().filter_map(parse_call_item).collect(),
+        Value::Object(_) => parse_call_item(result).into_iter().collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn parse_calls(result: &Value, key: &str) -> Vec<(String, LspLocation)> {
+    let Some(items) = result.as_array() else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|entry| {
+            let item = entry.get(key)?;
+            let parsed = parse_call_item(item)?;
+            let location = LspLocation {
+                file: parsed.path,
+                line: parsed.line,
+                column: parsed.column,
+            };
+            Some((parsed.name, location))
+        })
+        .collect()
+}
+
+/// Prepara la gerarchia di chiamate alla posizione corrente.
+pub fn prepare_call_hierarchy(
+    server: &LspServer,
+    path: &Path,
+    text: &str,
+    line: u64,
+    column: u64,
+    timeout: Duration,
+) -> Result<Vec<CallHierarchyItem>, LspError> {
+    let uri = path_to_uri(path);
+    let response = match request(
+        server,
+        path,
+        text,
+        "textDocument/prepareCallHierarchy",
+        json!({
+            "textDocument": {"uri": uri},
+            "position": {"line": line, "character": column}
+        }),
+        timeout,
+    ) {
+        Ok(response) => response,
+        Err(LspError::Protocol(message))
+            if message.contains("-32601")
+                || message.to_ascii_lowercase().contains("method not found") =>
+        {
+            return Ok(Vec::new());
+        }
+        Err(error) => return Err(error),
+    };
+    Ok(parse_call_items(
+        response.get("result").unwrap_or(&Value::Null),
+    ))
+}
+
+/// Chiamate entranti (`callHierarchy/incomingCalls`) per una voce.
+pub fn incoming_calls(
+    server: &LspServer,
+    path: &Path,
+    text: &str,
+    item: &Value,
+    timeout: Duration,
+) -> Result<Vec<(String, LspLocation)>, LspError> {
+    let response = request(
+        server,
+        path,
+        text,
+        "callHierarchy/incomingCalls",
+        json!({"item": item}),
+        timeout,
+    )?;
+    Ok(parse_calls(
+        response.get("result").unwrap_or(&Value::Null),
+        "from",
+    ))
+}
+
+/// Chiamate uscenti (`callHierarchy/outgoingCalls`) per una voce.
+pub fn outgoing_calls(
+    server: &LspServer,
+    path: &Path,
+    text: &str,
+    item: &Value,
+    timeout: Duration,
+) -> Result<Vec<(String, LspLocation)>, LspError> {
+    let response = request(
+        server,
+        path,
+        text,
+        "callHierarchy/outgoingCalls",
+        json!({"item": item}),
+        timeout,
+    )?;
+    Ok(parse_calls(
+        response.get("result").unwrap_or(&Value::Null),
+        "to",
+    ))
+}
+
+/// Inlay hints dell'intero documento (`textDocument/inlayHint`).
+pub fn inlay_hints(
+    server: &LspServer,
+    path: &Path,
+    text: &str,
+    timeout: Duration,
+) -> Result<Vec<InlayHint>, LspError> {
+    let uri = path_to_uri(path);
+    let line_count = text.lines().count().max(1) as u64;
+    let response = request(
+        server,
+        path,
+        text,
+        "textDocument/inlayHint",
+        json!({
+            "textDocument": {"uri": uri},
+            "range": {
+                "start": {"line": 0, "character": 0},
+                "end": {"line": line_count, "character": 0}
+            }
+        }),
+        timeout,
+    )?;
+    Ok(parse_inlay_hints(
+        response.get("result").unwrap_or(&Value::Null),
+    ))
+}
+
+fn parse_inlay_hints(result: &Value) -> Vec<InlayHint> {
+    let Some(items) = result.as_array() else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|item| {
+            let position = item.get("position")?;
+            let line = position.get("line")?.as_u64()?;
+            let column = position
+                .get("character")
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            let label = match item.get("label") {
+                Some(Value::String(text)) => text.clone(),
+                Some(Value::Array(parts)) => parts
+                    .iter()
+                    .filter_map(|part| part.get("value").and_then(Value::as_str))
+                    .collect::<String>(),
+                _ => return None,
+            };
+            let text = label.trim().to_string();
+            if text.is_empty() {
+                return None;
+            }
+            Some(InlayHint {
+                line,
+                column,
+                text,
+                kind: item.get("kind").and_then(Value::as_u64).unwrap_or(0),
+            })
+        })
+        .collect()
+}
+
 /// Token semantici dell'intero documento (`textDocument/semanticTokens/full`),
 /// già convertiti in offset byte. Vuoto se il server non espone la legenda.
 pub fn semantic_tokens(
@@ -1534,24 +1867,24 @@ fn decode_semantic_tokens(
 
 /// Esegue un comando di code action (`workspace/executeCommand`) e
 /// restituisce le modifiche raccolte da `workspace/applyEdit` o dal risultato.
-pub fn execute_command(
+pub fn execute_command_workspace(
     server: &LspServer,
     path: &Path,
     text: &str,
     command: &str,
     arguments: Value,
     timeout: Duration,
-) -> Result<Vec<(PathBuf, Vec<TextEdit>)>, LspError> {
+) -> Result<WorkspaceEdit, LspError> {
     for attempt in 0..2 {
         let (key, session) = acquire_session(server, path, timeout)?;
         let result = {
             let mut guard = session
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            guard.execute_command(server, path, text, command, arguments.clone(), timeout)
+            guard.execute_command_workspace(server, path, text, command, arguments.clone(), timeout)
         };
         match result {
-            Ok(edits) => return Ok(edits),
+            Ok(workspace) => return Ok(workspace),
             Err(error) => {
                 sessions()
                     .lock()
@@ -1566,16 +1899,35 @@ pub fn execute_command(
     unreachable!("loop ritorna")
 }
 
+/// Come [`execute_command_workspace`], ma restituisce solo le modifiche
+/// testuali (compatibilità con i chiamanti esistenti).
+pub fn execute_command(
+    server: &LspServer,
+    path: &Path,
+    text: &str,
+    command: &str,
+    arguments: Value,
+    timeout: Duration,
+) -> Result<Vec<(PathBuf, Vec<TextEdit>)>, LspError> {
+    execute_command_workspace(server, path, text, command, arguments, timeout)
+        .map(|workspace| workspace.edits)
+}
+
 /// Modifiche dirette nel risultato di `workspace/executeCommand` (oggetto
 /// `WorkspaceEdit` o `{ edit: ... }`), se il server le restituisce lì invece
 /// di usare `workspace/applyEdit`.
-fn command_result_edits(result: &Value) -> Vec<(PathBuf, Vec<TextEdit>)> {
+fn command_result_workspace(result: &Value) -> WorkspaceEdit {
     let direct = if result.get("changes").is_some() || result.get("documentChanges").is_some() {
         result
     } else {
         result.get("edit").unwrap_or(&Value::Null)
     };
-    parse_workspace_edit(direct)
+    parse_workspace_edit_full(direct)
+}
+
+#[cfg(test)]
+fn command_result_edits(result: &Value) -> Vec<(PathBuf, Vec<TextEdit>)> {
+    command_result_workspace(result).edits
 }
 
 /// Diagnostic in formato JSON del protocollo LSP, per `context.diagnostics`.
@@ -2209,11 +2561,100 @@ mod tests {
     }
 
     #[test]
+    fn parses_call_hierarchy_items_and_calls() {
+        let items = parse_call_items(&json!([
+            {
+                "name": "caller",
+                "kind": 12,
+                "uri": "file:///tmp/a.rs",
+                "selectionRange": {"start": {"line": 4, "character": 2}, "end": {"line": 4, "character": 8}}
+            }
+        ]));
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].name, "caller");
+        assert_eq!(items[0].line, 5);
+        assert_eq!(items[0].column, 3);
+        let calls = parse_calls(
+            &json!([{
+                "from": {
+                    "name": "caller",
+                    "kind": 12,
+                    "uri": "file:///tmp/a.rs",
+                    "range": {"start": {"line": 1, "character": 0}}
+                },
+                "fromRanges": []
+            }]),
+            "from",
+        );
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].0, "caller");
+        assert_eq!(calls[0].1.file, PathBuf::from("/tmp/a.rs"));
+        assert_eq!(calls[0].1.line, 2);
+        assert!(parse_call_items(&Value::Null).is_empty());
+    }
+
+    #[test]
+    fn parses_inlay_hints_with_string_and_array_labels() {
+        let hints = parse_inlay_hints(&json!([
+            {"position": {"line": 2, "character": 5}, "label": ": i32", "kind": 1},
+            {"position": {"line": 3, "character": 1}, "label": [{"value": "name"}, {"value": ":"}], "kind": 2},
+            {"position": {"line": 4, "character": 0}, "label": "   "},
+            {"label": "senza posizione"}
+        ]));
+        assert_eq!(hints.len(), 2);
+        assert_eq!(hints[0].line, 2);
+        assert_eq!(hints[0].text, ": i32");
+        assert_eq!(hints[1].text, "name:");
+        assert_eq!(hints[1].kind, 2);
+        assert!(parse_inlay_hints(&Value::Null).is_empty());
+    }
+
+    #[test]
     fn text_offset_counts_utf16_columns() {
         let text = "a😀b\nc";
         assert_eq!(text_offset(text, 1, 1), 0);
         assert_eq!(text_offset(text, 1, 3), 5); // 'b' dopo emoji (2 unità UTF-16)
         assert_eq!(text_offset(text, 2, 1), 7);
+    }
+
+    #[test]
+    fn parses_workspace_edit_resource_operations() {
+        let workspace = parse_workspace_edit_full(&json!({
+            "documentChanges": [
+                {"kind": "create", "uri": "file:///tmp/new.rs", "options": {"overwrite": true}},
+                {"kind": "rename", "oldUri": "file:///tmp/a.rs", "newUri": "file:///tmp/b.rs"},
+                {"kind": "delete", "uri": "file:///tmp/old.rs", "options": {"recursive": true, "ignoreIfNotExists": true}},
+                {"textDocument": {"uri": "file:///tmp/c.rs", "version": 1}, "edits": [
+                    {"range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}}, "newText": "x"}
+                ]}
+            ]
+        }));
+        assert_eq!(workspace.edits.len(), 1);
+        assert_eq!(workspace.edits[0].0, PathBuf::from("/tmp/c.rs"));
+        assert_eq!(workspace.resources.len(), 3);
+        assert_eq!(
+            workspace.resources[0],
+            ResourceOperation::Create {
+                path: PathBuf::from("/tmp/new.rs"),
+                overwrite: true
+            }
+        );
+        assert_eq!(
+            workspace.resources[1],
+            ResourceOperation::Rename {
+                old_path: PathBuf::from("/tmp/a.rs"),
+                new_path: PathBuf::from("/tmp/b.rs"),
+                overwrite: false
+            }
+        );
+        assert_eq!(
+            workspace.resources[2],
+            ResourceOperation::Delete {
+                path: PathBuf::from("/tmp/old.rs"),
+                recursive: true,
+                ignore_if_not_exists: true
+            }
+        );
     }
 
     #[test]

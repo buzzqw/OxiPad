@@ -279,6 +279,9 @@ pub fn update(state: &mut State, edit: Edit) -> Task<Msg> {
                         if ok { "✓" } else { "✗" },
                         if ok { "OK" } else { "Fallito" }
                     ));
+                    let command = state.build_task.command.clone();
+                    let output = state.build_task.output.clone();
+                    test_runner::task_finished(state, &command, &output, ok);
                 }
             }
         }
@@ -727,6 +730,12 @@ pub fn view(state: &State) -> Element<'_, Msg> {
             Msg::BuildTab(4),
             c
         ),
+        tab(
+            "Test".to_string(),
+            state.build_tab == 5,
+            Msg::BuildTab(5),
+            c
+        ),
     ]
     .spacing(1)
     .padding(Padding::from([0.0, 6.0]));
@@ -735,6 +744,7 @@ pub fn view(state: &State) -> Element<'_, Msg> {
         2 => build_diagnostics_panel(state),
         3 => task_view(state),
         4 => debug_view(state),
+        5 => test_view(state),
         _ => log_view(state),
     };
     column![toolbar, container(body).height(Length::Fill), tabs]
@@ -983,8 +993,161 @@ fn task_view(state: &State) -> Element<'_, Msg> {
     body.height(Length::Fill).into()
 }
 
-/// Scheda Debug: controlli di esecuzione, call stack, scope/variabili e
-/// output dell'adattatore DAP.
+/// Righe ricorsive per le variabili del frame: clic su una variabile con
+/// `variablesReference` la espande/comprime.
+fn debug_variable_rows<'a>(
+    variables: &'a [debug_session::DebugVariable],
+    expanded: &'a std::collections::HashMap<u64, Vec<debug_session::DebugVariable>>,
+    depth: usize,
+    c: Chrome,
+) -> Vec<Element<'a, Msg>> {
+    let mut rows = Vec::new();
+    for variable in variables {
+        let marker = if variable.reference > 0 {
+            if expanded.contains_key(&variable.reference) {
+                "▾"
+            } else {
+                "▸"
+            }
+        } else {
+            " "
+        };
+        let type_name = if variable.type_name.is_empty() {
+            String::new()
+        } else {
+            format!("  [{}]", variable.type_name)
+        };
+        let label = format!(
+            "{}{} {} = {}{type_name}",
+            "  ".repeat(depth),
+            marker,
+            variable.name,
+            variable.value
+        );
+        let content = container(text(label).size(11).font(Font::MONOSPACE).color(c.text))
+            .padding(Padding::from([1.0, 4.0]))
+            .width(Length::Fill);
+        let element: Element<'a, Msg> = if variable.reference > 0 {
+            mouse_area(content)
+                .on_press(Msg::DapToggleVariable(variable.reference))
+                .into()
+        } else {
+            content.into()
+        };
+        rows.push(element);
+        if variable.reference > 0
+            && depth < 4
+            && let Some(children) = expanded.get(&variable.reference)
+        {
+            rows.extend(debug_variable_rows(children, expanded, depth + 1, c));
+        }
+    }
+    rows
+}
+
+/// Scheda Test: Test Explorer con scoperta nel progetto, stato per test e
+/// avvio singolo/tutti/falliti.
+fn test_view(state: &State) -> Element<'_, Msg> {
+    let c = chrome(state);
+    let green = Color::from_rgb8(0x4c, 0xaf, 0x50);
+    let red = Color::from_rgb8(0xf4, 0x47, 0x47);
+    let amber = Color::from_rgb8(0xe0, 0x8a, 0x1e);
+    let items = &state.test_explorer.items;
+    let total = items.len();
+    let passed = state
+        .test_explorer
+        .results
+        .values()
+        .filter(|status| **status == crate::test_runner::TestStatus::Passed)
+        .count();
+    let failed = state
+        .test_explorer
+        .results
+        .values()
+        .filter(|status| **status == crate::test_runner::TestStatus::Failed)
+        .count();
+    let running = state.build_task.running;
+    let controls = row![
+        small_button(c, "↻ Rileva test", Some(Msg::TestDiscover), c.text),
+        small_button(
+            c,
+            "▶ Esegui tutti",
+            (!items.is_empty() && !running).then_some(Msg::TestRunAll),
+            c.text
+        ),
+        small_button(
+            c,
+            "↻ Riesegui falliti",
+            (failed > 0 && !running).then_some(Msg::TestRunFailed),
+            c.text
+        ),
+    ]
+    .spacing(4)
+    .align_y(iced::Alignment::Center)
+    .wrap()
+    .vertical_spacing(4.0);
+    let summary = format!("{passed} passati · {failed} falliti · {total} test");
+    let mut list = column![].spacing(0);
+    if items.is_empty() {
+        list = list.push(
+            container(
+                text("Nessun test trovato nel progetto. Apri un file di codice e premi «Rileva test».")
+                    .size(11)
+                    .color(c.text_dim),
+            )
+            .padding(Padding::from([8.0, 10.0])),
+        );
+    }
+    let mut last_file: Option<&std::path::Path> = None;
+    for (index, item) in items.iter().enumerate() {
+        if last_file != Some(item.file.as_path()) {
+            last_file = Some(item.file.as_path());
+            list = list.push(
+                container(
+                    text(item.file.display().to_string())
+                        .size(11)
+                        .color(c.text_dim)
+                        .width(Length::Fill),
+                )
+                .padding(Padding::from([4.0, 8.0]))
+                .width(Length::Fill),
+            );
+        }
+        let status = state.test_explorer.results.get(&item.key()).copied();
+        let (icon, color) = match status {
+            Some(crate::test_runner::TestStatus::Passed) => ("✓", green),
+            Some(crate::test_runner::TestStatus::Failed) => ("✗", red),
+            Some(crate::test_runner::TestStatus::Running) => ("…", amber),
+            None => ("○", c.text_dim),
+        };
+        let row_content = container(
+            row![
+                text(icon).size(11).color(color).width(Length::Fixed(18.0)),
+                text(item.name.clone())
+                    .size(11)
+                    .font(Font::MONOSPACE)
+                    .color(c.text),
+            ]
+            .spacing(4)
+            .align_y(iced::Alignment::Center),
+        )
+        .padding(Padding::from([2.0, 8.0]))
+        .width(Length::Fill);
+        list = list.push(mouse_area(row_content).on_press(Msg::TestRunItem(index)));
+    }
+    column![
+        controls,
+        container(text(summary).size(11).color(c.text_dim)).padding(Padding::from([2.0, 8.0])),
+        scrollable(list).height(Length::Fill),
+    ]
+    .spacing(4)
+    .padding(Padding::from([6.0, 6.0]))
+    .height(Length::Fill)
+    .into()
+}
+
+/// Scheda Debug: controlli di esecuzione, thread, call stack, scope/variabili
+/// e output dell'adattatore DAP.
 fn debug_view(state: &State) -> Element<'_, Msg> {
     let c = chrome(state);
     let red = Color::from_rgb8(0xf4, 0x47, 0x47);
@@ -1127,25 +1290,10 @@ fn debug_view(state: &State) -> Element<'_, Msg> {
         }
         for scope in &session.scopes {
             variables = variables.push(text(scope.name.clone()).size(11).color(c.text_dim));
-            for variable in &scope.variables {
-                let type_name = if variable.type_name.is_empty() {
-                    String::new()
-                } else {
-                    format!("  [{}]", variable.type_name)
-                };
-                variables = variables.push(
-                    container(
-                        text(format!(
-                            "  {} = {}{type_name}",
-                            variable.name, variable.value
-                        ))
-                        .size(11)
-                        .font(Font::MONOSPACE)
-                        .color(c.text),
-                    )
-                    .padding(Padding::from([1.0, 4.0]))
-                    .width(Length::Fill),
-                );
+            for row_element in
+                debug_variable_rows(&scope.variables, &session.expanded_variables, 0, c)
+            {
+                variables = variables.push(row_element);
             }
         }
         if session.scopes.is_empty() && paused {
@@ -1172,6 +1320,22 @@ fn debug_view(state: &State) -> Element<'_, Msg> {
     )
     .anchor_bottom()
     .height(Length::Fill);
+    let mut threads_row = row![].spacing(4).align_y(iced::Alignment::Center);
+    if let Some(session) = session
+        && !session.threads.is_empty()
+    {
+        threads_row = threads_row.push(text("Thread:").size(11).color(c.text_dim));
+        for thread in &session.threads {
+            let selected = session.selected_thread == Some(thread.id);
+            let label = format!("{}{}", if selected { "● " } else { "○ " }, thread.name);
+            threads_row = threads_row.push(small_button(
+                c,
+                &label,
+                Some(Msg::DapSelectThread(thread.id)),
+                c.text,
+            ));
+        }
+    }
     let watch_input = row![
         text_input("Watch: espressione da valutare…", &state.debug_watch)
             .style(qt_line_edit_style(c))
@@ -1184,9 +1348,23 @@ fn debug_view(state: &State) -> Element<'_, Msg> {
     ]
     .spacing(4)
     .align_y(iced::Alignment::Center);
+    let repl_input = row![
+        text_input("Console debug: espressione REPL…", &state.debug_repl)
+            .style(qt_line_edit_style(c))
+            .on_input(Msg::DebugReplInput)
+            .on_submit(Msg::DebugReplSubmit)
+            .size(11)
+            .padding(Padding::from([3.0, 6.0]))
+            .width(Length::Fill),
+        small_button(c, "Esegui", live.then_some(Msg::DebugReplSubmit), c.text),
+    ]
+    .spacing(4)
+    .align_y(iced::Alignment::Center);
     column![
         controls,
+        threads_row,
         watch_input,
+        repl_input,
         container(text(status).size(11).color(c.text_dim)).padding(Padding::from([2.0, 8.0])),
         container(scrollable(frames).height(Length::Fixed(140.0))).height(Length::Fixed(140.0)),
         container(scrollable(variables).height(Length::Fixed(180.0))).height(Length::Fixed(180.0)),

@@ -90,7 +90,7 @@ pub(crate) fn update_editor(state: &mut State, msg: Msg) -> Task<Msg> {
             }
             // Il «Pannello caratteri» segue il cursore anche al cambio scheda.
             refresh_character_panel(state);
-            return request_semantic_active(state);
+            return Task::batch([request_semantic_active(state), request_inlay_active(state)]);
         }
         Msg::PanelEditor(panel, action) => {
             state.focus_panel_tab(panel);
@@ -213,10 +213,13 @@ pub(crate) fn update_editor(state: &mut State, msg: Msg) -> Task<Msg> {
                 update_latex_hover(state, line, column);
                 return update_lsp_hover(state, line, column);
             }
+            if let EditorMsg::ToggleBreakpoint { line } = action {
+                return debug_session::toggle_breakpoint_at(state, line);
+            }
             state.latex_hover = None;
             state.lsp_hover = None;
-            debug_session::sync_editor_breakpoints(state);
-            let semantic_enabled = state.settings.autocomplete_lsp();
+            let semantic_enabled = lsp_auto_enabled(state)
+                && (state.settings.lsp_semantic_tokens() || state.settings.lsp_inlay_hints());
             let is_key = matches!(action, EditorMsg::Key(_));
             let completion_key = matches!(
                 &action,
@@ -421,9 +424,13 @@ pub(crate) fn update_editor(state: &mut State, msg: Msg) -> Task<Msg> {
             if semantic_dirty {
                 if let Some(tab) = state.active()
                     && let Some(editor) = state.documents.get_mut(&tab)
-                    && !editor.semantic_tokens().is_empty()
                 {
-                    editor.set_semantic_tokens(Vec::new());
+                    if !editor.semantic_tokens().is_empty() {
+                        editor.set_semantic_tokens(Vec::new());
+                    }
+                    if !editor.inlay_hints().is_empty() {
+                        editor.set_inlay_hints(Vec::new());
+                    }
                 }
                 state.lsp_semantic_generation = state.lsp_semantic_generation.wrapping_add(1);
                 let generation = state.lsp_semantic_generation;
@@ -440,7 +447,7 @@ pub(crate) fn update_editor(state: &mut State, msg: Msg) -> Task<Msg> {
                 state.refresh_local_completion(false);
                 if state.completion_open
                     && state.settings.autocomplete_enabled()
-                    && state.settings.autocomplete_lsp()
+                    && lsp_auto_enabled(state)
                     && !state.lsp_running
                 {
                     refresh_task = Task::batch([refresh_task, start_lsp_completion(state, false)]);
@@ -448,7 +455,7 @@ pub(crate) fn update_editor(state: &mut State, msg: Msg) -> Task<Msg> {
             }
             if signature_trigger
                 && follow_sync
-                && state.settings.autocomplete_lsp()
+                && lsp_auto_enabled(state)
                 && !state.lsp_running
                 && state
                     .active_editor()
@@ -459,7 +466,7 @@ pub(crate) fn update_editor(state: &mut State, msg: Msg) -> Task<Msg> {
             if lsp_trigger
                 && follow_sync
                 && state.settings.autocomplete_enabled()
-                && state.settings.autocomplete_lsp()
+                && lsp_auto_enabled(state)
                 && !state.lsp_running
                 && state
                     .active_editor()

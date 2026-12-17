@@ -243,6 +243,11 @@ pub(crate) fn items(info: &Info) -> Vec<Entry> {
             Action::GotoMatch,
             true,
         ));
+        out.push(std_item(
+            "Azioni rapide (LSP)…",
+            Action::LspCodeActions,
+            true,
+        ));
         out.push(Entry::Sep);
         if info.markdown
             && let Some(target) = &info.wikilink

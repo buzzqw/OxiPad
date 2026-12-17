@@ -212,6 +212,41 @@ pub(crate) fn spreadsheet_save_overlay(state: &State) -> Element<'_, Msg> {
         .into()
 }
 
+fn completion_icon(kind: &str) -> &'static str {
+    match kind {
+        "function" | "fn" => "ƒ ",
+        "method" | "constructor" => "⚙ ",
+        "field" | "property" => "▪ ",
+        "variable" | "const" | "word" => "· ",
+        "class" | "struct" | "interface" | "trait" => "▣ ",
+        "module" | "namespace" | "package" => "📦 ",
+        "enum" => "≡ ",
+        "type" => "T ",
+        "keyword" => "K ",
+        "snippet" => "✂ ",
+        "event" => "⚡ ",
+        "api" | "cwl" | "package-command" => "λ ",
+        _ => "◆ ",
+    }
+}
+
+fn lsp_completion_icon(kind: Option<u64>) -> &'static str {
+    match kind {
+        Some(2) | Some(4) => "⚙ ",
+        Some(3) => "ƒ ",
+        Some(5) | Some(10) => "▪ ",
+        Some(6) | Some(12) | Some(21) => "· ",
+        Some(7) | Some(8) | Some(22) => "▣ ",
+        Some(9) => "📦 ",
+        Some(13) => "≡ ",
+        Some(14) => "K ",
+        Some(15) => "✂ ",
+        Some(23) => "⚡ ",
+        Some(25) => "T ",
+        _ => "◆ ",
+    }
+}
+
 pub(crate) fn completion_overlay(state: &State) -> Element<'_, Msg> {
     let c = chrome(state);
     let dark = state.settings.is_dark();
@@ -226,9 +261,14 @@ pub(crate) fn completion_overlay(state: &State) -> Element<'_, Msg> {
     if !state.completion_items.is_empty() {
         for (index, item) in state.completion_items.iter().take(80).enumerate() {
             let label = if item.detail.is_empty() {
-                item.label.clone()
+                format!("{}{}", completion_icon(item.kind), item.label)
             } else {
-                format!("{}  · {}", item.label, item.detail)
+                format!(
+                    "{}{}  · {}",
+                    completion_icon(item.kind),
+                    item.label,
+                    item.detail
+                )
             };
             let highlight = index == selected;
             let fg = if highlight { Color::WHITE } else { c.text };
@@ -258,8 +298,14 @@ pub(crate) fn completion_overlay(state: &State) -> Element<'_, Msg> {
     } else {
         for (index, item) in state.lsp_completions.iter().take(80).enumerate() {
             let label = match &item.detail {
-                Some(detail) if !detail.is_empty() => format!("{}  · {detail}", item.label),
-                _ => item.label.clone(),
+                Some(detail) if !detail.is_empty() => {
+                    format!(
+                        "{}{}  · {detail}",
+                        lsp_completion_icon(item.kind),
+                        item.label
+                    )
+                }
+                _ => format!("{}{}", lsp_completion_icon(item.kind), item.label),
             };
             let highlight = index == selected;
             let fg = if highlight { Color::WHITE } else { c.text };
@@ -1282,6 +1328,37 @@ pub(crate) fn latex_tooltip_style(c: Chrome, dark: bool) -> container::Style {
     }
 }
 
+/// Rende leggibile in testo semplice il markdown dell'hover LSP (via
+/// backtick, grassetti, titoli e recinti di codice).
+fn clean_hover_markdown(text: &str) -> String {
+    let mut out = String::new();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("```") {
+            continue;
+        }
+        let cleaned = trimmed.trim_start_matches('#').trim();
+        let cleaned = cleaned.replace("**", "").replace("__", "").replace('`', "");
+        let cleaned = if let Some(rest) = cleaned.strip_prefix("- ") {
+            format!("• {rest}")
+        } else {
+            cleaned
+        };
+        if cleaned.is_empty() {
+            if !out.is_empty() && !out.ends_with('\n') {
+                out.push('\n');
+            }
+            continue;
+        }
+        if !out.is_empty() && !out.ends_with('\n') {
+            out.push('\n');
+        }
+        out.push_str(&cleaned);
+        out.push('\n');
+    }
+    out.trim_end().to_string()
+}
+
 /// Tooltip dell'hover LSP (file di codice), ancorato al puntatore e tenuto
 /// dentro la finestra; il testo è limitato alle prime righe utili.
 pub(crate) fn lsp_hover_overlay(state: &State) -> Element<'_, Msg> {
@@ -1292,8 +1369,9 @@ pub(crate) fn lsp_hover_overlay(state: &State) -> Element<'_, Msg> {
     };
     const MAX_LINES: usize = 16;
     const MAX_CHARS: usize = 1200;
+    let cleaned = clean_hover_markdown(hover_text);
     let mut body_text = String::new();
-    for line in hover_text.lines().take(MAX_LINES) {
+    for line in cleaned.lines().take(MAX_LINES) {
         let line = line.trim_end();
         if !body_text.is_empty() {
             body_text.push('\n');

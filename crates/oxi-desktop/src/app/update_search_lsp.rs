@@ -19,6 +19,7 @@ pub(crate) fn update_search_lsp_handles(msg: &Msg) -> bool {
             | Msg::GotoLspDebounce(..)
             | Msg::Incremental(..)
             | Msg::LspApplyCodeAction(..)
+            | Msg::LspCallHierarchyDone(..)
             | Msg::LspCodeActionsDone(..)
             | Msg::LspCommandDone(..)
             | Msg::LspCompletionDone(..)
@@ -29,6 +30,7 @@ pub(crate) fn update_search_lsp_handles(msg: &Msg) -> bool {
             | Msg::LspHoverAutoDone(..)
             | Msg::LspHoverDone(..)
             | Msg::LspOutlineDone(..)
+            | Msg::LspInlayDone(..)
             | Msg::LspSemanticDebounce(..)
             | Msg::LspSemanticDone(..)
             | Msg::LspSignatureDone(..)
@@ -387,9 +389,9 @@ pub(crate) fn update_search_lsp(state: &mut State, msg: Msg) -> Task<Msg> {
                     };
                     state.update_editor_diagnostics();
                     if quiet {
-                        if count > 0 {
-                            state.status = format!("LSP: {count} diagnostiche");
-                        }
+                        // Diagnostica automatica al salvataggio: aggiorna
+                        // errori e sottolineature senza sovrascrivere lo
+                        // stato del salvataggio (es. messaggi ChkTeX).
                     } else {
                         state.status = format!("LSP: {count} diagnostiche");
                         if count > 0 {
@@ -444,7 +446,7 @@ pub(crate) fn update_search_lsp(state: &mut State, msg: Msg) -> Task<Msg> {
                                 caret_at,
                                 select_len,
                                 tabstops,
-                                kind: "lsp",
+                                kind: lsp_completion_kind(item.kind),
                                 lsp_index: Some(index),
                             }
                         })
@@ -545,6 +547,7 @@ pub(crate) fn update_search_lsp(state: &mut State, msg: Msg) -> Task<Msg> {
                     changed += 1;
                 }
             }
+            changed += apply_workspace_resources(state, &action.resources);
             if let Some((command, arguments)) = action.command.clone() {
                 state.status = format!("Azione «{}»: eseguo il comando {command}", action.title);
                 return start_lsp_command(state, action.title, command, arguments);
@@ -555,19 +558,56 @@ pub(crate) fn update_search_lsp(state: &mut State, msg: Msg) -> Task<Msg> {
             }
             state.status = format!("Azione «{}» applicata a {changed} file", action.title);
         }
+        Msg::LspCallHierarchyDone(result) => {
+            state.lsp_running = false;
+            match result {
+                Ok(calls) if !calls.is_empty() => {
+                    show_popup(
+                        state,
+                        calls
+                            .iter()
+                            .map(|(label, location)| {
+                                PopupItem::Item(
+                                    format!(
+                                        "{label} — {}:{}:{}",
+                                        location.file.display(),
+                                        location.line,
+                                        location.column
+                                    ),
+                                    Msg::OpenLocation(
+                                        location.file.clone(),
+                                        location.line,
+                                        location.column,
+                                    ),
+                                )
+                            })
+                            .collect(),
+                    );
+                    state.status = format!("LSP: {} chiamate nella gerarchia", calls.len());
+                }
+                Ok(_) => state.status = "LSP: nessuna gerarchia di chiamate".to_string(),
+                Err(error) => {
+                    state.status = format!("LSP gerarchia: {}", lsp_error_hint(&error));
+                }
+            }
+        }
         Msg::LspCommandDone(title, result) => {
             state.lsp_running = false;
             match result {
-                Ok(edits) if !edits.is_empty() => {
+                Ok(workspace) => {
                     let mut changed = 0usize;
-                    for (path, file_edits) in &edits {
+                    for (path, file_edits) in &workspace.edits {
                         if apply_lsp_edits(state, path, file_edits) {
                             changed += 1;
                         }
                     }
-                    state.status = format!("Azione «{title}» eseguita ({changed} file)");
+                    changed += apply_workspace_resources(state, &workspace.resources);
+                    if changed > 0 {
+                        state.status = format!("Azione «{title}» eseguita ({changed} modifiche)");
+                    } else {
+                        state.status = format!("Azione «{title}» eseguita");
+                    }
                 }
-                Ok(_) => state.status = format!("Azione «{title}» eseguita"),
                 Err(error) => {
                     state.status = format!("LSP comando: {}", lsp_error_hint(&error));
                 }
@@ -576,7 +616,7 @@ pub(crate) fn update_search_lsp(state: &mut State, msg: Msg) -> Task<Msg> {
         }
         Msg::LspSemanticDebounce(generation) => {
             if generation == state.lsp_semantic_generation {
-                return request_semantic_active(state);
+                return Task::batch([request_semantic_active(state), request_inlay_active(state)]);
             }
         }
         Msg::LspSemanticDone(tab, revision, result) => {
@@ -601,6 +641,31 @@ pub(crate) fn update_search_lsp(state: &mut State, msg: Msg) -> Task<Msg> {
                     apply_semantic_tokens(state, tab);
                 } else {
                     return request_semantic_active(state);
+                }
+            }
+        }
+        Msg::LspInlayDone(tab, revision, result) => {
+            if state.lsp_inlay_pending.get(&tab) == Some(&revision) {
+                state.lsp_inlay_pending.remove(&tab);
+            }
+            if state
+                .lsp_inlay_cache
+                .get(&tab)
+                .is_some_and(|(cached, _)| *cached > revision)
+            {
+                return Task::none();
+            }
+            let hints = result.unwrap_or_default();
+            state.lsp_inlay_cache.insert(tab, (revision, hints));
+            if state.active() == Some(tab) {
+                if state
+                    .documents
+                    .get(&tab)
+                    .is_some_and(|editor| editor.revision() == revision)
+                {
+                    apply_inlay_hints(state, tab);
+                } else {
+                    return request_inlay_active(state);
                 }
             }
         }

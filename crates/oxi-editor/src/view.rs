@@ -1465,6 +1465,20 @@ impl Program<'_> {
                         ));
                     }
                 }
+                if visual == last_visual_row(line)
+                    && let Some(hint) = editor.inlay_hint(line)
+                {
+                    let content_end = editor.line_content_columns(line);
+                    let relative_end = content_end.saturating_sub(row_start);
+                    if relative_end + 2 < columns as u64 {
+                        frame.fill_text(text(
+                            format!("  {hint}"),
+                            row_column_x(content_end + 2),
+                            y,
+                            palette.subtle,
+                        ));
+                    }
+                }
             }
 
             if state.focused && editor.keyboard_enabled() {
@@ -1640,6 +1654,17 @@ impl Program<'_> {
                     ));
                 }
             }
+            if let Some(hint) = editor.inlay_hint(line) {
+                let content_end = editor.line_content_columns(line);
+                if content_end + 2 < left + columns as u64 {
+                    frame.fill_text(text(
+                        format!("  {hint}"),
+                        column_x(content_end + 2),
+                        y,
+                        palette.subtle,
+                    ));
+                }
+            }
         }
 
         if state.focused && editor.keyboard_enabled() {
@@ -1744,7 +1769,7 @@ impl canvas::Program<Message> for Program<'_> {
                         canvas::Action::publish(Message::ScrollToColumn(column)).and_capture(),
                     );
                 }
-                // Clic sul margine di piegatura: piega/espande la regione.
+                // Clic nel margine di piegatura: piega/espande la regione.
                 if editor.show_fold_margin()
                     && position.x >= editor.fold_margin_left()
                     && position.x < editor.gutter_width()
@@ -1755,6 +1780,16 @@ impl canvas::Program<Message> for Program<'_> {
                             canvas::Action::publish(Message::ToggleFold { line }).and_capture(),
                         );
                     }
+                }
+                // Clic nel resto del gutter (numeri/margine sinistro):
+                // attiva/disattiva il breakpoint alla riga.
+                if position.x < editor.gutter_width()
+                    && !(editor.show_fold_margin() && position.x >= editor.fold_margin_left())
+                {
+                    let (line, _) = editor.cell_at(position.x, position.y);
+                    return Some(
+                        canvas::Action::publish(Message::ToggleBreakpoint { line }).and_capture(),
+                    );
                 }
                 state.dragging = true;
                 state.rectangle = state.modifiers.alt();

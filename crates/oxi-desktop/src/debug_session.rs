@@ -37,9 +37,16 @@ pub(crate) struct DebugScope {
     pub variables: Vec<DebugVariable>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct DebugThread {
+    pub id: u64,
+    pub name: String,
+}
+
 #[derive(Debug, Clone, Default)]
 pub(crate) struct DebugSnapshot {
     pub thread_id: u64,
+    pub threads: Vec<DebugThread>,
     pub frames: Vec<DebugFrame>,
     pub scopes: Vec<DebugScope>,
 }
@@ -55,6 +62,9 @@ pub(crate) struct DebugSessionState {
     pub frames: Vec<DebugFrame>,
     pub selected_frame: Option<usize>,
     pub scopes: Vec<DebugScope>,
+    pub expanded_variables: std::collections::HashMap<u64, Vec<DebugVariable>>,
+    pub threads: Vec<DebugThread>,
+    pub selected_thread: Option<u64>,
     pub watches: Vec<(String, String)>,
     pub status: String,
 }
@@ -126,21 +136,25 @@ fn debug_program_for(path: &Path, extension: &str) -> Result<PathBuf, String> {
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
     if extension == "rs" {
-        let mut root = None;
+        let mut package = None;
         for ancestor in directory.ancestors() {
-            if ancestor.join("Cargo.toml").is_file() {
-                root = Some(ancestor.to_path_buf());
+            if ancestor.join("Cargo.toml").is_file()
+                && let Some(name) = cargo_package_name(ancestor)
+            {
+                package = Some((ancestor.to_path_buf(), name));
                 break;
             }
         }
-        let Some(root) = root else {
-            return Err("Cargo.toml non trovato per il progetto Rust".to_string());
+        let Some((package_root, name)) = package else {
+            return Err("Cargo.toml con [package] non trovato per il progetto Rust".to_string());
         };
-        let name = cargo_package_name(&root)
-            .ok_or_else(|| "nome pacchetto non trovato in Cargo.toml".to_string())?;
-        let candidates = executable_candidates(&root.join("target").join("debug"), &name);
-        if let Some(found) = candidates.into_iter().find(|candidate| candidate.is_file()) {
-            return Ok(found);
+        // In un workspace il target dir è alla radice del workspace, non
+        // necessariamente accanto al Cargo.toml del membro.
+        for ancestor in package_root.ancestors() {
+            let candidates = executable_candidates(&ancestor.join("target").join("debug"), &name);
+            if let Some(found) = candidates.into_iter().find(|candidate| candidate.is_file()) {
+                return Ok(found);
+            }
         }
         return Err(format!(
             "binario non trovato in target/debug: esegui prima Build (F7) per {name}"
@@ -166,7 +180,51 @@ fn python_has_debugpy() -> bool {
         .is_ok_and(|status| status.success())
 }
 
-fn launch_for(path: &Path) -> Result<DebugLaunch, String> {
+fn debug_config(path: &Path) -> Option<Value> {
+    let directory = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    for ancestor in directory.ancestors() {
+        let file = ancestor.join(".oxipad").join("debug.json");
+        if !file.is_file() {
+            continue;
+        }
+        let Ok(text) = fs::read_to_string(&file) else {
+            return None;
+        };
+        return serde_json::from_str::<Value>(&text).ok();
+    }
+    None
+}
+
+fn merge_launch_config(launch: &mut DebugLaunch, config: Option<&Value>) {
+    let Some(Value::Object(object)) = config else {
+        return;
+    };
+    let Some(arguments) = launch.arguments.as_object_mut() else {
+        return;
+    };
+    if let Some(Value::Object(overrides)) = object.get("launch") {
+        for (key, value) in overrides {
+            arguments.insert(key.clone(), value.clone());
+        }
+    }
+    for (key, value) in object {
+        if key == "adapter" || key == "launch" {
+            continue;
+        }
+        arguments.insert(key.clone(), value.clone());
+    }
+}
+
+fn adapter_command(command: &str) -> Option<(String, Vec<String>)> {
+    let mut parts = command.split_whitespace();
+    let program = parts.next()?.to_string();
+    Some((program, parts.map(str::to_string).collect()))
+}
+
+fn launch_for(path: &Path, config: Option<&Value>) -> Result<DebugLaunch, String> {
     let directory = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -183,20 +241,37 @@ fn launch_for(path: &Path) -> Result<DebugLaunch, String> {
             .ok()
             .and_then(|text| serde_json::from_str::<Value>(&text).ok())
             .unwrap_or_else(|| json!({"program": path_text, "cwd": directory_text}));
-        return Ok(DebugLaunch {
+        let mut launch = DebugLaunch {
             program: program.to_string(),
             args,
             cwd: directory,
             arguments,
             label: format!("DAP personalizzato ({program})"),
-        });
+        };
+        merge_launch_config(&mut launch, config);
+        return Ok(launch);
+    }
+    if let Some(adapter) = config
+        .and_then(|config| config.get("adapter"))
+        .and_then(Value::as_str)
+        && let Some((program, args)) = adapter_command(adapter)
+    {
+        let mut launch = DebugLaunch {
+            program: program.clone(),
+            args,
+            cwd: directory,
+            arguments: json!({"program": path_text, "cwd": directory_text}),
+            label: format!("DAP configurato ({program})"),
+        };
+        merge_launch_config(&mut launch, config);
+        return Ok(launch);
     }
     let extension = path
         .extension()
         .and_then(OsStr::to_str)
         .unwrap_or_default()
         .to_ascii_lowercase();
-    match extension.as_str() {
+    let mut launch = match extension.as_str() {
         "py" | "pyw" => {
             if !python_has_debugpy() {
                 return Err(
@@ -204,7 +279,7 @@ fn launch_for(path: &Path) -> Result<DebugLaunch, String> {
                         .to_string(),
                 );
             }
-            Ok(DebugLaunch {
+            DebugLaunch {
                 program: "python3".to_string(),
                 args: vec!["-m".to_string(), "debugpy.adapter".to_string()],
                 cwd: directory,
@@ -215,7 +290,7 @@ fn launch_for(path: &Path) -> Result<DebugLaunch, String> {
                     "justMyCode": true
                 }),
                 label: "debugpy (Python)".to_string(),
-            })
+            }
         }
         "go" => {
             if !find_in_path("dlv") {
@@ -224,7 +299,7 @@ fn launch_for(path: &Path) -> Result<DebugLaunch, String> {
                         .to_string(),
                 );
             }
-            Ok(DebugLaunch {
+            DebugLaunch {
                 program: "dlv".to_string(),
                 args: vec!["dap".to_string()],
                 cwd: directory,
@@ -235,14 +310,14 @@ fn launch_for(path: &Path) -> Result<DebugLaunch, String> {
                     "stopOnEntry": false
                 }),
                 label: "delve (Go)".to_string(),
-            })
+            }
         }
         "c" | "cc" | "cp" | "cpp" | "cxx" | "c++" | "h" | "hh" | "hpp" | "hxx" | "h++" | "rs" => {
             let adapter = first_adapter(&["lldb-dap", "lldb-vscode"]).ok_or_else(|| {
                 "lldb-dap non trovato: installa lldb/LLVM (pacchetto lldb)".to_string()
             })?;
             let program = debug_program_for(path, &extension)?;
-            Ok(DebugLaunch {
+            DebugLaunch {
                 program: adapter.to_string(),
                 args: Vec::new(),
                 cwd: directory,
@@ -252,15 +327,144 @@ fn launch_for(path: &Path) -> Result<DebugLaunch, String> {
                     "args": []
                 }),
                 label: format!("{adapter} ({extension})"),
-            })
+            }
         }
-        _ => Err(format!(
-            "nessun adattatore DAP configurato per .{extension}; imposta OXIPAD_DAP_COMMAND e OXIPAD_DAP_LAUNCH"
-        )),
+        _ => {
+            return Err(format!(
+                "nessun adattatore DAP configurato per .{extension}; imposta OXIPAD_DAP_COMMAND e OXIPAD_DAP_LAUNCH (o .oxipad/debug.json con adapter)"
+            ));
+        }
+    };
+    merge_launch_config(&mut launch, config);
+    Ok(launch)
+}
+
+fn breakpoints_file(root: &Path) -> PathBuf {
+    root.join(".oxipad").join("breakpoints.json")
+}
+
+/// Carica i breakpoint del progetto attivo una volta per radice.
+pub(crate) fn load_breakpoints(state: &mut State) {
+    let Some(path) = active_path(state) else {
+        return;
+    };
+    let root = project_directory(&path);
+    if state.debug_breakpoints_root.as_deref() == Some(root.as_path()) {
+        return;
+    }
+    state.debug_breakpoints_root = Some(root.clone());
+    state.debug_breakpoints.clear();
+    state.debug_breakpoint_conditions.clear();
+    state.debug_breakpoint_logs.clear();
+    let Ok(text) = fs::read_to_string(breakpoints_file(&root)) else {
+        return;
+    };
+    let Ok(Value::Object(object)) = serde_json::from_str::<Value>(&text) else {
+        return;
+    };
+    for (path_text, value) in object {
+        let path = PathBuf::from(&path_text);
+        let key = path.canonicalize().unwrap_or(path);
+        let Some(items) = value.as_array() else {
+            continue;
+        };
+        for item in items {
+            if let Some(line) = item.as_u64() {
+                state
+                    .debug_breakpoints
+                    .entry(key.clone())
+                    .or_default()
+                    .insert(line);
+            } else if let Value::Object(object) = item {
+                let Some(line) = object.get("line").and_then(Value::as_u64) else {
+                    continue;
+                };
+                state
+                    .debug_breakpoints
+                    .entry(key.clone())
+                    .or_default()
+                    .insert(line);
+                if let Some(condition) = object
+                    .get("condition")
+                    .and_then(Value::as_str)
+                    .filter(|value| !value.is_empty())
+                {
+                    state
+                        .debug_breakpoint_conditions
+                        .insert((key.clone(), line), condition.to_string());
+                }
+                if let Some(log_message) = object
+                    .get("logMessage")
+                    .and_then(Value::as_str)
+                    .filter(|value| !value.is_empty())
+                {
+                    state
+                        .debug_breakpoint_logs
+                        .insert((key.clone(), line), log_message.to_string());
+                }
+            }
+        }
     }
 }
 
+/// Salva i breakpoint del progetto in `.oxipad/breakpoints.json`.
+pub(crate) fn save_breakpoints(state: &State) {
+    let Some(root) = state
+        .debug_breakpoints_root
+        .clone()
+        .or_else(|| active_path(state).map(|path| project_directory(&path)))
+    else {
+        return;
+    };
+    let mut map = serde_json::Map::new();
+    for path in state.debug_breakpoints.keys() {
+        let payload = breakpoint_payload(state, path);
+        if !payload.is_empty() {
+            map.insert(path.display().to_string(), Value::Array(payload));
+        }
+    }
+    let file = breakpoints_file(&root);
+    if let Some(parent) = file.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    if let Ok(bytes) = serde_json::to_vec_pretty(&Value::Object(map)) {
+        let _ = crate::write_atomic(&file, &bytes);
+    }
+}
+
+fn breakpoint_payload(state: &State, path: &Path) -> Vec<Value> {
+    state
+        .debug_breakpoints
+        .get(path)
+        .map(|lines| {
+            lines
+                .iter()
+                .map(|&line| {
+                    let mut object = serde_json::Map::new();
+                    object.insert("line".to_string(), json!(line + 1));
+                    if let Some(condition) = state
+                        .debug_breakpoint_conditions
+                        .get(&(path.to_path_buf(), line))
+                        .filter(|value| !value.is_empty())
+                    {
+                        object.insert("condition".to_string(), json!(condition));
+                    }
+                    if let Some(log_message) = state
+                        .debug_breakpoint_logs
+                        .get(&(path.to_path_buf(), line))
+                        .filter(|value| !value.is_empty())
+                    {
+                        object.insert("logMessage".to_string(), json!(log_message));
+                    }
+                    Value::Object(object)
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 pub(crate) fn sync_editor_breakpoints(state: &mut State) {
+    load_breakpoints(state);
     let Some(tab) = state.active() else {
         return;
     };
@@ -280,6 +484,43 @@ pub(crate) fn sync_editor_breakpoints(state: &mut State) {
     }
 }
 
+/// Invia al server i breakpoint correnti di un file (condizioni e logpoint
+/// inclusi).
+pub(crate) fn notify_breakpoints_changed(state: &mut State, key: &Path) -> Task<Msg> {
+    let Some(session) = state.debug_session.as_ref() else {
+        return Task::none();
+    };
+    if session.terminated {
+        return Task::none();
+    }
+    let client = Arc::clone(&session.client);
+    let path_text = key.display().to_string();
+    let payload = breakpoint_payload(state, key);
+    Task::perform(
+        async move {
+            let result = tokio::task::spawn_blocking(move || {
+                let mut guard = client
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                guard
+                    .request(
+                        "setBreakpoints",
+                        json!({
+                            "source": {"path": path_text},
+                            "breakpoints": payload
+                        }),
+                        Duration::from_secs(5),
+                    )
+                    .map(|_| ())
+            })
+            .await
+            .unwrap_or_else(|error| Err(oxi_dap::DapError::Protocol(error.to_string())));
+            result.map_err(|error| error.to_string())
+        },
+        Msg::DapActionDone,
+    )
+}
+
 pub(crate) fn start(state: &mut State) -> Task<Msg> {
     if state
         .debug_session
@@ -293,9 +534,16 @@ pub(crate) fn start(state: &mut State) -> Task<Msg> {
         state.status = "Nessun documento attivo".to_string();
         return Task::none();
     };
-    let launch = match launch_for(&path) {
+    let config = debug_config(&path);
+    let launch = match launch_for(&path, config.as_ref()) {
         Ok(launch) => launch,
         Err(error) => {
+            if error.contains("binario non trovato") || error.contains("binario debug non trovato")
+            {
+                state.debug_after_build = true;
+                state.status = format!("Debug: {error} — avvio Build, poi debug");
+                return start_build_mode(state, BuildMode::Build);
+            }
             state.status = format!("Debug: {error}");
             return Task::none();
         }
@@ -320,15 +568,18 @@ pub(crate) fn start(state: &mut State) -> Task<Msg> {
         frames: Vec::new(),
         selected_frame: None,
         scopes: Vec::new(),
+        expanded_variables: std::collections::HashMap::new(),
+        threads: Vec::new(),
+        selected_thread: None,
         watches: Vec::new(),
         status: "Avvio debugger…".to_string(),
     });
     state.build_tab = 4;
     state.status = format!("Debug: avvio {}", launch.label);
-    let breakpoints: Vec<(PathBuf, Vec<u64>)> = state
+    let breakpoints: Vec<(PathBuf, Vec<Value>)> = state
         .debug_breakpoints
-        .iter()
-        .map(|(path, lines)| (path.clone(), lines.iter().copied().collect()))
+        .keys()
+        .map(|path| (path.clone(), breakpoint_payload(state, path)))
         .collect();
     let (sender, receiver) = futures::channel::mpsc::unbounded::<Msg>();
     let thread_client = Arc::clone(&client);
@@ -362,11 +613,7 @@ pub(crate) fn start(state: &mut State) -> Task<Msg> {
                 if let Err(error) = guard.send("launch", launch_arguments) {
                     Err(error)
                 } else {
-                    for (path, lines) in &breakpoints {
-                        let breakpoint_list = lines
-                            .iter()
-                            .map(|line| json!({"line": line + 1}))
-                            .collect::<Vec<_>>();
+                    for (path, breakpoint_list) in &breakpoints {
                         let _ = guard.send(
                             "setBreakpoints",
                             json!({
@@ -584,24 +831,58 @@ fn fetch_scopes(client: &Arc<Mutex<oxi_dap::DapClient>>, frame_id: u64) -> Vec<D
     scopes
 }
 
+fn fetch_variables(
+    client: &Arc<Mutex<oxi_dap::DapClient>>,
+    reference: u64,
+) -> Result<Vec<DebugVariable>, String> {
+    let mut guard = client
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    guard
+        .request(
+            "variables",
+            json!({"variablesReference": reference}),
+            Duration::from_secs(5),
+        )
+        .map(|body| parse_variables(&body))
+        .map_err(|error| error.to_string())
+}
+
 fn fetch_snapshot(
     client: &Arc<Mutex<oxi_dap::DapClient>>,
+    preferred_thread: Option<u64>,
     fallback_thread: u64,
     selected_frame: usize,
 ) -> Result<DebugSnapshot, oxi_dap::DapError> {
-    let (thread_id, frames) = {
+    let (thread_id, threads, frames) = {
         let mut guard = client
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let threads = guard
+        let threads_body = guard
             .request("threads", json!({}), Duration::from_secs(5))
             .unwrap_or(Value::Null);
-        let thread_id = threads
+        let threads: Vec<DebugThread> = threads_body
             .get("threads")
             .and_then(Value::as_array)
-            .and_then(|items| items.first())
-            .and_then(|thread| thread.get("id"))
-            .and_then(Value::as_u64)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|thread| {
+                        Some(DebugThread {
+                            id: thread.get("id")?.as_u64()?,
+                            name: thread
+                                .get("name")
+                                .and_then(Value::as_str)
+                                .unwrap_or("thread")
+                                .to_string(),
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let thread_id = preferred_thread
+            .filter(|wanted| threads.iter().any(|thread| thread.id == *wanted))
+            .or_else(|| threads.first().map(|thread| thread.id))
             .unwrap_or(fallback_thread);
         let stack = guard.request(
             "stackTrace",
@@ -613,7 +894,7 @@ fn fetch_snapshot(
             .and_then(Value::as_array)
             .map(|items| items.iter().filter_map(parse_frame).collect::<Vec<_>>())
             .unwrap_or_default();
-        (thread_id, frames)
+        (thread_id, threads, frames)
     };
     let frame = frames
         .get(selected_frame.min(frames.len().saturating_sub(1)))
@@ -623,6 +904,7 @@ fn fetch_snapshot(
         .unwrap_or_default();
     Ok(DebugSnapshot {
         thread_id,
+        threads,
         frames,
         scopes,
     })
@@ -654,11 +936,12 @@ fn request_snapshot(state: &mut State) -> Task<Msg> {
     };
     let client = Arc::clone(&session.client);
     let fallback_thread = session.stopped_thread.unwrap_or(1);
+    let preferred = session.selected_thread;
     let selected = session.selected_frame.unwrap_or(0);
     Task::perform(
         async move {
             let result = tokio::task::spawn_blocking(move || {
-                fetch_snapshot(&client, fallback_thread, selected)
+                fetch_snapshot(&client, preferred, fallback_thread, selected)
             })
             .await
             .unwrap_or_else(|error| Err(oxi_dap::DapError::Protocol(error.to_string())));
@@ -666,6 +949,61 @@ fn request_snapshot(state: &mut State) -> Task<Msg> {
         },
         Msg::DapSnapshot,
     )
+}
+
+/// Cambia thread selezionato e ricarica stack/variabili.
+pub(crate) fn select_thread(state: &mut State, thread_id: u64) -> Task<Msg> {
+    let Some(session) = state.debug_session.as_mut() else {
+        return Task::none();
+    };
+    if session.terminated || session.running {
+        return Task::none();
+    }
+    session.selected_thread = Some(thread_id);
+    session.stopped_thread = Some(thread_id);
+    session.selected_frame = Some(0);
+    session.expanded_variables.clear();
+    request_snapshot(state)
+}
+
+/// Espande o comprime una variabile strutturata (`variablesReference`).
+pub(crate) fn toggle_variable(state: &mut State, reference: u64) -> Task<Msg> {
+    let Some(session) = state.debug_session.as_mut() else {
+        return Task::none();
+    };
+    if session.expanded_variables.remove(&reference).is_some() {
+        return Task::none();
+    }
+    if session.terminated || session.running {
+        return Task::none();
+    }
+    let client = Arc::clone(&session.client);
+    Task::perform(
+        async move {
+            let result = tokio::task::spawn_blocking(move || fetch_variables(&client, reference))
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()));
+            (reference, result)
+        },
+        |(reference, result)| Msg::DapVariables(reference, result),
+    )
+}
+
+pub(crate) fn handle_variables(
+    state: &mut State,
+    reference: u64,
+    result: Result<Vec<DebugVariable>, String>,
+) {
+    if let Some(session) = state.debug_session.as_mut() {
+        match result {
+            Ok(children) => {
+                session.expanded_variables.insert(reference, children);
+            }
+            Err(error) => {
+                append_output(session, &format!("✗ variabili: {error}\n"));
+            }
+        }
+    }
 }
 
 fn append_output(session: &mut DebugSessionState, text: &str) {
@@ -711,6 +1049,9 @@ pub(crate) fn handle_event(state: &mut State, message: Value) -> Task<Msg> {
                     if let Some(session) = state.debug_session.as_mut() {
                         session.running = false;
                         session.stopped_thread = thread;
+                        if let Some(thread) = thread {
+                            session.selected_thread = Some(thread);
+                        }
                         session.selected_frame = Some(0);
                         session.status = format!("Fermo: {reason}");
                         state.status = format!("Debug: fermo ({reason})");
@@ -790,6 +1131,9 @@ pub(crate) fn handle_snapshot(state: &mut State, result: Result<DebugSnapshot, S
         Ok(snapshot) => {
             if let Some(session) = state.debug_session.as_mut() {
                 session.stopped_thread = Some(snapshot.thread_id);
+                session.selected_thread = Some(snapshot.thread_id);
+                session.threads = snapshot.threads;
+                session.expanded_variables.clear();
                 session.frames = snapshot.frames;
                 if session
                     .selected_frame
@@ -910,6 +1254,83 @@ pub(crate) fn handle_watch_done(
     state.status = format!("Watch: {expression} = {value}");
 }
 
+/// Valuta un'espressione nella console REPL del debugger (`context: repl`).
+pub(crate) fn evaluate_repl(state: &mut State) -> Task<Msg> {
+    let expression = state.debug_repl.trim().to_string();
+    if expression.is_empty() {
+        return Task::none();
+    }
+    let Some(session) = state.debug_session.as_ref() else {
+        state.status = "Nessun debug in esecuzione".to_string();
+        return Task::none();
+    };
+    if session.terminated {
+        state.status = "Debug terminato".to_string();
+        return Task::none();
+    }
+    let frame_id = if session.running {
+        None
+    } else {
+        session
+            .frames
+            .get(session.selected_frame.unwrap_or(0))
+            .or_else(|| session.frames.first())
+            .map(|frame| frame.id)
+    };
+    let client = Arc::clone(&session.client);
+    let expression_for_request = expression.clone();
+    state.debug_repl.clear();
+    Task::perform(
+        async move {
+            let result = tokio::task::spawn_blocking(move || {
+                let mut guard = client
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let mut arguments = json!({
+                    "expression": expression_for_request,
+                    "context": "repl"
+                });
+                if let Some(frame_id) = frame_id {
+                    arguments["frameId"] = json!(frame_id);
+                }
+                guard
+                    .request("evaluate", arguments, Duration::from_secs(5))
+                    .map(|body| {
+                        body.get("result")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string()
+                    })
+                    .map_err(|error| error.to_string())
+            })
+            .await
+            .unwrap_or_else(|error| Err(error.to_string()));
+            (expression, result)
+        },
+        |(expression, result)| Msg::DapReplDone(expression, result),
+    )
+}
+
+pub(crate) fn handle_repl_done(
+    state: &mut State,
+    expression: String,
+    result: Result<String, String>,
+) {
+    let Some(session) = state.debug_session.as_mut() else {
+        return;
+    };
+    append_output(session, &format!("> {expression}\n"));
+    match result {
+        Ok(value) => {
+            let value = value.trim();
+            if !value.is_empty() {
+                append_output(session, &format!("{value}\n"));
+            }
+        }
+        Err(error) => append_output(session, &format!("✗ {error}\n")),
+    }
+}
+
 pub(crate) fn handle_action_done(state: &mut State, result: Result<(), String>) {
     if let Err(error) = result {
         state.status = format!("Debug: {error}");
@@ -920,18 +1341,31 @@ pub(crate) fn handle_action_done(state: &mut State, result: Result<(), String>) 
 }
 
 pub(crate) fn toggle_breakpoint(state: &mut State) -> Task<Msg> {
+    let Some(line) = state
+        .active_editor()
+        .map(|editor| editor.cursor_position().0)
+    else {
+        state.status = "Nessun documento attivo".to_string();
+        return Task::none();
+    };
+    toggle_breakpoint_at(state, line)
+}
+
+/// Attiva/disattiva il breakpoint alla riga indicata (0-based), usato dal
+/// clic nel gutter e dalla scorciatoia sul cursore.
+pub(crate) fn toggle_breakpoint_at(state: &mut State, line: u64) -> Task<Msg> {
+    load_breakpoints(state);
     let Some(path) = active_path(state) else {
         state.status = "Nessun documento attivo".to_string();
         return Task::none();
     };
-    let Some(editor) = state.active_editor() else {
-        state.status = "Nessun documento attivo".to_string();
-        return Task::none();
-    };
-    let line = editor.cursor_position().0;
     let key = path.canonicalize().unwrap_or(path);
     let lines = state.debug_breakpoints.entry(key.clone()).or_default();
     let added = if lines.remove(&line) {
+        state
+            .debug_breakpoint_conditions
+            .remove(&(key.clone(), line));
+        state.debug_breakpoint_logs.remove(&(key.clone(), line));
         false
     } else {
         lines.insert(line);
@@ -942,48 +1376,124 @@ pub(crate) fn toggle_breakpoint(state: &mut State) -> Task<Msg> {
         if added { "aggiunto" } else { "rimosso" },
         line + 1
     );
+    save_breakpoints(state);
     sync_editor_breakpoints(state);
-    if let Some(session) = state.debug_session.as_ref()
-        && !session.terminated
-    {
-        let client = Arc::clone(&session.client);
-        let path_text = key.display().to_string();
-        let breakpoint_list: Vec<Value> = state
-            .debug_breakpoints
-            .get(&key)
-            .map(|set| set.iter().map(|line| json!({"line": line + 1})).collect())
-            .unwrap_or_default();
-        return Task::perform(
-            async move {
-                let result = tokio::task::spawn_blocking(move || {
-                    let mut guard = client
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    guard
-                        .request(
-                            "setBreakpoints",
-                            json!({
-                                "source": {"path": path_text},
-                                "breakpoints": breakpoint_list
-                            }),
-                            Duration::from_secs(5),
-                        )
-                        .map(|_| ())
-                })
-                .await
-                .unwrap_or_else(|error| Err(oxi_dap::DapError::Protocol(error.to_string())));
-                result.map_err(|error| error.to_string())
+    notify_breakpoints_changed(state, &key)
+}
+
+/// Apre il prompt per condizione o logpoint sul breakpoint della riga del
+/// cursore (lo crea se manca).
+pub(crate) fn edit_breakpoint_condition(state: &mut State, log_message: bool) -> Task<Msg> {
+    load_breakpoints(state);
+    let Some(path) = active_path(state) else {
+        state.status = "Nessun documento attivo".to_string();
+        return Task::none();
+    };
+    let Some(line) = state
+        .active_editor()
+        .map(|editor| editor.cursor_position().0)
+    else {
+        return Task::none();
+    };
+    let key = path.canonicalize().unwrap_or(path);
+    state
+        .debug_breakpoints
+        .entry(key.clone())
+        .or_default()
+        .insert(line);
+    let value = if log_message {
+        state
+            .debug_breakpoint_logs
+            .get(&(key.clone(), line))
+            .cloned()
+            .unwrap_or_default()
+    } else {
+        state
+            .debug_breakpoint_conditions
+            .get(&(key.clone(), line))
+            .cloned()
+            .unwrap_or_default()
+    };
+    state.debug_breakpoint_prompt = Some((key, line));
+    state.prompt = Some(Prompt {
+        title: if log_message {
+            "Messaggio logpoint".to_string()
+        } else {
+            "Condizione breakpoint".to_string()
+        },
+        hint: if log_message {
+            format!(
+                "Testo registrato quando si raggiunge la riga {} (vuoto = rimuovi)",
+                line + 1
+            )
+        } else {
+            format!(
+                "Espressione booleana per la riga {} (vuoto = rimuovi)",
+                line + 1
+            )
+        },
+        value,
+        kind: if log_message {
+            PromptKind::DebugBreakpointLog
+        } else {
+            PromptKind::DebugBreakpointCondition
+        },
+    });
+    state.set_editor_keyboard(false);
+    operation::focus(PROMPT_INPUT)
+}
+
+/// Applica il valore del prompt a condizione o logpoint e aggiorna il server.
+pub(crate) fn apply_breakpoint_prompt(
+    state: &mut State,
+    value: &str,
+    log_message: bool,
+) -> Task<Msg> {
+    let Some((key, line)) = state.debug_breakpoint_prompt.take() else {
+        return Task::none();
+    };
+    let value = value.trim().to_string();
+    let map = if log_message {
+        &mut state.debug_breakpoint_logs
+    } else {
+        &mut state.debug_breakpoint_conditions
+    };
+    if value.is_empty() {
+        map.remove(&(key.clone(), line));
+        state.status = format!(
+            "{} rimossa alla riga {}",
+            if log_message {
+                "Logpoint"
+            } else {
+                "Condizione"
             },
-            Msg::DapActionDone,
+            line + 1
+        );
+    } else {
+        map.insert((key.clone(), line), value);
+        state.status = format!(
+            "{} impostata alla riga {}",
+            if log_message {
+                "Logpoint"
+            } else {
+                "Condizione"
+            },
+            line + 1
         );
     }
-    Task::none()
+    save_breakpoints(state);
+    sync_editor_breakpoints(state);
+    notify_breakpoints_changed(state, &key)
 }
 
 pub(crate) fn clear_breakpoints(state: &mut State) -> Task<Msg> {
+    load_breakpoints(state);
     let cleared: Vec<PathBuf> = state.debug_breakpoints.keys().cloned().collect();
     state.debug_breakpoints.clear();
+    state.debug_breakpoint_conditions.clear();
+    state.debug_breakpoint_logs.clear();
     state.status = format!("Breakpoint rimossi ({})", cleared.len());
+    save_breakpoints(state);
     sync_editor_breakpoints(state);
     if let Some(session) = state.debug_session.as_ref()
         && !session.terminated
@@ -1053,7 +1563,7 @@ mod tests {
     #[test]
     fn launch_selection_explains_missing_support() {
         // Un'estensione senza adattatore non deve tentare di avviare nulla.
-        let error = launch_for(Path::new("/tmp/documento.tex")).unwrap_err();
+        let error = launch_for(Path::new("/tmp/documento.tex"), None).unwrap_err();
         assert!(error.contains("nessun adattatore DAP"));
     }
 }

@@ -3756,6 +3756,18 @@ fn check(
             }
             return Ok(format!("azioni rapide: {}", state.status));
         }
+        Action::LspCallHierarchy => {
+            ensure!(
+                !state.lsp_running
+                    && state.status.starts_with("LSP:")
+                    && !state.status.contains("rror")
+                    && !state.status.contains("timeout"),
+                "status={:?}",
+                state.status
+            );
+            state.popup_menu = None;
+            return Ok(state.status.clone());
+        }
         Action::LspReferences => {
             ensure!(!state.lsp_running, "LSP ancora in corso");
             // Dichiarazione + uso: atteso il popup con le occorrenze in
@@ -3968,6 +3980,23 @@ fn check(
                 state.status
             );
         }
+        Action::DebugConditionalBreakpoint | Action::DebugLogpoint => {
+            let prompt = state
+                .prompt
+                .clone()
+                .ok_or("nessun prompt per breakpoint condizionale/logpoint")?;
+            ensure!(
+                matches!(
+                    prompt.kind,
+                    PromptKind::DebugBreakpointCondition | PromptKind::DebugBreakpointLog
+                ),
+                "prompt sbagliato: {:?}",
+                prompt.kind
+            );
+            state.prompt = None;
+            state.debug_breakpoint_prompt = None;
+            state.set_editor_keyboard(true);
+        }
     }
     Ok(String::new())
 }
@@ -3997,6 +4026,7 @@ fn missing_tool(action: &Action) -> Option<&'static str> {
         | Action::LspHover
         | Action::LspDefinition
         | Action::LspReferences
+        | Action::LspCallHierarchy
         | Action::LspCodeActions
         | Action::LspRename
         | Action::LspFormat => &["texlab"],

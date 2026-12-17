@@ -1682,6 +1682,16 @@ impl State {
         local_history::snapshot(self, &path, &bytes);
         chktex_after_save(self, &path);
         lsp_after_save(self, &path);
+        if !self.fmt_saved_on_save
+            && self.settings.lsp_format_on_save()
+            && active_path(self).is_some_and(|active| same_file_path(&active, &path))
+            && lsp_auto_enabled_for(self, &path)
+            && lsp_server_for(self, &path).is_some()
+            && !self.lsp_running
+        {
+            let task = start_lsp_format(self);
+            self.background.push(task);
+        }
         user_languages::after_save(self, &path);
         true
     }

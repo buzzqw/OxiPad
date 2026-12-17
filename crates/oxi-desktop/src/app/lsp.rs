@@ -15,9 +15,47 @@ async fn lsp_blocking<T: Send + 'static>(
         .unwrap_or_else(|error| Err(error.to_string()))
 }
 
+/// Comando LSP configurato per il linguaggio del file, se presente.
+pub(crate) fn lsp_command_override(state: &State, path: &Path) -> Option<String> {
+    let extension = path.extension()?.to_str()?.to_ascii_lowercase();
+    state.settings.lsp_command_override(&extension)
+}
+
+/// Server LSP per il file, tenendo conto degli override per linguaggio.
+pub(crate) fn lsp_server_for(state: &State, path: &Path) -> Option<LspServer> {
+    LspServer::for_path_with_command(path, lsp_command_override(state, path).as_deref())
+}
+
+/// Vero se il programma del server è eseguibile (PATH o percorso assoluto).
+pub(crate) fn server_installed(program: &str) -> bool {
+    if program.contains('/') || program.contains('\\') {
+        return Path::new(program).is_file();
+    }
+    std::env::var_os("PATH")
+        .is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join(program).is_file()))
+}
+
+/// LSP attivo automaticamente per il file: la preferenza esplicita vince;
+/// con il default (nessuna scelta salvata) si attiva solo se il server è
+/// installato, così l'editor non genera errori su macchine senza server.
+pub(crate) fn lsp_auto_enabled_for(state: &State, path: &Path) -> bool {
+    if !state.settings.autocomplete_enabled() || !state.settings.autocomplete_lsp() {
+        return false;
+    }
+    if state.settings.autocomplete_lsp_explicit() {
+        return true;
+    }
+    lsp_server_for(state, path).is_some_and(|server| server_installed(&server.program))
+}
+
+/// Come [`lsp_auto_enabled_for`] per il documento attivo.
+pub(crate) fn lsp_auto_enabled(state: &State) -> bool {
+    active_path(state).is_some_and(|path| lsp_auto_enabled_for(state, &path))
+}
+
 pub(crate) fn lsp_context(state: &State) -> Option<(LspServer, PathBuf, String, u64, u64)> {
     let path = active_path(state)?;
-    let server = LspServer::for_path(&path)?;
+    let server = lsp_server_for(state, &path)?;
     let editor = state.active().and_then(|tab| state.documents.get(&tab))?;
     let (line, column) = editor.lsp_position();
     Some((server, path, editor.text().to_string(), line, column))
@@ -41,6 +79,9 @@ pub(crate) fn start_lsp_completion(state: &mut State, explicit: bool) -> Task<Ms
         }
         return Task::none();
     };
+    if !explicit && !lsp_auto_enabled_for(state, &path) {
+        return Task::none();
+    }
     state.lsp_running = true;
     if explicit {
         state.status = format!("LSP: completion con {}", server.program);
@@ -196,6 +237,64 @@ pub(crate) fn start_lsp_references(state: &mut State) -> Task<Msg> {
     )
 }
 
+/// Gerarchia di chiamate della funzione sotto il cursore: raccoglie
+/// chiamate entranti e uscenti per il popup di navigazione.
+pub(crate) fn start_lsp_call_hierarchy(state: &mut State) -> Task<Msg> {
+    if state.lsp_running {
+        state.status = "LSP già in corso".to_string();
+        return Task::none();
+    }
+    let Some((server, path, text, line, column)) = lsp_context(state) else {
+        state.status = "Nessun server LSP per il documento".to_string();
+        return Task::none();
+    };
+    state.lsp_running = true;
+    state.status = format!("LSP: gerarchia chiamate con {}", server.program);
+    Task::perform(
+        async move {
+            lsp_blocking(move || {
+                let items = oxi_lsp::prepare_call_hierarchy(
+                    &server,
+                    &path,
+                    &text,
+                    line,
+                    column,
+                    Duration::from_secs(6),
+                )
+                .map_err(|error| error.to_string())?;
+                let mut calls = Vec::new();
+                for item in items.iter().take(5) {
+                    if let Ok(incoming) = oxi_lsp::incoming_calls(
+                        &server,
+                        &path,
+                        &text,
+                        &item.item,
+                        Duration::from_secs(6),
+                    ) {
+                        for (name, location) in incoming {
+                            calls.push((format!("← {name}"), location));
+                        }
+                    }
+                    if let Ok(outgoing) = oxi_lsp::outgoing_calls(
+                        &server,
+                        &path,
+                        &text,
+                        &item.item,
+                        Duration::from_secs(6),
+                    ) {
+                        for (name, location) in outgoing {
+                            calls.push((format!("→ {name}"), location));
+                        }
+                    }
+                }
+                Ok(calls)
+            })
+            .await
+        },
+        Msg::LspCallHierarchyDone,
+    )
+}
+
 pub(crate) fn start_lsp_format(state: &mut State) -> Task<Msg> {
     if state.lsp_running {
         state.status = "LSP già in corso".to_string();
@@ -321,7 +420,7 @@ pub(crate) fn start_lsp_semantic(state: &State, tab: TabId, revision: u64) -> Op
         .find(|entry| entry.id == tab)?
         .path
         .clone()?;
-    let server = LspServer::for_path(&path)?;
+    let server = lsp_server_for(state, &path)?;
     let editor = state.documents.get(&tab)?;
     if editor.revision() != revision || editor.len_bytes() > 64 * 1024 * 1024 {
         return None;
@@ -359,12 +458,13 @@ pub(crate) fn request_semantic_active(state: &mut State) -> Task<Msg> {
     else {
         return Task::none();
     };
-    let eligible = state.settings.autocomplete_lsp()
+    let eligible = lsp_auto_enabled_for(state, &path)
+        && state.settings.lsp_semantic_tokens()
         && state
             .documents
             .get(&tab)
             .is_some_and(|editor| matches!(editor.highlight_mode(), HighlightMode::Code(_)))
-        && LspServer::for_path(&path).is_some();
+        && lsp_server_for(state, &path).is_some();
     if !eligible {
         if let Some(editor) = state.documents.get_mut(&tab)
             && !editor.semantic_tokens().is_empty()
@@ -399,6 +499,152 @@ pub(crate) fn request_semantic_active(state: &mut State) -> Task<Msg> {
     }
 }
 
+/// Tipo locale di un `CompletionItem` LSP (per icone/ordinamento nel popup).
+pub(crate) fn lsp_completion_kind(kind: Option<u64>) -> &'static str {
+    match kind {
+        Some(2) | Some(4) => "method",
+        Some(3) => "function",
+        Some(5) | Some(10) => "field",
+        Some(6) | Some(12) | Some(21) => "variable",
+        Some(7) | Some(8) | Some(22) => "class",
+        Some(9) => "module",
+        Some(13) => "enum",
+        Some(14) => "keyword",
+        Some(15) => "snippet",
+        Some(23) => "event",
+        Some(25) => "type",
+        _ => "lsp",
+    }
+}
+
+/// Applica all'editor della scheda gli inlay hint in cache, raggruppati per
+/// riga come annotazione a fine riga.
+pub(crate) fn apply_inlay_hints(state: &mut State, tab: TabId) {
+    let revision = state.documents.get(&tab).map(Editor::revision);
+    let hints = state
+        .lsp_inlay_cache
+        .get(&tab)
+        .filter(|(cached, _)| Some(*cached) == revision)
+        .map(|(_, hints)| hints.clone());
+    let mut per_line: std::collections::BTreeMap<u64, Vec<(u64, String)>> =
+        std::collections::BTreeMap::new();
+    for hint in hints.unwrap_or_default() {
+        per_line
+            .entry(hint.line)
+            .or_default()
+            .push((hint.column, hint.text));
+    }
+    let rows: Vec<(u64, String)> = per_line
+        .into_iter()
+        .map(|(line, mut items)| {
+            items.sort_by_key(|(column, _)| *column);
+            let joined = items
+                .into_iter()
+                .map(|(_, text)| text)
+                .collect::<Vec<_>>()
+                .join(" ");
+            let mut text: String = joined.chars().take(90).collect();
+            if joined.chars().count() > 90 {
+                text.push('…');
+            }
+            (line, text)
+        })
+        .collect();
+    if let Some(editor) = state.documents.get_mut(&tab)
+        && editor.inlay_hints() != rows.as_slice()
+    {
+        editor.set_inlay_hints(rows);
+    }
+}
+
+/// Richiesta asincrona degli inlay hint per una scheda di codice.
+pub(crate) fn start_lsp_inlay(state: &State, tab: TabId, revision: u64) -> Option<Task<Msg>> {
+    let path = state
+        .model
+        .snapshot()
+        .tabs
+        .iter()
+        .find(|entry| entry.id == tab)?
+        .path
+        .clone()?;
+    let server = lsp_server_for(state, &path)?;
+    let editor = state.documents.get(&tab)?;
+    if editor.revision() != revision || editor.len_bytes() > 64 * 1024 * 1024 {
+        return None;
+    }
+    let text = editor.text().to_string();
+    Some(Task::perform(
+        async move {
+            let result = lsp_blocking(move || {
+                oxi_lsp::inlay_hints(&server, &path, &text, Duration::from_secs(6))
+                    .map_err(|error| error.to_string())
+            })
+            .await;
+            (tab, revision, result)
+        },
+        |(tab, revision, result)| Msg::LspInlayDone(tab, revision, result),
+    ))
+}
+
+/// Applica la cache inlay della scheda attiva o richiede gli hint al server.
+pub(crate) fn request_inlay_active(state: &mut State) -> Task<Msg> {
+    let Some(tab) = state.active() else {
+        return Task::none();
+    };
+    let Some(revision) = state.documents.get(&tab).map(Editor::revision) else {
+        return Task::none();
+    };
+    let Some(path) = state
+        .model
+        .snapshot()
+        .tabs
+        .iter()
+        .find(|entry| entry.id == tab)
+        .and_then(|entry| entry.path.clone())
+    else {
+        return Task::none();
+    };
+    let eligible = lsp_auto_enabled_for(state, &path)
+        && state.settings.lsp_inlay_hints()
+        && state
+            .documents
+            .get(&tab)
+            .is_some_and(|editor| matches!(editor.highlight_mode(), HighlightMode::Code(_)))
+        && lsp_server_for(state, &path).is_some();
+    if !eligible {
+        if let Some(editor) = state.documents.get_mut(&tab)
+            && !editor.inlay_hints().is_empty()
+        {
+            editor.set_inlay_hints(Vec::new());
+        }
+        return Task::none();
+    }
+    if state
+        .lsp_inlay_cache
+        .get(&tab)
+        .is_some_and(|(cached, _)| *cached == revision)
+    {
+        apply_inlay_hints(state, tab);
+        return Task::none();
+    }
+    if state.lsp_inlay_pending.get(&tab) == Some(&revision) {
+        return Task::none();
+    }
+    if let Some(editor) = state.documents.get_mut(&tab)
+        && !editor.inlay_hints().is_empty()
+    {
+        editor.set_inlay_hints(Vec::new());
+    }
+    state.lsp_inlay_pending.insert(tab, revision);
+    match start_lsp_inlay(state, tab, revision) {
+        Some(task) => task,
+        None => {
+            state.lsp_inlay_pending.remove(&tab);
+            Task::none()
+        }
+    }
+}
+
 /// Caratteri che aprono il completamento LSP nei file di codice: accesso a
 /// membri/campi (`.`, `->`, `::`), percorsi (`/`) e stringhe (virgolette).
 pub(crate) fn lsp_completion_trigger(text: &str) -> bool {
@@ -424,20 +670,24 @@ pub(crate) fn update_lsp_hover(state: &mut State, line: u64, column: u64) -> Tas
         state.lsp_hover_cell = None;
         return Task::none();
     };
-    let can_hover = state
-        .documents
-        .get(&tab)
-        .is_some_and(|editor| matches!(editor.highlight_mode(), HighlightMode::Code(_)))
-        && state.settings.autocomplete_lsp()
-        && !state.lsp_running;
-    let has_server = state
+    let path = state
         .model
         .snapshot()
         .tabs
         .iter()
         .find(|entry| entry.id == tab)
-        .and_then(|entry| entry.path.as_deref())
-        .and_then(LspServer::for_path)
+        .and_then(|entry| entry.path.clone());
+    let can_hover = state
+        .documents
+        .get(&tab)
+        .is_some_and(|editor| matches!(editor.highlight_mode(), HighlightMode::Code(_)))
+        && path
+            .as_deref()
+            .is_some_and(|path| lsp_auto_enabled_for(state, path))
+        && !state.lsp_running;
+    let has_server = path
+        .as_deref()
+        .and_then(|path| lsp_server_for(state, path))
         .is_some();
     if !can_hover || !has_server {
         state.lsp_hover_cell = None;
@@ -476,7 +726,7 @@ pub(crate) fn start_lsp_hover_auto(state: &State, generation: u64) -> Task<Msg> 
     else {
         return Task::none();
     };
-    let Some(server) = LspServer::for_path(&path) else {
+    let Some(server) = lsp_server_for(state, &path) else {
         return Task::none();
     };
     let text = editor.text().to_string();
@@ -528,12 +778,15 @@ pub(crate) fn format_signature_help(help: &oxi_lsp::SignatureHelp) -> String {
 /// Signature help alla posizione del cursore, richiesta mentre si digita
 /// `(` o `,` nei file di codice (con LSP attivo).
 pub(crate) fn start_lsp_signature(state: &mut State) -> Task<Msg> {
-    if state.lsp_running || !state.settings.autocomplete_lsp() {
+    if state.lsp_running {
         return Task::none();
     }
     let Some((server, path, text, line, column)) = lsp_context(state) else {
         return Task::none();
     };
+    if !lsp_auto_enabled_for(state, &path) {
+        return Task::none();
+    }
     state.lsp_running = true;
     Task::perform(
         async move {
@@ -559,7 +812,7 @@ pub(crate) fn start_lsp_outline(state: &State, tab: TabId, revision: u64) -> Opt
         .find(|entry| entry.id == tab)?
         .path
         .clone()?;
-    let server = LspServer::for_path(&path)?;
+    let server = lsp_server_for(state, &path)?;
     let editor = state.documents.get(&tab)?;
     if editor.revision() != revision || editor.len_bytes() > 64 * 1024 * 1024 {
         return None;
@@ -599,7 +852,7 @@ pub(crate) fn start_lsp_command(
     Task::perform(
         async move {
             lsp_blocking(move || {
-                oxi_lsp::execute_command(
+                oxi_lsp::execute_command_workspace(
                     &server,
                     &path,
                     &text,
@@ -613,6 +866,117 @@ pub(crate) fn start_lsp_command(
         },
         move |result| Msg::LspCommandDone(title, result),
     )
+}
+
+/// Applica le operazioni su file di un `WorkspaceEdit` (create/rename/delete)
+/// confinate al progetto del documento attivo. Restituisce quante ne sono
+/// state applicate.
+pub(crate) fn apply_workspace_resources(
+    state: &mut State,
+    resources: &[oxi_lsp::ResourceOperation],
+) -> usize {
+    let mut applied = 0usize;
+    for resource in resources {
+        match resource {
+            oxi_lsp::ResourceOperation::Create { path, overwrite } => {
+                if !lsp_path_allowed(state, path) {
+                    continue;
+                }
+                if path.exists() && !overwrite {
+                    continue;
+                }
+                if let Some(parent) = path.parent() {
+                    let _ = fs::create_dir_all(parent);
+                }
+                if fs::write(path, b"").is_ok() {
+                    applied += 1;
+                }
+            }
+            oxi_lsp::ResourceOperation::Delete {
+                path,
+                recursive,
+                ignore_if_not_exists,
+            } => {
+                if !lsp_path_allowed(state, path) {
+                    continue;
+                }
+                if !path.exists() {
+                    if *ignore_if_not_exists {
+                        applied += 1;
+                    }
+                    continue;
+                }
+                let result = if path.is_dir() {
+                    if *recursive {
+                        fs::remove_dir_all(path)
+                    } else {
+                        fs::remove_dir(path)
+                    }
+                } else {
+                    fs::remove_file(path)
+                };
+                if result.is_ok() {
+                    if let Some(tab) = state
+                        .model
+                        .snapshot()
+                        .tabs
+                        .iter()
+                        .find(|entry| {
+                            entry
+                                .path
+                                .as_deref()
+                                .is_some_and(|open| same_file_path(open, path))
+                        })
+                        .map(|entry| entry.id)
+                    {
+                        let _ = state.model.apply(Command::CloseTab {
+                            tab,
+                            unsaved: UnsavedPolicy::Discard,
+                        });
+                    }
+                    applied += 1;
+                }
+            }
+            oxi_lsp::ResourceOperation::Rename {
+                old_path,
+                new_path,
+                overwrite,
+            } => {
+                if !lsp_path_allowed(state, old_path) || !lsp_path_allowed(state, new_path) {
+                    continue;
+                }
+                if new_path.exists() && !*overwrite {
+                    continue;
+                }
+                if let Some(parent) = new_path.parent() {
+                    let _ = fs::create_dir_all(parent);
+                }
+                if fs::rename(old_path, new_path).is_err() {
+                    continue;
+                }
+                if let Some(tab) = state
+                    .model
+                    .snapshot()
+                    .tabs
+                    .iter()
+                    .find(|entry| {
+                        entry
+                            .path
+                            .as_deref()
+                            .is_some_and(|open| same_file_path(open, old_path))
+                    })
+                    .map(|entry| entry.id)
+                {
+                    state.model.apply(Command::SetPath {
+                        tab,
+                        path: new_path.clone(),
+                    });
+                }
+                applied += 1;
+            }
+        }
+    }
+    applied
 }
 
 /// Confronta percorsi anche quando uno è relativo o passa da un symlink: il
@@ -1078,10 +1442,22 @@ fn spell_task_with(state: &mut State, announce: bool) -> Task<Msg> {
 /// Suggerimento installazione quando il server LSP non si avvia.
 pub(crate) fn lsp_error_hint(error: &str) -> String {
     if error.contains("No such file") || error.contains("os error 2") {
-        format!(
-            "{error} — installa il server LSP per questo linguaggio \
-             o imposta la variabile OXIPAD_LSP_COMMAND"
-        )
+        let hint = if error.contains("clangd") {
+            "installa clangd (apt install clangd / pacman -S clang)"
+        } else if error.contains("rust-analyzer") {
+            "installa rust-analyzer (rustup component add rust-analyzer)"
+        } else if error.contains("gopls") {
+            "installa gopls (go install golang.org/x/tools/gopls@latest)"
+        } else if error.contains("typescript-language-server") {
+            "installa typescript-language-server (npm i -g typescript-language-server)"
+        } else if error.contains("pylsp") {
+            "installa pylsp (pip install python-lsp-server)"
+        } else if error.contains("texlab") {
+            "installa texlab (github.com/latex-lsp/texlab)"
+        } else {
+            "installa il server LSP per questo linguaggio o imposta OXIPAD_LSP_COMMAND"
+        };
+        format!("{error} — {hint}")
     } else {
         error.to_string()
     }
@@ -1094,10 +1470,10 @@ pub(crate) fn start_lsp(state: &mut State) -> Task<Msg> {
 /// Diagnostica LSP automatica dopo il salvataggio, quando Autocomplete → LSP
 /// è attivo: aggiorna l'elenco errori senza aprire il pannello.
 pub(crate) fn lsp_after_save(state: &mut State, path: &Path) {
-    if !state.settings.autocomplete_lsp() || state.lsp_running {
+    if !state.settings.lsp_diagnostics_on_save() || state.lsp_running {
         return;
     }
-    if LspServer::for_path(path).is_none() {
+    if !lsp_auto_enabled_for(state, path) || lsp_server_for(state, path).is_none() {
         return;
     }
     if !active_path(state).is_some_and(|active| same_file_path(&active, path)) {
@@ -1120,7 +1496,7 @@ fn start_lsp_mode(state: &mut State, announce: bool) -> Task<Msg> {
         }
         return Task::none();
     };
-    let Some(server) = LspServer::for_path(&path) else {
+    let Some(server) = lsp_server_for(state, &path) else {
         if announce {
             state.status = format!("Nessun server LSP per {}", path.display());
         }

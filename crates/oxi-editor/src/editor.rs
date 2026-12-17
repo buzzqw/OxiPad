@@ -547,6 +547,9 @@ pub enum Message {
     ScrollToRow(u64),
     /// Trascinamento della barra orizzontale: prima colonna visibile.
     ScrollToColumn(u64),
+    /// Clic nel gutter fuori dal margine di piegatura: attiva/disattiva il
+    /// breakpoint alla riga `line` (0-based). Gestito dal desktop.
+    ToggleBreakpoint { line: u64 },
 }
 
 /// Metriche di resa a griglia monospace, in pixel.
@@ -767,6 +770,8 @@ pub struct Editor {
     /// Token semantici LSP (offset byte assoluti) che sovrascrivono i colori
     /// del lexer nelle righe visibili.
     semantic_tokens: Vec<(u64, u64, HighlightClass)>,
+    /// Inlay hints LSP mostrati come annotazione a fine riga (riga 0-based).
+    inlay_hints: Vec<(u64, String)>,
     keyboard_enabled: bool,
     focus_request: u64,
     vim_enabled: bool,
@@ -948,6 +953,7 @@ impl Editor {
             bookmarks: std::collections::BTreeSet::new(),
             breakpoints: std::collections::BTreeSet::new(),
             semantic_tokens: Vec::new(),
+            inlay_hints: Vec::new(),
             keyboard_enabled: true,
             focus_request: 0,
             vim_enabled: false,
@@ -1195,6 +1201,7 @@ impl Editor {
         self.bookmarks.hash(&mut hasher);
         self.breakpoints.hash(&mut hasher);
         self.semantic_tokens.hash(&mut hasher);
+        self.inlay_hints.hash(&mut hasher);
         #[cfg(feature = "highlight")]
         if let Ok(highlighter) = self.highlighter.try_borrow() {
             std::mem::discriminant(&highlighter.mode()).hash(&mut hasher);
@@ -1686,6 +1693,25 @@ impl Editor {
     #[must_use]
     pub fn semantic_tokens(&self) -> &[(u64, u64, HighlightClass)] {
         &self.semantic_tokens
+    }
+
+    /// Sostituisce gli inlay hint a fine riga `(riga 0-based, testo)`.
+    pub fn set_inlay_hints(&mut self, hints: Vec<(u64, String)>) {
+        self.inlay_hints = hints;
+    }
+
+    #[must_use]
+    pub fn inlay_hints(&self) -> &[(u64, String)] {
+        &self.inlay_hints
+    }
+
+    /// Testo dell'inlay hint per la riga, se presente.
+    #[must_use]
+    pub fn inlay_hint(&self, line: u64) -> Option<&str> {
+        self.inlay_hints
+            .iter()
+            .find(|(hint_line, _)| *hint_line == line)
+            .map(|(_, text)| text.as_str())
     }
 
     /// Autore per riga (0-based) del blame git.
@@ -3187,7 +3213,10 @@ impl Editor {
             self.rectangle = None;
         }
         match message {
-            Message::ContextMenu { .. } | Message::Hover { .. } | Message::MouseUp => false,
+            Message::ContextMenu { .. }
+            | Message::Hover { .. }
+            | Message::MouseUp
+            | Message::ToggleBreakpoint { .. } => false,
             Message::MiddleClick { line, column } => {
                 let at = self.byte_at_column(self.clamp_line(line), column as usize);
                 self.goal_column = None;

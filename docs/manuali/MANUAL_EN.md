@@ -780,7 +780,7 @@ Runs the command associated with the current file type and shows output in the "
 
 #### Build Profiles and Variables
 
-Build profiles are configured from **Build → Build Profiles** (`F8`). 16 built-in profiles are provided (Python, Python uv, C (gcc), C++ (g++), LaTeX pdflatex/xelatex/lualatex/tectonic/arara, Make, Bash, JavaScript (node), TypeScript (tsx), TypeScript (tsc), Rust (cargo), Go) and you can create unlimited custom profiles. Project-specific profiles are loaded from `.notepadpq-build.json` in the project directory. Each profile associates a file extension with one or more commands (Compile, Run, Build). Code builds run from the detected project root (nearest ancestor with `Cargo.toml`, `go.mod`, `package.json`, `tsconfig.json`, `CMakeLists.txt`, `Makefile`, `pyproject.toml` or `.git`), while `${DIR}` remains the directory of the file. Compiler diagnostics with `file:line:column` (C/C++, Go, Rust, TypeScript, JavaScript, Make) capture the column too, so clicking an error jumps to the exact position.
+Build profiles are configured from **Build → Build Profiles** (`F8`). 17 built-in profiles are provided (Python, Python uv, C (gcc), C++ (g++), CMake, LaTeX pdflatex/xelatex/lualatex/tectonic/arara, Make, Bash, JavaScript (node), TypeScript (tsx), TypeScript (tsc), Rust (cargo), Go) and you can create unlimited custom profiles. Project-specific profiles are loaded from `.notepadpq-build.json` in the project directory. Each profile associates a file extension with one or more commands (Compile, Run, Build). Code builds run from the detected project root (nearest ancestor with `Cargo.toml`, `go.mod`, `package.json`, `tsconfig.json`, `CMakeLists.txt`, `Makefile`, `pyproject.toml` or `.git`), while `${DIR}` remains the directory of the file. Compiler diagnostics with `file:line:column` (C/C++, Go, Rust, TypeScript, JavaScript, Make) capture the column too, so clicking an error jumps to the exact position.
 
 The following variables are available in commands, accepted in both `${VAR}` and `$(VAR)` form:
 
@@ -833,7 +833,7 @@ The following variables are available in commands, accepted in both `${VAR}` and
 
 **Error navigation**: after a build with errors, use `Alt+↑` and `Alt+↓`, or the ▲/▼ buttons in the panel, to move to the previous or next error.
 
-**Complete Build menu.** Run (`F5`), Compile (`F6`), Build (`F7`), Compile and Show (**Build & View**), Stop (only while running), Build Profiles… (`F8`), Next/Previous Error (`Alt+↓`/`Alt+↑`, only when diagnostics exist), then the checkable toggles: Clean LaTeX auxiliary files before/after compiling, Keep the .synctex.gz file, Clean auxiliary files now (action), ⚡ Draft Mode (no PDF produced), Run LaTeX auxiliary tools automatically, Auto-clean stale LaTeX auxiliary files and retry, Build on Save, Build while Editing, Build when Project Files Change, Unified Errors (LSP + Build). Below them: the LSP entries (Go to Definition `Ctrl+F12`, Show References `Shift+F12`, Rename Symbol `Shift+F6`, Format Document (LSP) `Ctrl+Alt+Shift+F`, Show Diagnostics; see [section 20](#20-lsp-language-server-protocol)), **Project Tasks…**, **Esegui test al cursore**, **Esegui tutti i test** (detect and run Rust `cargo test`, Go `go test`, Python `pytest`, JS/TS `npm test` and C/C++ `ctest` tasks in the Build panel's Task tab), **Avvia debug** (`Ctrl+F5`), **Continua debug**, **Stop debug** (`Shift+F5`), **Passo** (`F10`), **Entra**, **Esci dalla funzione**, **Attiva/disattiva breakpoint** (`Ctrl+F9`), **Rimuovi tutti i breakpoint** (debugger DAP nella scheda Debug del pannello Build), the **Active Profile:** submenu (**Automatic (by extension)** plus one radio per configured profile — builds always resolve the profile afresh), **SyncTeX: Show in PDF** (LaTeX documents only), LSP Completion (`Ctrl+Space`), LSP Hover Info and LSP Code Actions (`Ctrl+.`).
+**Complete Build menu.** Run (`F5`), Compile (`F6`), Build (`F7`), Compile and Show (**Build & View**), Stop (only while running), Build Profiles… (`F8`), Next/Previous Error (`Alt+↓`/`Alt+↑`, only when diagnostics exist), then the checkable toggles: Clean LaTeX auxiliary files before/after compiling, Keep the .synctex.gz file, Clean auxiliary files now (action), ⚡ Draft Mode (no PDF produced), Run LaTeX auxiliary tools automatically, Auto-clean stale LaTeX auxiliary files and retry, Build on Save, Build while Editing, Build when Project Files Change, Unified Errors (LSP + Build). Below them: the LSP entries (Go to Definition `Ctrl+F12`, Show References `Shift+F12`, Call Hierarchy, Rename Symbol `Shift+F6`, Format Document (LSP) `Ctrl+Alt+Shift+F`, Show Diagnostics; see [section 20](#20-lsp-language-server-protocol)), **Project Tasks…**, **Esegui test al cursore**, **Esegui tutti i test** (detect and run Rust `cargo test`, Go `go test`, Python `pytest`, JS/TS `npm test` and C/C++ `ctest` tasks in the Build panel's Task tab), **Avvia debug** (`Ctrl+F5`), **Continua debug**, **Stop debug** (`Shift+F5`), **Passo** (`F10`), **Entra**, **Esci dalla funzione**, **Attiva/disattiva breakpoint** (`Ctrl+F9`), **Breakpoint condizionale…**, **Logpoint…**, **Rimuovi tutti i breakpoint** (debugger DAP nella scheda Debug del pannello Build), the **Active Profile:** submenu (**Automatic (by extension)** plus one radio per configured profile — builds always resolve the profile afresh), **SyncTeX: Show in PDF** (LaTeX documents only), LSP Completion (`Ctrl+Space`), LSP Hover Info and LSP Code Actions (`Ctrl+.`).
 
 Example: LaTeX compilation with pdflatex:
 ```
@@ -1130,8 +1130,8 @@ The Build tab of the bottom panel. The terminal is a separate bottom tab (sectio
 **Tab "Errors"**: sortable error list with columns: File, Line, Message, Source. When "Unified Errors" is enabled (Build menu), LSP diagnostics are merged together with build errors.
 
 **Tab "⚡ Tasks"**: quick task runner for arbitrary commands:
-- **Auto-discovery** from project manifests in the detected project root: `Makefile`, `package.json` (npm scripts), `pyproject.toml` (taskipy), `Cargo.toml` (build/run/test/check/fmt/clippy/clean), `go.mod` (build/run/test/vet/gofmt), `tsconfig.json` (`tsc --noEmit`/`--watch`), `CMakeLists.txt`, `Docker Compose`/`Dockerfile`, `justfile`
-- **Test runner**: **Build&Run → Esegui test al cursore** detects the enclosing test in Rust (`#[test]`/`#[tokio::test]`), Go (`func Test…`), Python (`def test_…` by indentation), JS/TS (`test(...)`/`it(...)`) and C/C++ (`TEST(...)`/`TEST_F(...)`) and runs it in this Task tab; **Esegui tutti i test** runs the language's full suite (`cargo test`, `go test ./...`, `pytest`, `npm test`, `ctest`)
+- **Auto-discovery** from project manifests in the detected project root: `Makefile`, `package.json` (npm scripts), `pyproject.toml` (taskipy), `Cargo.toml` (build/run/test/check/fmt/clippy/clean), `go.mod` (build/run/test/vet/gofmt), `tsconfig.json` (`tsc --noEmit`/`--watch`), `CMakeLists.txt` (configure with `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON` for clangd + build), `Docker Compose`/`Dockerfile`, `justfile`
+- **Test runner**: **Build&Run → Esegui test al cursore** detects the enclosing test in Rust (`#[test]`/`#[tokio::test]`), Go (`func Test…`), Python (`def test_…` by indentation), JS/TS (`test(...)`/`it(...)`) and C/C++ (`TEST(...)`/`TEST_F(...)`) and runs it in this Task tab; **Esegui tutti i test** runs the language's full suite (`cargo test`, `go test ./...`, `pytest -v`, `npm test`, `ctest`). The dedicated **Test** tab (Test Explorer) lists all discovered tests with status and can run single tests, all tests or only failed tests
 - Double-click on a discovered task to run it
 - Text field for manual commands (e.g. `pytest`, `cargo test`, `make lint`)
 - **PTY toggle** for interactive programs with inline input field
@@ -1143,9 +1143,17 @@ The Build tab of the bottom panel. The terminal is a separate bottom tab (sectio
 
 **Tab "Debug"**: integrated DAP debugger:
 - Controls: **Avvia**, **Continua**, **Passo** (step over), **Entra** (step into), **Fuori** (step out), **Stop**, **Breakpoint** and **Pulisci BP**
-- Breakpoints: placed with **Build&Run → Attiva/disattiva breakpoint** (`Ctrl+F9`) on the current line and shown as red dots in the gutter; breakpoints are kept for the current session
-- When the program stops: clickable call stack, selected frame's scopes/variables (`name = value [type]`), a **Watch** field to evaluate expressions on the selected frame, and program/adapter output
-- Adapters: `debugpy` (`python3 -m pip install debugpy`) for Python, `dlv` (`go install github.com/go-delve/delve/cmd/dlv@latest`) for Go, `lldb-dap`/`lldb-vscode` for C/C++/Rust (the executable must already be built: `target/debug/<crate>` for Cargo, file name next to the source or in `build/`/`bin/` for C/C++); any language or custom setup can be driven with `OXIPAD_DAP_COMMAND` + `OXIPAD_DAP_LAUNCH`
+- Breakpoints: click directly in the gutter (outside the fold margin) or use **Build&Run → Attiva/disattiva breakpoint** (`Ctrl+F9`); red dots mark them. Breakpoints, conditions and logpoints are saved per project in `.oxipad/breakpoints.json` and restored when opening files of the same project
+- **Breakpoint condizionale…** and **Logpoint…** open a prompt for the current line (empty value removes it); `condition` and `logMessage` are sent to the adapter in `setBreakpoints`
+- When the program stops: thread selector, clickable call stack, selected frame's **expandable** scopes/variables (click a structured variable to load its children), a **Watch** field to evaluate expressions on the selected frame, a **REPL console** field and program/adapter output
+- **Build before debug**: if the C/C++/Rust executable is missing, **Avvia debug** starts the normal Build and launches the debugger automatically when it succeeds
+- Launch configuration: `.oxipad/debug.json` in the project tree can set `"adapter": "program args"` and any DAP `launch` arguments (`program`, `args`, `env`, `cwd`, `mode`, …) or a nested `"launch"` object; useful for JS/TS adapters as well
+- Adapters: `debugpy` (`python3 -m pip install debugpy`) for Python, `dlv` (`go install github.com/go-delve/delve/cmd/dlv@latest`) for Go, `lldb-dap`/`lldb-vscode` for C/C++/Rust (Cargo workspace `target/debug/<crate>` or file name next to the source / in `build/` / `bin/` for C/C++); any language or custom setup can be driven with `OXIPAD_DAP_COMMAND` + `OXIPAD_DAP_LAUNCH`
+
+**Tab "Test"**: Test Explorer:
+- **Rileva test** scans the project sources (Rust, Go, Python, JS/TS, C/C++) and lists every test file/function with status icons (passed ✓, failed ✗, running …, not run ○)
+- Click a test to run it, **Esegui tutti** runs the project test command (`cargo test`, `go test ./...`, `npm test`, `pytest -v`, `ctest`), **Riesegui falliti** reruns only failed tests
+- Output remains in the Task tab; statuses are parsed from Cargo/Go/pytest/CTest/Jest-style output and updated when the task finishes
 
 ---
 
@@ -1270,7 +1278,7 @@ Active theme name with **Choose theme…**, **Import…**, **Export…** (JSON) 
 Default encoding (UTF-8, UTF-8-BOM, Latin-1, CP1252, GB2312, UTF-16), default line ending (LF/CRLF/CR); toggles: Backup on save (`.bak`), Trim trailing spaces on save, Add newline at end of file, Autosave on focus loss, Reload files changed on disk (`file/autoreload_on_change`), Load session documents only on activation (`file/defer_session_tabs`), defer threshold MB (0 = never), maximum recent files (`file/recent_max`), Crash recovery every 30 s (`file/crash_recovery`), Periodic autobackup, Autosave into the backup folder (`file/autosave_to_backup`), autobackup interval minutes and folder (empty = next to the file); under “Session”: Restore session, Restore unsaved buffers.
 
 ### Autocomplete tab
-Enable autocomplete (`autocomplete/enabled`); source toggles Words from all tabs (`cross_tab`), Snippets, API dictionaries, LSP (`autocomplete/lsp`, off by default); activate after N characters (`autocomplete/threshold`, default 2); CWL directories for LaTeX completion (`latex/cwl_directories`, separated by `;` or `:`). Note: `Ctrl+Space` always requests LSP completion when a server exists, even with `autocomplete/lsp` off; when it is on, LSP items are also requested as you type, completion is triggered after `.`, `->`, `::`, `/` and quotes in code files, and signature help appears on `(`/`,`. The built-in engine ships snippets and API dictionaries for C/C++, Go, Rust, TypeScript, JavaScript, Python, Bash, HTML, CSS, SQL, Java, C#, JSON, YAML and LaTeX; code snippets use VSCode-style tab stops (`$1`, `${1:default}`).
+Enable autocomplete (`autocomplete/enabled`); source toggles Words from all tabs (`cross_tab`), Snippets, API dictionaries, LSP (`autocomplete/lsp`, on by default: when no explicit choice is saved it activates only if the language server is installed); activate after N characters (`autocomplete/threshold`, default 2); CWL directories for LaTeX completion (`latex/cwl_directories`, separated by `;` or `:`); per-language LSP commands (`lsp/commands`, e.g. `rs=rust-analyzer; go=gopls; ts=typescript-language-server --stdio`); toggles for LSP diagnostics on save (`lsp/diagnostics_on_save`), semantic tokens (`lsp/semantic_tokens`), end-of-line inlay hints (`lsp/inlay_hints`) and LSP formatting on save (`lsp/format_on_save`, used when the external formatter is not configured). Note: `Ctrl+Space` always requests LSP completion when a server exists, even with `autocomplete/lsp` off; when it is on, LSP items are also requested as you type, completion is triggered after `.`, `->`, `::`, `/` and quotes in code files, and signature help appears on `(`/`,`. The built-in engine ships snippets and API dictionaries for C/C++, Go, Rust, TypeScript, JavaScript, Python, Bash, HTML, CSS, SQL, Java, C#, JSON, YAML and LaTeX; code snippets use VSCode-style tab stops (`$1`, `${1:default}`).
 
 ### Preview tab
 Preview delay ms (`preview/delay_ms`, default 500); Cursor ↔ preview sync (`preview/sync_cursor`); Click in PDF → source (reverse SyncTeX, `preview/sync_reverse`); Mermaid rendering (`preview/mermaid`); Use Poppler (`pdftoppm`) for PDF preview (`preview/renderer` = `pdftoppm` vs internal `hayro`); External PDF viewer command (`preview/external_viewer_command`, e.g. `zathura {PDF}`, empty = system default).
@@ -1692,18 +1700,20 @@ OxiPad uses an installed LSP server for the languages below. Interactive request
 | Feature | How to use |
 |---|---|
 | **Diagnostics** (errors/warnings) | **Build&Run → Show Diagnostics** on demand, and automatically after each save when **Autocomplete → LSP** is enabled; the "⚡ Diagnostics" tab in the bottom panel lists the result and open documents show red/yellow underlines |
-| **Hover** (documentation) | Automatic: resting the mouse over an identifier in a code file with **Autocomplete → LSP** enabled shows a tooltip anchored to the pointer (after a short debounce, first 16 lines). **Build&Run → LSP Hover Info** still opens the full hover text in the Plugins panel for any document |
+| **Hover** (documentation) | Automatic: resting the mouse over an identifier in a code file with **Autocomplete → LSP** enabled shows a tooltip anchored to the pointer (after a short debounce, first 16 lines; markdown is simplified for readability). **Build&Run → LSP Hover Info** still opens the full hover text in the Plugins panel for any document |
 | **Go to definition** | `Ctrl+F12` or Build&Run → Go to Definition; when the server has no direct definition it falls back to declaration, type definition and implementation |
+| **Call hierarchy** | **Build&Run → Gerarchia chiamate (LSP)** shows incoming and outgoing calls in a clickable popup |
+| **Inlay hints** | With **Autocomplete → LSP** enabled, `textDocument/inlayHint` results (type/parameter hints) are shown as dim end-of-line annotations; toggle with `lsp/inlay_hints` |
 | **Show references** | `Shift+F12` |
 | **Rename symbol** | `Shift+F6` → enter new name |
 | **Format document (LSP)** | `Ctrl+Alt+Shift+F` (Build menu) — distinct from internal **Text → Format Document** (`Alt+Shift+F`) and external format (`Ctrl+Alt+Shift+D`) |
-| **Code actions** | `Ctrl+.` — text edits are applied and server commands are executed with `workspace/executeCommand`; edits returned directly or sent through `workspace/applyEdit` are applied to open documents and files |
+| **Code actions** | `Ctrl+.` or the editor context menu → **Azioni rapide (LSP)…** — text edits are applied and server commands are executed with `workspace/executeCommand`; edits returned directly or sent through `workspace/applyEdit` are applied to open documents and files, including `documentChanges` create/rename/delete file operations (confined to the project) |
 | **Document symbols** | With **Autocomplete → LSP** enabled, the Function List uses the server's `textDocument/documentSymbol` result (hierarchical tree, hidden kinds respected) instead of the regex presets; Goto Anything also lists current-file code symbols |
 | **Semantic highlighting** | With **Autocomplete → LSP** enabled, code files request `textDocument/semanticTokens/full` (debounced after edits and on tab switch) and overlay the server's semantic classification on the lexer colours (functions, methods, types, properties, parameters, macros, decorators, etc.) |
-| **Completion on demand** | `Ctrl+Space` always requests LSP completion when a server exists; with **Autocomplete → LSP** enabled, LSP items are also requested while typing (including immediately after `.`, `->`, `::`, `/` and quotes in code files, so member and path completion opens without a prefix) and shown before local words in code files. Snippet completions (`insertTextFormat = 2`) are expanded with tab stops, and `additionalTextEdits` (auto-import and similar edits) are applied together with the insertion |
+| **Completion on demand** | `Ctrl+Space` always requests LSP completion when a server exists; with **Autocomplete → LSP** enabled, LSP items are also requested while typing (including immediately after `.`, `->`, `::`, `/` and quotes in code files, so member and path completion opens without a prefix) and shown before local words in code files. The popup prefixes items with kind icons (function, method, field, class, module, keyword, snippet…). Snippet completions (`insertTextFormat = 2`) are expanded with tab stops, and `additionalTextEdits` (auto-import and similar edits) are applied together with the insertion |
 | **Signature help** (parameter hints) | Automatic while typing `(` or `,` in code files with **Autocomplete → LSP** enabled: the status bar shows the signature, the active parameter and the first documentation line |
 
-Current LSP limits: no separate type definition/implementation actions (they are used as fallback for Go to Definition), no call hierarchy, no inlay hints, no file-creating/renaming workspace edits, and `workspace/symbol` results are capped at 200.
+Current LSP limits: no separate type definition/implementation actions (they are used as fallback for Go to Definition), inlay hints are rendered as end-of-line annotations rather than inline in the text, `workspace/willRenameFiles` is not sent on external renames, and `workspace/symbol` results are capped at 200.
 
 ---
 
@@ -2400,7 +2410,10 @@ Every top-level menu and submenu, with each entry. Shortcuts are the ones bound 
 | **Rust extra:** Entra (step into) | | |
 | **Rust extra:** Esci dalla funzione (step out) | | |
 | **Rust extra:** Attiva/disattiva breakpoint (Ctrl+F9) | | |
+| **Rust extra:** Breakpoint condizionale… | | |
+| **Rust extra:** Logpoint… | | |
 | **Rust extra:** Rimuovi tutti i breakpoint | | |
+| **Rust extra:** Gerarchia chiamate (LSP) | | |
 
 ### Plugins
 
@@ -2863,7 +2876,17 @@ All keys of schema 1 (`crates/oxi-config/src/schema.rs`, TOML file, `schema = 1`
 | `autocomplete/cross_tab` | false |
 | `autocomplete/snippets` | true |
 | `autocomplete/api_dict` | true |
-| `autocomplete/lsp` | false |
+| `autocomplete/lsp` | true (activates when the server is installed if not explicitly chosen) |
+
+### `lsp` (5 keys)
+
+| Key | Default |
+|---|---|
+| `lsp/commands` | "" |
+| `lsp/diagnostics_on_save` | true |
+| `lsp/semantic_tokens` | true |
+| `lsp/inlay_hints` | true |
+| `lsp/format_on_save` | false |
 
 ### `rest` (3 keys)
 
@@ -3030,8 +3053,8 @@ Highlights:
 - **Catalog:** no signed catalog is published in `catalog/` yet (only an unsigned, empty placeholder `index.json`); the default URL is reachable because the repository is public, but catalog installs still require a signed index and a build with the official signing key.
 - **Huge files (≥ 64 MB, piece mode):** no syntax colours, folding or local completion; a match longer than 64 KB across two search windows can be missed; no save-format/local-history snapshot; non-UTF-8/BOM huge files, Replace All and a few rare commands (Vim registers, sorting) still build one full copy; crash recovery does not cover piece-mode documents.
 - **Panels:** floating (in-window) and detached (OS window) panels are implemented (section 11). Markdown books over 600 lines are handled in rendered parts.
-- **LSP client:** diagnostics can be requested on demand and refresh automatically on save when Autocomplete → LSP is enabled; hover is automatic as a tooltip on code files and available as a menu action; semantic highlighting is applied from server semantic tokens; call hierarchy and inlay hints are not implemented; type definition/implementation are used as fallback for Go to Definition and server commands from code actions are executed; see section 20.
-- **Debugger:** requires an external DAP adapter (`debugpy`, `dlv`, `lldb-dap`/`lldb-vscode`, or `OXIPAD_DAP_COMMAND`); breakpoints and watch expressions are kept in memory for the current session.
+- **LSP client:** diagnostics can be requested on demand and refresh automatically on save when Autocomplete → LSP is enabled; hover is automatic as a tooltip on code files and available as a menu action; semantic highlighting is applied from server semantic tokens; inlay hints are shown as end-of-line annotations; call hierarchy and workspace file create/rename/delete edits are supported; type definition/implementation are used as fallback for Go to Definition and server commands from code actions are executed; see section 20.
+- **Debugger:** requires an external DAP adapter (`debugpy`, `dlv`, `lldb-dap`/`lldb-vscode`, or `OXIPAD_DAP_COMMAND`/`.oxipad/debug.json`); breakpoints persist per project in `.oxipad/breakpoints.json`, while watch expressions are kept for the current session; no disassembly/register view or exception-filter UI yet.
 - **PDF viewer:** `/PageLabels` still missing.
 - **Git panel:** no SVN (out of scope) by design.
 - **Update check:** queries GitHub's public `releases/latest` endpoint for this repository and maps 404 to a dedicated “no release available” message.

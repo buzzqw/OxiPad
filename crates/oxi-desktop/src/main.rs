@@ -1125,8 +1125,18 @@ enum Msg {
     DapActionDone(Result<(), String>),
     DapSelectFrame(usize),
     DapWatchDone(String, Result<String, String>),
+    DapToggleVariable(u64),
+    DapVariables(u64, Result<Vec<debug_session::DebugVariable>, String>),
+    DapSelectThread(u64),
     DebugWatchInput(String),
     DebugWatchSubmit,
+    DebugReplInput(String),
+    DebugReplSubmit,
+    DapReplDone(String, Result<String, String>),
+    TestDiscover,
+    TestRunItem(usize),
+    TestRunAll,
+    TestRunFailed,
     /// Lo scrollable del log ha cambiato posizione: `true` se è al fondo.
     BuildLogScrolled(bool),
     TerminalStream(BuildEvent),
@@ -1160,16 +1170,15 @@ enum Msg {
     OpenLocation(PathBuf, u64, u64),
     LspCodeActionsDone(Result<Vec<oxi_lsp::LspCodeAction>, String>),
     LspApplyCodeAction(usize),
-    LspCommandDone(
-        String,
-        Result<Vec<(PathBuf, Vec<oxi_lsp::TextEdit>)>, String>,
-    ),
+    LspCommandDone(String, Result<oxi_lsp::WorkspaceEdit, String>),
     LspOutlineDone(TabId, u64, Result<Vec<oxi_lsp::LspSymbol>, String>),
     LspSemanticDebounce(u64),
     LspSemanticDone(TabId, u64, Result<Vec<oxi_lsp::SemanticToken>, String>),
+    LspInlayDone(TabId, u64, Result<Vec<oxi_lsp::InlayHint>, String>),
     WorkspaceSymbolsDone(Vec<oxi_lsp::LspSymbol>),
     GotoLspDebounce(u64),
     LspReferencesDone(Result<Vec<oxi_lsp::LspLocation>, String>),
+    LspCallHierarchyDone(Result<Vec<(String, oxi_lsp::LspLocation)>, String>),
     LspRenameDone(Result<Vec<(PathBuf, Vec<oxi_lsp::TextEdit>)>, String>),
     LspFormatDone(PathBuf, Result<Vec<oxi_lsp::TextEdit>, String>),
     SpellDone(TabId, Result<String, String>, bool),
@@ -1564,6 +1573,12 @@ enum PromptKind {
     AutobackupDir,
     /// «Directory CWL»: separate da `;` o `:`.
     CwlDirs,
+    /// «Comandi LSP»: `est=comando` separati da `;`.
+    LspCommands,
+    /// Condizione di un breakpoint.
+    DebugBreakpointCondition,
+    /// Messaggio di un logpoint.
+    DebugBreakpointLog,
     /// Conferma aggiornamento online: il pulsante «Aggiorna» lo applica.
     UpdateInstall,
     /// Aggiornamento installato: «Riavvia ora» / «Più tardi».
@@ -2104,12 +2119,25 @@ struct State {
     build_status: build_panel::Status,
     build_terminal: bool,
     build_task: build_panel::Tasks,
+    /// Test Explorer integrato (voci scoperte e stato pass/fail).
+    test_explorer: test_runner::TestExplorerState,
     /// Sessione del debugger DAP integrato.
     debug_session: Option<debug_session::DebugSessionState>,
     /// Breakpoint per file (`righe 0-based`).
     debug_breakpoints: std::collections::BTreeMap<PathBuf, BTreeSet<u64>>,
+    /// Condizioni/logpoint per breakpoint `(file canonico, riga)`.
+    debug_breakpoint_conditions: std::collections::BTreeMap<(PathBuf, u64), String>,
+    debug_breakpoint_logs: std::collections::BTreeMap<(PathBuf, u64), String>,
+    /// Progetto per cui i breakpoint sono già stati caricati da disco.
+    debug_breakpoints_root: Option<PathBuf>,
+    /// Breakpoint in attesa del valore dal prompt condizione/logpoint.
+    debug_breakpoint_prompt: Option<(PathBuf, u64)>,
+    /// Riavvia il debug dopo una build richiesta automaticamente.
+    debug_after_build: bool,
     /// Espressione watch in scrittura nel pannello Debug.
     debug_watch: String,
+    /// Espressione della console REPL del debugger.
+    debug_repl: String,
     build_ai: Option<build_panel::AiAnalyze>,
     build_running: bool,
     /// Profilo usato dall'ultima build (per il parser degli errori).
@@ -2192,8 +2220,11 @@ struct State {
     lsp_semantic_cache: HashMap<TabId, (u64, Vec<oxi_lsp::SemanticToken>)>,
     /// Richiesta semanticTokens in corso per scheda → revisione.
     lsp_semantic_pending: HashMap<TabId, u64>,
-    /// Generazione del debounce semantic tokens.
+    /// Generazione del debounce semantic tokens/inlay hints.
     lsp_semantic_generation: u64,
+    /// Inlay hints LSP per scheda: `(revisione, hint)`.
+    lsp_inlay_cache: HashMap<TabId, (u64, Vec<oxi_lsp::InlayHint>)>,
+    lsp_inlay_pending: HashMap<TabId, u64>,
     /// Simboli workspace LSP fusi nel «Vai a…» per la query corrente.
     goto_lsp_symbols: Vec<GotoTarget>,
     goto_lsp_generation: u64,

@@ -269,12 +269,12 @@ impl State {
             .find(|entry| entry.id == tab)
             .and_then(|entry| entry.path.clone());
         if let Some(path) = &path
-            && self.settings.autocomplete_lsp()
+            && lsp_auto_enabled_for(self, path)
             && self
                 .documents
                 .get(&tab)
                 .is_some_and(|editor| matches!(editor.highlight_mode(), HighlightMode::Code(_)))
-            && LspServer::for_path(path).is_some()
+            && lsp_server_for(self, path).is_some()
         {
             let cached = self.lsp_outline_cache.get(&tab).cloned();
             if cached
