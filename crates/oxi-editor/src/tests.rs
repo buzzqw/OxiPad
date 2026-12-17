@@ -1209,6 +1209,8 @@ fn wrap_row_geometry_matches_full_line_scan() {
             column + 1
         }
     };
+    let total_columns = line.chars().fold(0, &advance);
+    assert_eq!(editor.line_content_columns(0), total_columns as u64);
     for row in 0..rows {
         let start = editor.visual_row_start(0, row) as usize;
         let end = editor.visual_row_end(0, row) as usize;

@@ -622,6 +622,8 @@ struct WrapLineCache {
     columns: Vec<usize>,
     bytes: Vec<usize>,
     content_ends: Vec<u64>,
+    /// Colonna di fine riga completa (senza terminatore), tab inclusi.
+    line_columns: usize,
 }
 
 /// Dimensione minima (byte) per usare la mappa come istantanea.
@@ -2272,6 +2274,7 @@ impl Editor {
         let text = self.line_text(line as u64);
         let mut bytes = vec![text.len(); columns.len()];
         let mut content_ends = vec![0u64; columns.len()];
+        let mut line_columns = 0usize;
         if !columns.is_empty() {
             let mut byte_row = 0usize;
             while byte_row < columns.len() && columns[byte_row] == 0 {
@@ -2302,6 +2305,7 @@ impl Editor {
             for index in 0..columns.len() {
                 content_ends[index] = nonws[index].max(columns[index]) as u64;
             }
+            line_columns = column;
         }
         *self.wrap_line_cache.borrow_mut() = WrapLineCache {
             line,
@@ -2311,6 +2315,7 @@ impl Editor {
             columns,
             bytes,
             content_ends,
+            line_columns,
         };
         line
     }
@@ -2374,10 +2379,9 @@ impl Editor {
     fn rebuild_wrap_all(&self, width: usize) {
         let line_count = self.line_starts.len();
         let mut index = WrapIndex::default();
-        index.rebuild(
-            line_count,
-            (0..line_count).map(|line| self.word_wrap_starts(line, width)),
-        );
+        index.rebuild_with(line_count, |line, out| {
+            self.word_wrap_starts_into(line, width, out);
+        });
         *self.wrap_index.borrow_mut() = index;
         self.wrap_dirty.set(WrapDirty::Clean);
     }
@@ -2413,12 +2417,12 @@ impl Editor {
                 }
                 // Solo le righe sporche pagano il wrap carattere per
                 // carattere; il resto resta nei blocchi.
-                let new_rows: Vec<Vec<usize>> = (first..=last)
-                    .map(|line| self.word_wrap_starts(line, width))
-                    .collect();
-                self.wrap_index
-                    .borrow_mut()
-                    .replace_rows(first, last + 1, new_rows);
+                self.wrap_index.borrow_mut().replace_rows_with(
+                    first,
+                    last + 1,
+                    last - first + 1,
+                    |line, out| self.word_wrap_starts_into(line, width, out),
+                );
                 self.wrap_dirty.set(WrapDirty::Clean);
             }
         }
@@ -2471,19 +2475,20 @@ impl Editor {
         self.wrap_dirty.set(new_dirty);
         self.wrap_index
             .borrow_mut()
-            .replace_rows(first, last + 1, vec![Vec::new(); newlines + 1]);
+            .replace_rows_with(first, last + 1, newlines + 1, |_, out| out.clear());
     }
 
     /// Colonne di inizio delle righe visuali di una riga logica.
-    fn word_wrap_starts(&self, line: usize, width: usize) -> Vec<usize> {
-        let mut starts = vec![0];
+    fn word_wrap_starts_into(&self, line: usize, width: usize, starts: &mut Vec<usize>) {
+        starts.clear();
+        starts.push(0);
         // Ogni carattere tranne il tab avanza di una colonna e occupa
         // almeno un byte: una riga senza tab con al più `width` byte
         // sta in una riga visuale. Evita il ciclo per carattere sulla
         // gran parte delle righe quando un resize ricalcola tutto il wrap.
         let text = self.line_text(line as u64);
         if text.len() <= width && memchr::memchr(b'\t', text.as_bytes()).is_none() {
-            return starts;
+            return;
         }
         let mut column = 0_usize;
         let mut row_start = 0_usize;
@@ -2507,7 +2512,6 @@ impl Editor {
             }
             column = next;
         }
-        starts
     }
 
     /// Riga (0-based) e colonna UTF-16 del cursore, per LSP.
@@ -5596,6 +5600,10 @@ impl Editor {
         if end - start > 1024 * 1024 {
             return (end - start) as u64;
         }
+        if self.word_wrap && self.wrap_width.get() > 0 {
+            self.ensure_wrap_line_cache(line);
+            return self.wrap_line_cache.borrow().line_columns as u64;
+        }
         self.display_column(line, end) as u64
     }
 
@@ -5768,7 +5776,16 @@ impl Editor {
             self.display_column(line, start)
         };
         let last = if end > content_end {
-            self.display_column(line, content_end) + 1
+            // Riga interamente selezionata: con il wrap la colonna di fine
+            // riga è già nella geometria cacheata (niente scansione della
+            // riga per ogni riga visuale).
+            let columns = if self.word_wrap {
+                self.ensure_wrap_line_cache(line);
+                self.wrap_line_cache.borrow().line_columns
+            } else {
+                self.display_column(line, content_end)
+            };
+            columns + 1
         } else {
             self.display_column(line, end)
         };

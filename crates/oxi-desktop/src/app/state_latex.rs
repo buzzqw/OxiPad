@@ -8,7 +8,9 @@ impl State {
     pub(crate) fn active_latex_sources(&self) -> Option<(Option<PathBuf>, String, Vec<PathBuf>)> {
         let tab = self.active()?;
         let editor = self.documents.get(&tab)?;
-        if !matches!(editor.highlight_mode(), HighlightMode::Latex) {
+        if !matches!(editor.highlight_mode(), HighlightMode::Latex) || editor.is_piecewise() {
+            // Documento enorme in modifica: nessuna copia integrale per
+            // outline/indice/LSP (come per la soglia dei 64 MB).
             return None;
         }
         let path = self
@@ -29,7 +31,7 @@ impl State {
     pub(crate) fn active_latex_text(&self) -> Option<(Option<PathBuf>, String)> {
         let tab = self.active()?;
         let editor = self.documents.get(&tab)?;
-        if !matches!(editor.highlight_mode(), HighlightMode::Latex) {
+        if !matches!(editor.highlight_mode(), HighlightMode::Latex) || editor.is_piecewise() {
             return None;
         }
         let path = self

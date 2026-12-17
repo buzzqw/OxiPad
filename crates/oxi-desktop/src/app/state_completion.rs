@@ -22,11 +22,10 @@ impl State {
             if editor.highlight_mode() != HighlightMode::Latex {
                 return;
             }
-            let text = editor.text();
-            let caret = (editor.selection().head.0 as usize).min(text.len());
-            let line_start = text[..caret].rfind('\n').map_or(0, |nl| nl + 1);
-            let line = &text[line_start..caret];
-            match completion::detect_context(line) {
+            let caret = (editor.selection().head.0 as usize).min(editor.len_bytes());
+            let line_start = editor.line_start_at(caret);
+            let line = editor.read_range(line_start, caret);
+            match completion::detect_context(&line) {
                 Some(detected) => match &detected.detected {
                     completion::Detected::Brace { command }
                     | completion::Detected::Options { command } => Some(format!("\\{command}")),

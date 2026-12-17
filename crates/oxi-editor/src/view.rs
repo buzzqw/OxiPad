@@ -1484,7 +1484,9 @@ impl Program<'_> {
             }
 
             if state.focused && editor.keyboard_enabled() {
-                for selection in editor.all_selections() {
+                for selection in std::iter::once(editor.selection())
+                    .chain(editor.extra_selections().iter().copied())
+                {
                     let (caret_line, column) = editor.cursor_position_of(selection.head);
                     let visual = editor.visual_row_of(selection.head);
                     if (top..end).contains(&visual) {
@@ -1672,7 +1674,9 @@ impl Program<'_> {
         }
 
         if state.focused && editor.keyboard_enabled() {
-            for selection in editor.all_selections() {
+            for selection in
+                std::iter::once(editor.selection()).chain(editor.extra_selections().iter().copied())
+            {
                 let (line, column) = editor.cursor_position_of(selection.head);
                 if (top..end).contains(&line)
                     && !editor.is_line_folded(line as usize)
@@ -2006,7 +2010,7 @@ impl canvas::Program<Message> for Program<'_> {
         _cursor: mouse::Cursor,
     ) -> Vec<Geometry> {
         let editor = self.editor;
-        let metrics = editor.metrics().clone();
+        let metrics = editor.metrics();
         let row_h = metrics.row_height;
         let cell_w = metrics.char_width;
         let text_x = editor.text_origin_x();

@@ -57,6 +57,11 @@ impl Block {
         self.offsets.last().copied().unwrap_or(0) as u64
     }
 
+    fn push_row(&mut self, row: &[usize]) {
+        self.starts.extend_from_slice(row);
+        self.offsets.push(self.starts.len());
+    }
+
     fn split(&self, offset: usize) -> (Self, Self) {
         let cut = self.offsets[offset];
         let left = Self {
@@ -184,6 +189,37 @@ impl WrapIndex {
         Some(self.blocks[index].row(offset))
     }
 
+    /// Costruisce i blocchi riempiendo una riga per volta con un unico
+    /// scratch riutilizzato: durante un rebuild completo (resize, undo)
+    /// non si alloca un `Vec` per ogni riga logica.
+    fn blocks_from_rows(count: usize, mut fill: impl FnMut(usize, &mut Vec<usize>)) -> Vec<Block> {
+        let mut blocks = Vec::with_capacity(count / BLOCK + 1);
+        let mut scratch = Vec::new();
+        let mut block = Block::new(Vec::new());
+        for line in 0..count {
+            scratch.clear();
+            fill(line, &mut scratch);
+            block.push_row(&scratch);
+            if block.row_count() == BLOCK {
+                blocks.push(std::mem::replace(&mut block, Block::new(Vec::new())));
+            }
+        }
+        if block.row_count() > 0 {
+            blocks.push(block);
+        }
+        blocks
+    }
+
+    pub(crate) fn rebuild_with(
+        &mut self,
+        line_count: usize,
+        fill: impl FnMut(usize, &mut Vec<usize>),
+    ) {
+        self.blocks = Self::blocks_from_rows(line_count, fill);
+        self.len = line_count;
+        self.recompute_meta(0);
+    }
+
     pub(crate) fn rebuild(&mut self, line_count: usize, rows: impl Iterator<Item = Vec<usize>>) {
         self.blocks.clear();
         self.len = 0;
@@ -229,7 +265,42 @@ impl WrapIndex {
         index + 1
     }
 
+    /// Come [`Self::replace_rows`], riempiendo le righe nuove con un unico
+    /// scratch invece di materializzare `Vec<Vec<usize>>`.
+    pub(crate) fn replace_rows_with(
+        &mut self,
+        first: usize,
+        last: usize,
+        new_count: usize,
+        mut fill: impl FnMut(usize, &mut Vec<usize>),
+    ) {
+        let first = first.min(self.len);
+        let last = last.clamp(first, self.len);
+        if first == last && new_count == 0 {
+            return;
+        }
+        let start_block = self.split_at(first);
+        let end_block = self.split_at(last);
+        self.blocks.drain(start_block..end_block);
+        let inserted = Self::blocks_from_rows(new_count, |index, out| fill(first + index, out));
+        self.blocks.splice(start_block..start_block, inserted);
+        self.len = self.len - (last - first) + new_count;
+        self.recompute_meta(start_block);
+        if self.blocks.len() > self.len / BLOCK * 4 + 64 {
+            let old = std::mem::take(&mut self.blocks);
+            let mut rows = Vec::with_capacity(self.len);
+            for block in &old {
+                for offset in 0..block.row_count() {
+                    rows.push(block.row(offset).to_vec());
+                }
+            }
+            let count = rows.len();
+            self.rebuild(count, rows.into_iter());
+        }
+    }
+
     /// Sostituisce le righe logiche `[first, last)` con `new_rows`.
+    #[cfg(test)]
     pub(crate) fn replace_rows(&mut self, first: usize, last: usize, new_rows: Vec<Vec<usize>>) {
         let first = first.min(self.len);
         let last = last.clamp(first, self.len);
