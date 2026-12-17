@@ -119,6 +119,7 @@ mod spell;
 mod statusbar;
 mod tabular_text;
 mod terminal_emu;
+mod test_runner;
 mod textops;
 mod themes;
 mod tools;

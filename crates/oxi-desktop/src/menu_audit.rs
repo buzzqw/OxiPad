@@ -3927,6 +3927,15 @@ fn check(
             ensure!(title.contains("OxiPad"), "{title}");
             ensure!(body.contains("commit "), "hash assente: {body}");
         }
+        Action::RunTestAtCursor | Action::RunAllTests => {
+            // Sul documento LaTeX di prova non c'è un runner di test: la
+            // voce deve spiegarlo senza avviare processi.
+            ensure!(
+                state.status.contains("Nessun test") || state.status.contains("runner di test"),
+                "status={:?}",
+                state.status
+            );
+        }
     }
     Ok(String::new())
 }

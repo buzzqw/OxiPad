@@ -240,6 +240,8 @@ pub enum Action {
     StopBuild,
     BuildProfiles,
     ProjectTasks,
+    RunTestAtCursor,
+    RunAllTests,
     ToggleLeftPanelSide,
     SetPreviewPosition(PreviewPosition),
     OpenContainingFolder,
@@ -3515,6 +3517,8 @@ fn build_menu(ctx: &Context) -> Vec<Entry> {
         // Extra di OxiPad.
         .sep()
         .when(doc, "Attività progetto…", Action::ProjectTasks, "")
+        .when(doc, "Esegui test al cursore", Action::RunTestAtCursor, "")
+        .when(doc, "Esegui tutti i test", Action::RunAllTests, "")
         .sub(
             &format!(
                 "Profilo attivo: {}",

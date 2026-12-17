@@ -831,7 +831,7 @@ The following variables are available in commands, accepted in both `${VAR}` and
 
 **Error navigation**: after a build with errors, use `Alt+↑` and `Alt+↓`, or the ▲/▼ buttons in the panel, to move to the previous or next error.
 
-**Complete Build menu.** Run (`F5`), Compile (`F6`), Build (`F7`), Compile and Show (**Build & View**), Stop (only while running), Build Profiles… (`F8`), Next/Previous Error (`Alt+↓`/`Alt+↑`, only when diagnostics exist), then the checkable toggles: Clean LaTeX auxiliary files before/after compiling, Keep the .synctex.gz file, Clean auxiliary files now (action), ⚡ Draft Mode (no PDF produced), Run LaTeX auxiliary tools automatically, Auto-clean stale LaTeX auxiliary files and retry, Build on Save, Build while Editing, Build when Project Files Change, Unified Errors (LSP + Build). Below them: the LSP entries (Go to Definition `Ctrl+F12`, Show References `Shift+F12`, Rename Symbol `Shift+F6`, Format Document (LSP) `Ctrl+Alt+Shift+F`, Show Diagnostics; see [section 20](#20-lsp-language-server-protocol)), **Project Tasks…**, the **Active Profile:** submenu (**Automatic (by extension)** plus one radio per configured profile — builds always resolve the profile afresh), **SyncTeX: Show in PDF** (LaTeX documents only), LSP Completion (`Ctrl+Space`), LSP Hover Info and LSP Code Actions (`Ctrl+.`).
+**Complete Build menu.** Run (`F5`), Compile (`F6`), Build (`F7`), Compile and Show (**Build & View**), Stop (only while running), Build Profiles… (`F8`), Next/Previous Error (`Alt+↓`/`Alt+↑`, only when diagnostics exist), then the checkable toggles: Clean LaTeX auxiliary files before/after compiling, Keep the .synctex.gz file, Clean auxiliary files now (action), ⚡ Draft Mode (no PDF produced), Run LaTeX auxiliary tools automatically, Auto-clean stale LaTeX auxiliary files and retry, Build on Save, Build while Editing, Build when Project Files Change, Unified Errors (LSP + Build). Below them: the LSP entries (Go to Definition `Ctrl+F12`, Show References `Shift+F12`, Rename Symbol `Shift+F6`, Format Document (LSP) `Ctrl+Alt+Shift+F`, Show Diagnostics; see [section 20](#20-lsp-language-server-protocol)), **Project Tasks…**, **Esegui test al cursore**, **Esegui tutti i test** (detect and run Rust `cargo test`, Go `go test`, Python `pytest`, JS/TS `npm test` and C/C++ `ctest` tasks in the Build panel's Task tab), the **Active Profile:** submenu (**Automatic (by extension)** plus one radio per configured profile — builds always resolve the profile afresh), **SyncTeX: Show in PDF** (LaTeX documents only), LSP Completion (`Ctrl+Space`), LSP Hover Info and LSP Code Actions (`Ctrl+.`).
 
 Example: LaTeX compilation with pdflatex:
 ```
@@ -1129,6 +1129,7 @@ The Build tab of the bottom panel. The terminal is a separate bottom tab (sectio
 
 **Tab "⚡ Tasks"**: quick task runner for arbitrary commands:
 - **Auto-discovery** from project manifests in the detected project root: `Makefile`, `package.json` (npm scripts), `pyproject.toml` (taskipy), `Cargo.toml` (build/run/test/check/fmt/clippy/clean), `go.mod` (build/run/test/vet/gofmt), `tsconfig.json` (`tsc --noEmit`/`--watch`), `CMakeLists.txt`, `Docker Compose`/`Dockerfile`, `justfile`
+- **Test runner**: **Build&Run → Esegui test al cursore** detects the enclosing test in Rust (`#[test]`/`#[tokio::test]`), Go (`func Test…`), Python (`def test_…` by indentation), JS/TS (`test(...)`/`it(...)`) and C/C++ (`TEST(...)`/`TEST_F(...)`) and runs it in this Task tab; **Esegui tutti i test** runs the language's full suite (`cargo test`, `go test ./...`, `pytest`, `npm test`, `ctest`)
 - Double-click on a discovered task to run it
 - Text field for manual commands (e.g. `pytest`, `cargo test`, `make lint`)
 - **PTY toggle** for interactive programs with inline input field
@@ -2377,6 +2378,8 @@ Every top-level menu and submenu, with each entry. Shortcuts are the ones bound 
 | **Rust extra:** LSP Hover Info | | |
 | **Rust extra:** LSP Code Actions… (Ctrl+.) | | |
 | **Rust extra:** Project Tasks… | | |
+| **Rust extra:** Esegui test al cursore | | |
+| **Rust extra:** Esegui tutti i test | | |
 
 ### Plugins
 

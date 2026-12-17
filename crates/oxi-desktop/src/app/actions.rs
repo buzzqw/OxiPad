@@ -2089,6 +2089,8 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
             profiles_open(state);
             state.status = "Profili di compilazione".to_string();
         }
+        Action::RunTestAtCursor => return test_runner::run_at_cursor(state),
+        Action::RunAllTests => return test_runner::run_all(state),
         Action::ProjectTasks => {
             let dir = active_path(state)
                 .map(|path| project_directory(&path))
