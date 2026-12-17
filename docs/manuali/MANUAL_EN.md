@@ -833,7 +833,7 @@ The following variables are available in commands, accepted in both `${VAR}` and
 
 **Error navigation**: after a build with errors, use `Alt+↑` and `Alt+↓`, or the ▲/▼ buttons in the panel, to move to the previous or next error.
 
-**Complete Build menu.** Run (`F5`), Compile (`F6`), Build (`F7`), Compile and Show (**Build & View**), Stop (only while running), Build Profiles… (`F8`), Next/Previous Error (`Alt+↓`/`Alt+↑`, only when diagnostics exist), then the checkable toggles: Clean LaTeX auxiliary files before/after compiling, Keep the .synctex.gz file, Clean auxiliary files now (action), ⚡ Draft Mode (no PDF produced), Run LaTeX auxiliary tools automatically, Auto-clean stale LaTeX auxiliary files and retry, Build on Save, Build while Editing, Build when Project Files Change, Unified Errors (LSP + Build). Below them: the LSP entries (Go to Definition `Ctrl+F12`, Show References `Shift+F12`, Call Hierarchy, Rename Symbol `Shift+F6`, Format Document (LSP) `Ctrl+Alt+Shift+F`, Show Diagnostics; see [section 20](#20-lsp-language-server-protocol)), **Project Tasks…**, **Esegui test al cursore**, **Esegui tutti i test** (detect and run Rust `cargo test`, Go `go test`, Python `pytest`, JS/TS `npm test` and C/C++ `ctest` tasks in the Build panel's Task tab), **Avvia debug** (`Ctrl+F5`), **Continua debug**, **Stop debug** (`Shift+F5`), **Passo** (`F10`), **Entra**, **Esci dalla funzione**, **Attiva/disattiva breakpoint** (`Ctrl+F9`), **Breakpoint condizionale…**, **Logpoint…**, **Rimuovi tutti i breakpoint** (debugger DAP nella scheda Debug del pannello Build), the **Active Profile:** submenu (**Automatic (by extension)** plus one radio per configured profile — builds always resolve the profile afresh), **SyncTeX: Show in PDF** (LaTeX documents only), LSP Completion (`Ctrl+Space`), LSP Hover Info and LSP Code Actions (`Ctrl+.`).
+**Complete Build menu.** Run (`F5`), Compile (`F6`), Build (`F7`), Compile and Show (**Build & View**), Stop (only while running), Build Profiles… (`F8`), Next/Previous Error (`Alt+↓`/`Alt+↑`, only when diagnostics exist), then the checkable toggles: Clean LaTeX auxiliary files before/after compiling, Keep the .synctex.gz file, Clean auxiliary files now (action), ⚡ Draft Mode (no PDF produced), Run LaTeX auxiliary tools automatically, Auto-clean stale LaTeX auxiliary files and retry, Build on Save, Build while Editing, Build when Project Files Change, Unified Errors (LSP + Build). Below them: the LSP entries (Go to Definition `Ctrl+F12`, Show References `Shift+F12`, Call Hierarchy, Type Definition, Implementation, Rename Symbol `Shift+F6`, Format Document (LSP) `Ctrl+Alt+Shift+F`, Show Diagnostics; see [section 20](#20-lsp-language-server-protocol)), **Project Tasks…**, **Esegui test al cursore**, **Esegui tutti i test** (detect and run Rust `cargo test`, Go `go test`, Python `pytest`, JS/TS `npm test` and C/C++ `ctest` tasks in the Build panel's Task tab), **Avvia debug** (`Ctrl+F5`), **Continua debug**, **Stop debug** (`Shift+F5`), **Passo** (`F10`), **Entra**, **Esci dalla funzione**, **Attiva/disattiva breakpoint** (`Ctrl+F9`), **Breakpoint condizionale…**, **Logpoint…**, **Rimuovi tutti i breakpoint** (debugger DAP nella scheda Debug del pannello Build), the **Active Profile:** submenu (**Automatic (by extension)** plus one radio per configured profile — builds always resolve the profile afresh), **SyncTeX: Show in PDF** (LaTeX documents only), LSP Completion (`Ctrl+Space`), LSP Hover Info and LSP Code Actions (`Ctrl+.`).
 
 Example: LaTeX compilation with pdflatex:
 ```
@@ -1153,7 +1153,7 @@ The Build tab of the bottom panel. The terminal is a separate bottom tab (sectio
 **Tab "Test"**: Test Explorer:
 - **Rileva test** scans the project sources (Rust, Go, Python, JS/TS, C/C++) and lists every test file/function with status icons (passed ✓, failed ✗, running …, not run ○)
 - Click a test to run it, **Esegui tutti** runs the project test command (`cargo test`, `go test ./...`, `npm test`, `pytest -v`, `ctest`), **Riesegui falliti** reruns only failed tests
-- Output remains in the Task tab; statuses are parsed from Cargo/Go/pytest/CTest/Jest-style output and updated when the task finishes
+- Output remains in the Task tab; statuses are parsed from Cargo/Go (including subtests)/pytest/CTest/Jest/Vitest-style output (including ✓/✗ marks) and updated when the task finishes
 
 ---
 
@@ -1703,6 +1703,8 @@ OxiPad uses an installed LSP server for the languages below. Interactive request
 | **Hover** (documentation) | Automatic: resting the mouse over an identifier in a code file with **Autocomplete → LSP** enabled shows a tooltip anchored to the pointer (after a short debounce, first 16 lines; markdown is simplified for readability). **Build&Run → LSP Hover Info** still opens the full hover text in the Plugins panel for any document |
 | **Go to definition** | `Ctrl+F12` or Build&Run → Go to Definition; when the server has no direct definition it falls back to declaration, type definition and implementation |
 | **Call hierarchy** | **Build&Run → Gerarchia chiamate (LSP)** shows incoming and outgoing calls in a clickable popup |
+| **Type definition / Implementation** | **Build&Run → Vai alla definizione del tipo (LSP)** and **Vai all'implementazione (LSP)** jump directly to the type or implementation locations |
+| **File rename integration** | Renaming a file from the file browser sends `workspace/willRenameFiles` before the rename, applies the returned edits (e.g. updated imports), then notifies `workspace/didRenameFiles`; the file on disk and open tabs are updated together |
 | **Inlay hints** | With **Autocomplete → LSP** enabled, `textDocument/inlayHint` results (type/parameter hints) are shown as dim end-of-line annotations; toggle with `lsp/inlay_hints` |
 | **Show references** | `Shift+F12` |
 | **Rename symbol** | `Shift+F6` → enter new name |
@@ -1713,7 +1715,7 @@ OxiPad uses an installed LSP server for the languages below. Interactive request
 | **Completion on demand** | `Ctrl+Space` always requests LSP completion when a server exists; with **Autocomplete → LSP** enabled, LSP items are also requested while typing (including immediately after `.`, `->`, `::`, `/` and quotes in code files, so member and path completion opens without a prefix) and shown before local words in code files. The popup prefixes items with kind icons (function, method, field, class, module, keyword, snippet…). Snippet completions (`insertTextFormat = 2`) are expanded with tab stops, and `additionalTextEdits` (auto-import and similar edits) are applied together with the insertion |
 | **Signature help** (parameter hints) | Automatic while typing `(` or `,` in code files with **Autocomplete → LSP** enabled: the status bar shows the signature, the active parameter and the first documentation line |
 
-Current LSP limits: no separate type definition/implementation actions (they are used as fallback for Go to Definition), inlay hints are rendered as end-of-line annotations rather than inline in the text, `workspace/willRenameFiles` is not sent on external renames, and `workspace/symbol` results are capped at 200.
+Current LSP limits: inlay hints are rendered as end-of-line annotations rather than inline in the text, `workspace/willRenameFiles` is only sent for renames performed inside the file browser (not external renames), and `workspace/symbol` results are capped at 200.
 
 ---
 
@@ -2414,6 +2416,8 @@ Every top-level menu and submenu, with each entry. Shortcuts are the ones bound 
 | **Rust extra:** Logpoint… | | |
 | **Rust extra:** Rimuovi tutti i breakpoint | | |
 | **Rust extra:** Gerarchia chiamate (LSP) | | |
+| **Rust extra:** Vai alla definizione del tipo (LSP) | | |
+| **Rust extra:** Vai all'implementazione (LSP) | | |
 
 ### Plugins
 

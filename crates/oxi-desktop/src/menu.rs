@@ -314,6 +314,8 @@ pub enum Action {
     LspCodeActions,
     LspReferences,
     LspCallHierarchy,
+    LspTypeDefinition,
+    LspImplementation,
     LspRename,
     LspFormat,
     // Plugin
@@ -3521,6 +3523,18 @@ fn build_menu(ctx: &Context) -> Vec<Entry> {
             doc,
             "Gerarchia chiamate (LSP)",
             Action::LspCallHierarchy,
+            "",
+        )
+        .when(
+            doc,
+            "Vai alla definizione del tipo (LSP)",
+            Action::LspTypeDefinition,
+            "",
+        )
+        .when(
+            doc,
+            "Vai all'implementazione (LSP)",
+            Action::LspImplementation,
             "",
         )
         .when(doc, "Rinomina simbolo", Action::LspRename, "Shift+F6")

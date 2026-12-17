@@ -237,6 +237,67 @@ pub(crate) fn start_lsp_references(state: &mut State) -> Task<Msg> {
     )
 }
 
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum LspNavigation {
+    TypeDefinition,
+    Implementation,
+}
+
+fn start_lsp_navigation(state: &mut State, kind: LspNavigation) -> Task<Msg> {
+    if state.lsp_running {
+        state.status = "LSP già in corso".to_string();
+        return Task::none();
+    }
+    let Some((server, path, text, line, column)) = lsp_context(state) else {
+        state.status = "Nessun server LSP per il documento".to_string();
+        return Task::none();
+    };
+    state.lsp_running = true;
+    state.status = format!(
+        "LSP: {} con {}",
+        match kind {
+            LspNavigation::TypeDefinition => "definizione del tipo",
+            LspNavigation::Implementation => "implementazione",
+        },
+        server.program
+    );
+    Task::perform(
+        async move {
+            lsp_blocking(move || {
+                let result = match kind {
+                    LspNavigation::TypeDefinition => oxi_lsp::type_definition(
+                        &server,
+                        &path,
+                        &text,
+                        line,
+                        column,
+                        Duration::from_secs(6),
+                    ),
+                    LspNavigation::Implementation => oxi_lsp::implementation(
+                        &server,
+                        &path,
+                        &text,
+                        line,
+                        column,
+                        Duration::from_secs(6),
+                    ),
+                };
+                result.map_err(|error| error.to_string())
+            })
+            .await
+        },
+        Msg::LspDefinitionDone,
+    )
+}
+
+pub(crate) fn start_lsp_type_definition(state: &mut State) -> Task<Msg> {
+    start_lsp_navigation(state, LspNavigation::TypeDefinition)
+}
+
+pub(crate) fn start_lsp_implementation(state: &mut State) -> Task<Msg> {
+    start_lsp_navigation(state, LspNavigation::Implementation)
+}
+
 /// Gerarchia di chiamate della funzione sotto il cursore: raccoglie
 /// chiamate entranti e uscenti per il popup di navigazione.
 pub(crate) fn start_lsp_call_hierarchy(state: &mut State) -> Task<Msg> {

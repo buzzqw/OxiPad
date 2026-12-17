@@ -1179,6 +1179,8 @@ enum Msg {
     GotoLspDebounce(u64),
     LspReferencesDone(Result<Vec<oxi_lsp::LspLocation>, String>),
     LspCallHierarchyDone(Result<Vec<(String, oxi_lsp::LspLocation)>, String>),
+    LspNotificationDone(Result<(), String>),
+    FileRenameReady(PathBuf, PathBuf, Result<oxi_lsp::WorkspaceEdit, String>),
     LspRenameDone(Result<Vec<(PathBuf, Vec<oxi_lsp::TextEdit>)>, String>),
     LspFormatDone(PathBuf, Result<Vec<oxi_lsp::TextEdit>, String>),
     SpellDone(TabId, Result<String, String>, bool),

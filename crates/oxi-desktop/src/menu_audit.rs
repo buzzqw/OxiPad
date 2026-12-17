@@ -3756,6 +3756,19 @@ fn check(
             }
             return Ok(format!("azioni rapide: {}", state.status));
         }
+        Action::LspTypeDefinition | Action::LspImplementation => {
+            ensure!(
+                !state.lsp_running
+                    && state.status.starts_with("LSP:")
+                    && !state.status.contains("rror")
+                    && !state.status.contains("timeout")
+                    && !state.status.contains("installa"),
+                "status={:?}",
+                state.status
+            );
+            state.popup_menu = None;
+            return Ok(state.status.clone());
+        }
         Action::LspCallHierarchy => {
             ensure!(
                 !state.lsp_running
@@ -4027,6 +4040,8 @@ fn missing_tool(action: &Action) -> Option<&'static str> {
         | Action::LspDefinition
         | Action::LspReferences
         | Action::LspCallHierarchy
+        | Action::LspTypeDefinition
+        | Action::LspImplementation
         | Action::LspCodeActions
         | Action::LspRename
         | Action::LspFormat => &["texlab"],

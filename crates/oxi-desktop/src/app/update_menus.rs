@@ -23,6 +23,7 @@ pub(crate) fn update_menus_handles(msg: &Msg) -> bool {
             | Msg::GotoAnythingInput(..)
             | Msg::GotoAnythingRun(..)
             | Msg::GotoAnythingSubmit
+            | Msg::FileRenameReady(..)
             | Msg::GotoClose
             | Msg::GotoInput(..)
             | Msg::GotoSubmit
@@ -39,6 +40,7 @@ pub(crate) fn update_menus_handles(msg: &Msg) -> bool {
             | Msg::PdfViewerOpen
             | Msg::PdfViewerPicked(..)
             | Msg::Print(..)
+            | Msg::LspNotificationDone(..)
             | Msg::PromptClose
             | Msg::PromptInput(..)
             | Msg::PromptStep(..)
@@ -579,36 +581,78 @@ pub(crate) fn update_menus(state: &mut State, msg: Msg) -> Task<Msg> {
                     if !valid_name {
                         state.status = "Nome non valido".to_string();
                     } else if let Some(target) = target {
-                        let result = match prompt.kind {
+                        match prompt.kind {
                             PromptKind::FileNewFile => {
                                 let path = target.join(&name);
-                                fs::OpenOptions::new()
+                                let result = fs::OpenOptions::new()
                                     .write(true)
                                     .create_new(true)
                                     .open(&path)
                                     .map(|_| ())
-                                    .map_err(|e| e.to_string())
+                                    .map_err(|e| e.to_string());
+                                state.status = match result {
+                                    Ok(()) => format!("Fatto: {name}"),
+                                    Err(error) => format!("Operazione non riuscita: {error}"),
+                                };
+                                state.refresh_file_browser();
+                                state.refresh_project_includes();
                             }
                             PromptKind::FileNewFolder => {
-                                fs::create_dir(target.join(&name)).map_err(|e| e.to_string())
+                                let result =
+                                    fs::create_dir(target.join(&name)).map_err(|e| e.to_string());
+                                state.status = match result {
+                                    Ok(()) => format!("Fatto: {name}"),
+                                    Err(error) => format!("Operazione non riuscita: {error}"),
+                                };
+                                state.refresh_file_browser();
+                                state.refresh_project_includes();
                             }
                             _ => {
                                 let new_path = target
                                     .parent()
                                     .map_or_else(|| PathBuf::from(&name), |p| p.join(&name));
                                 if new_path.exists() {
-                                    Err("Un elemento con questo nome esiste già".to_string())
+                                    state.status =
+                                        "Operazione non riuscita: un elemento con questo nome esiste già"
+                                            .to_string();
+                                } else if target.is_file()
+                                    && lsp_auto_enabled(state)
+                                    && let Some((server, active_path, active_text, _, _)) =
+                                        lsp_context(state)
+                                {
+                                    let old_path = target.clone();
+                                    let new_for_lsp = new_path.clone();
+                                    state.status = format!("Rinomina {}…", old_path.display());
+                                    return Task::perform(
+                                        async move {
+                                            let old_for_lsp = old_path.clone();
+                                            let result = tokio::task::spawn_blocking(move || {
+                                                oxi_lsp::will_rename_files(
+                                                    &server,
+                                                    &active_path,
+                                                    &active_text,
+                                                    &[(old_for_lsp, new_for_lsp)],
+                                                    Duration::from_secs(6),
+                                                )
+                                                .map_err(|error| error.to_string())
+                                            })
+                                            .await
+                                            .unwrap_or_else(|error| Err(error.to_string()));
+                                            (target, new_path, result)
+                                        },
+                                        |(old, new, result)| Msg::FileRenameReady(old, new, result),
+                                    );
                                 } else {
-                                    fs::rename(&target, &new_path).map_err(|e| e.to_string())
+                                    match finish_file_rename(state, &target, &new_path) {
+                                        Ok(()) => state.status = format!("Fatto: {name}"),
+                                        Err(error) => {
+                                            state.status =
+                                                format!("Operazione non riuscita: {error}");
+                                        }
+                                    }
                                 }
                             }
-                        };
-                        state.status = match result {
-                            Ok(()) => format!("Fatto: {name}"),
-                            Err(error) => format!("Operazione non riuscita: {error}"),
-                        };
-                        state.refresh_file_browser();
-                        state.refresh_project_includes();
+                        }
                     }
                 }
                 PromptKind::PreviewZoom => {
@@ -1018,7 +1062,76 @@ pub(crate) fn update_menus(state: &mut State, msg: Msg) -> Task<Msg> {
         Msg::ReplaceOne => replace_current(state),
         Msg::ReplaceAll => replace_all(state),
         Msg::InfoClose => state.info = None,
+        Msg::FileRenameReady(old, new, result) => {
+            if let Ok(workspace) = result {
+                for (path, edits) in &workspace.edits {
+                    apply_lsp_edits(state, path, edits);
+                }
+                apply_workspace_resources(state, &workspace.resources);
+            }
+            let name = new
+                .file_name()
+                .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+            let renamed = finish_file_rename(state, &old, &new);
+            match renamed {
+                Ok(()) => {
+                    state.status = format!("Fatto: {name}");
+                    if let Some((server, active_path, active_text, _, _)) = lsp_context(state) {
+                        let files = vec![(old, new)];
+                        state.background.push(Task::perform(
+                            async move {
+                                tokio::task::spawn_blocking(move || {
+                                    oxi_lsp::did_rename_files(
+                                        &server,
+                                        &active_path,
+                                        &active_text,
+                                        &files,
+                                    )
+                                    .map_err(|error| error.to_string())
+                                })
+                                .await
+                                .unwrap_or_else(|error| Err(error.to_string()))
+                            },
+                            Msg::LspNotificationDone,
+                        ));
+                    }
+                }
+                Err(error) => state.status = format!("Operazione non riuscita: {error}"),
+            }
+        }
+        Msg::LspNotificationDone(result) => {
+            if let Err(error) = result {
+                state.status = format!("LSP: {}", lsp_error_hint(&error));
+            }
+        }
         _ => unreachable!("variante fuori dal gruppo"),
     }
     Task::none()
+}
+
+/// Rinomina il file/cartella su disco e aggiorna i percorsi delle schede
+/// aperte (inclusi i file dentro una cartella rinominata).
+fn finish_file_rename(state: &mut State, old: &Path, new: &Path) -> Result<(), String> {
+    let was_dir = old.is_dir();
+    fs::rename(old, new).map_err(|error| error.to_string())?;
+    let tabs = state.model.snapshot().tabs.clone();
+    for tab in tabs.iter() {
+        let Some(path) = tab.path.as_ref() else {
+            continue;
+        };
+        if same_file_path(path, old) {
+            state.model.apply(Command::SetPath {
+                tab: tab.id,
+                path: new.to_path_buf(),
+            });
+        } else if was_dir && let Ok(relative) = path.strip_prefix(old) {
+            state.model.apply(Command::SetPath {
+                tab: tab.id,
+                path: new.join(relative),
+            });
+        }
+    }
+    state.refresh_file_browser();
+    state.refresh_project_includes();
+    Ok(())
 }

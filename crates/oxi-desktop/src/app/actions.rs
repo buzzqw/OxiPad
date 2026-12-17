@@ -2325,6 +2325,8 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
         Action::LspCodeActions => return start_lsp_code_actions(state),
         Action::LspReferences => return start_lsp_references(state),
         Action::LspCallHierarchy => return start_lsp_call_hierarchy(state),
+        Action::LspTypeDefinition => return start_lsp_type_definition(state),
+        Action::LspImplementation => return start_lsp_implementation(state),
         Action::LspRename => {
             let selected = state
                 .active_editor()

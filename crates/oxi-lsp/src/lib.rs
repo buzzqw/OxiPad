@@ -461,6 +461,24 @@ fn parse_workspace_edit_full(result: &Value) -> WorkspaceEdit {
     }
 }
 
+/// Risultato di `workspace/willRenameFiles`: un WorkspaceEdit, un array o null.
+fn parse_will_rename_result(result: &Value) -> WorkspaceEdit {
+    match result {
+        Value::Array(items) => {
+            let mut merged = WorkspaceEdit::default();
+            for item in items {
+                let edit = parse_workspace_edit_full(item);
+                merged.edits.extend(edit.edits);
+                merged.resources.extend(edit.resources);
+            }
+            merged.edits = group_edits(merged.edits);
+            merged
+        }
+        Value::Object(_) => parse_workspace_edit_full(result),
+        _ => WorkspaceEdit::default(),
+    }
+}
+
 /// Numero massimo di simboli restituiti da [`workspace_symbols`].
 const MAX_LSP_SYMBOLS: usize = 200;
 
@@ -860,6 +878,58 @@ impl PersistentSession {
             edits: group_edits(edits),
             resources,
         })
+    }
+
+    fn will_rename_files(
+        &mut self,
+        server: &LspServer,
+        path: &Path,
+        text: &str,
+        files: &[(PathBuf, PathBuf)],
+        timeout: Duration,
+    ) -> Result<WorkspaceEdit, LspError> {
+        self.ensure_document(server, path, text)?;
+        let file_list: Vec<Value> = files
+            .iter()
+            .map(|(old_path, new_path)| {
+                json!({
+                    "oldUri": path_to_uri(old_path),
+                    "newUri": path_to_uri(new_path)
+                })
+            })
+            .collect();
+        let id = self.next_id;
+        self.next_id += 1;
+        write_message(
+            &mut self.stdin,
+            &json!({
+                "jsonrpc":"2.0",
+                "id":id,
+                "method":"workspace/willRenameFiles",
+                "params":{"files": file_list}
+            }),
+        )?;
+        let response = match self.wait_response(id, timeout) {
+            Ok(response) => response,
+            Err(LspError::Protocol(message))
+                if message.contains("-32601")
+                    || message.to_ascii_lowercase().contains("method not found") =>
+            {
+                return Ok(WorkspaceEdit::default());
+            }
+            Err(error) => return Err(error),
+        };
+        Ok(parse_will_rename_result(
+            response.get("result").unwrap_or(&Value::Null),
+        ))
+    }
+
+    fn notify(&mut self, method: &str, params: Value) -> Result<(), LspError> {
+        // Le notifiche non hanno `id`; DAP/LSP non richiedono una risposta.
+        write_message(
+            &mut self.stdin,
+            &json!({"jsonrpc": "2.0", "method": method, "params": params}),
+        )
     }
 
     fn semantic_tokens(
@@ -1470,6 +1540,81 @@ pub fn definition(
     Ok(Vec::new())
 }
 
+/// Definizione del tipo sotto il cursore (`textDocument/typeDefinition`).
+pub fn type_definition(
+    server: &LspServer,
+    path: &Path,
+    text: &str,
+    line: u64,
+    column: u64,
+    timeout: Duration,
+) -> Result<Vec<LspLocation>, LspError> {
+    optional_locations(
+        server,
+        path,
+        text,
+        "textDocument/typeDefinition",
+        line,
+        column,
+        timeout,
+    )
+}
+
+/// Implementazioni del simbolo sotto il cursore (`textDocument/implementation`).
+pub fn implementation(
+    server: &LspServer,
+    path: &Path,
+    text: &str,
+    line: u64,
+    column: u64,
+    timeout: Duration,
+) -> Result<Vec<LspLocation>, LspError> {
+    optional_locations(
+        server,
+        path,
+        text,
+        "textDocument/implementation",
+        line,
+        column,
+        timeout,
+    )
+}
+
+fn optional_locations(
+    server: &LspServer,
+    path: &Path,
+    text: &str,
+    method: &str,
+    line: u64,
+    column: u64,
+    timeout: Duration,
+) -> Result<Vec<LspLocation>, LspError> {
+    let uri = path_to_uri(path);
+    let response = match request(
+        server,
+        path,
+        text,
+        method,
+        json!({
+            "textDocument": {"uri": uri},
+            "position": {"line": line, "character": column}
+        }),
+        timeout,
+    ) {
+        Ok(response) => response,
+        Err(LspError::Protocol(message))
+            if message.contains("-32601")
+                || message.to_ascii_lowercase().contains("method not found") =>
+        {
+            return Ok(Vec::new());
+        }
+        Err(error) => return Err(error),
+    };
+    Ok(parse_locations(
+        response.get("result").unwrap_or(&Value::Null),
+    ))
+}
+
 /// Trova riferimenti (`textDocument/references`, inclusa la dichiarazione).
 pub fn references(
     server: &LspServer,
@@ -1911,6 +2056,63 @@ pub fn execute_command(
 ) -> Result<Vec<(PathBuf, Vec<TextEdit>)>, LspError> {
     execute_command_workspace(server, path, text, command, arguments, timeout)
         .map(|workspace| workspace.edits)
+}
+
+/// Chiede al server le modifiche necessarie prima di rinominare/spostare file
+/// (`workspace/willRenameFiles`), ad esempio gli import aggiornati.
+pub fn will_rename_files(
+    server: &LspServer,
+    path: &Path,
+    text: &str,
+    files: &[(PathBuf, PathBuf)],
+    timeout: Duration,
+) -> Result<WorkspaceEdit, LspError> {
+    for attempt in 0..2 {
+        let (key, session) = acquire_session(server, path, timeout)?;
+        let result = {
+            let mut guard = session
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            guard.will_rename_files(server, path, text, files, timeout)
+        };
+        match result {
+            Ok(workspace) => return Ok(workspace),
+            Err(error) => {
+                sessions()
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .remove(&key);
+                if attempt == 1 {
+                    return Err(error);
+                }
+            }
+        }
+    }
+    unreachable!("loop ritorna")
+}
+
+/// Notifica `workspace/didRenameFiles` dopo che i file sono stati rinominati.
+pub fn did_rename_files(
+    server: &LspServer,
+    path: &Path,
+    text: &str,
+    files: &[(PathBuf, PathBuf)],
+) -> Result<(), LspError> {
+    let (_, session) = acquire_session(server, path, Duration::from_secs(6))?;
+    let mut guard = session
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    guard.ensure_document(server, path, text)?;
+    let file_list: Vec<Value> = files
+        .iter()
+        .map(|(old_path, new_path)| {
+            json!({
+                "oldUri": path_to_uri(old_path),
+                "newUri": path_to_uri(new_path)
+            })
+        })
+        .collect();
+    guard.notify("workspace/didRenameFiles", json!({"files": file_list}))
 }
 
 /// Modifiche dirette nel risultato di `workspace/executeCommand` (oggetto
@@ -2615,6 +2817,24 @@ mod tests {
         assert_eq!(text_offset(text, 1, 1), 0);
         assert_eq!(text_offset(text, 1, 3), 5); // 'b' dopo emoji (2 unità UTF-16)
         assert_eq!(text_offset(text, 2, 1), 7);
+    }
+
+    #[test]
+    fn parses_will_rename_result_array_and_object() {
+        let merged = parse_will_rename_result(&json!([
+            {"changes": {"file:///tmp/a.rs": [
+                {"range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 3}}, "newText": "use b;"}
+            ]}},
+            {"documentChanges": [
+                {"kind": "create", "uri": "file:///tmp/new.rs"}
+            ]}
+        ]));
+        assert_eq!(merged.edits.len(), 1);
+        assert_eq!(merged.resources.len(), 1);
+        assert_eq!(merged.edits[0].0, PathBuf::from("/tmp/a.rs"));
+        assert!(parse_will_rename_result(&Value::Null).edits.is_empty());
+        let single = parse_will_rename_result(&json!({"changes": {"file:///tmp/b.rs": []}}));
+        assert_eq!(single.edits.len(), 1);
     }
 
     #[test]

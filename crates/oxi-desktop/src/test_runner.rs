@@ -850,13 +850,19 @@ fn status_from_output(name: &str, output: &str) -> Option<TestStatus> {
             }
         }
         // Go: `--- PASS: TestName` / `--- FAIL: TestName`.
+        let matches_go = |test_name: &str| {
+            test_name == name
+                || test_name
+                    .strip_prefix(name)
+                    .is_some_and(|rest| rest.starts_with('/'))
+        };
         if let Some(rest) = trimmed.strip_prefix("--- PASS: ")
-            && rest.split_whitespace().next() == Some(name)
+            && rest.split_whitespace().next().is_some_and(matches_go)
         {
             return Some(TestStatus::Passed);
         }
         if let Some(rest) = trimmed.strip_prefix("--- FAIL: ")
-            && rest.split_whitespace().next() == Some(name)
+            && rest.split_whitespace().next().is_some_and(matches_go)
         {
             return Some(TestStatus::Failed);
         }
@@ -974,6 +980,14 @@ mod tests {
         );
         assert_eq!(
             status_from_output("test_sum", "tests/test_sum.py::test_sum PASSED\n"),
+            Some(TestStatus::Passed)
+        );
+        assert_eq!(
+            status_from_output("TestSum", "--- PASS: TestSum/case (0.00s)\n"),
+            Some(TestStatus::Passed)
+        );
+        assert_eq!(
+            status_from_output("sums", "  ✓ sums (2 ms)\n"),
             Some(TestStatus::Passed)
         );
     }
