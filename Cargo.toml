@@ -75,7 +75,6 @@ edition = "2024"
 rust-version = "1.85"
 license = "Apache-2.0"
 authors = ["Andres Zanzani <azanzani@gmail.com>"]
-homepage = "https://github.com/buzzqw/OxiPad"
 
 [profile.dev]
 debug = 0
