@@ -130,29 +130,34 @@ impl PdfDocument {
     /// Apre il documento una volta (hayro per il render, lopdf per
     /// i link; se lopdf non riesce, i link sono semplicemente vuoti).
     pub fn open(bytes: Vec<u8>) -> Result<Self, PdfError> {
+        // Un solo buffer condiviso tra hayro e il thread lopdf: prima
+        // `bytes.clone()` teneva una seconda copia dell'intero PDF in
+        // memoria finché il parse dei link non finiva.
+        let shared: std::sync::Arc<Vec<u8>> = std::sync::Arc::new(bytes);
         let links_doc = LinksDoc::default();
         let pending = std::sync::Arc::clone(&links_doc);
-        let copy = bytes.clone();
+        let worker_bytes = std::sync::Arc::clone(&shared);
         // lopdf (83 ms su un PDF da 1,4 MB contro 5 ms di hayro) lavora
         // mentre hayro disegna; un panic di lopdf lascia solo i link vuoti.
         std::thread::spawn(move || {
             let loaded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                lopdf::Document::load_mem(&copy).ok()
+                lopdf::Document::load_mem(worker_bytes.as_slice()).ok()
             }))
             .ok()
             .flatten();
             let _ = pending.set(loaded);
         });
-        Self::from_parts(bytes, links_doc)
+        Self::from_parts(shared, links_doc)
     }
 
     fn open_render_only(bytes: Vec<u8>) -> Result<Self, PdfError> {
         let links_doc = LinksDoc::default();
         let _ = links_doc.set(None);
-        Self::from_parts(bytes, links_doc)
+        let shared: std::sync::Arc<Vec<u8>> = std::sync::Arc::new(bytes);
+        Self::from_parts(shared, links_doc)
     }
 
-    fn from_parts(bytes: Vec<u8>, links_doc: LinksDoc) -> Result<Self, PdfError> {
+    fn from_parts(bytes: std::sync::Arc<Vec<u8>>, links_doc: LinksDoc) -> Result<Self, PdfError> {
         let pdf = Pdf::new(bytes).map_err(|error| PdfError::Parse(format!("{error:?}")))?;
         Ok(Self { pdf, links_doc })
     }

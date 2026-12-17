@@ -11,47 +11,70 @@ const BLOCK: usize = 1024;
 
 #[derive(Debug, Clone)]
 struct Block {
-    rows: Vec<Vec<usize>>,
-    /// `cum[i]` = righe visuali nelle righe `0..i` del blocco; l'ultimo
-    /// elemento è il totale del blocco. Permette ricerche binarie sia per
-    /// riga logica sia per riga visuale senza sommare le righe ogni volta.
-    cum: Vec<u64>,
+    /// Colonne di inizio delle righe visuali, appiattite: le righe della
+    /// riga logica `i` stanno in `starts[offsets[i]..offsets[i + 1]]`.
+    /// Prima ogni riga logica aveva il proprio `Vec<usize>` (24 byte +
+    /// heap anche per una riga che sta in una sola riga visuale).
+    starts: Vec<usize>,
+    /// `offsets[i]` = indice in `starts` della prima riga visuale della
+    /// riga logica `i`, e anche numero di righe visuali prima di `i`.
+    offsets: Vec<usize>,
     /// Righe visuali prima di questo blocco.
     prefix: u64,
-    /// Riga logica di `rows[0]`.
+    /// Riga logica di `offsets[0]`.
     first_line: usize,
 }
 
 impl Block {
     fn new(rows: Vec<Vec<usize>>) -> Self {
-        let mut cum = Vec::with_capacity(rows.len() + 1);
-        let mut total = 0u64;
-        cum.push(0);
-        for starts in &rows {
-            total += starts.len() as u64;
-            cum.push(total);
+        let total: usize = rows.iter().map(Vec::len).sum();
+        let mut starts = Vec::with_capacity(total);
+        let mut offsets = Vec::with_capacity(rows.len() + 1);
+        offsets.push(0);
+        for row in &rows {
+            starts.extend_from_slice(row);
+            offsets.push(starts.len());
         }
         Self {
-            rows,
-            cum,
+            starts,
+            offsets,
             prefix: 0,
             first_line: 0,
         }
     }
 
-    fn rebuild_cum(&mut self) {
-        self.cum.clear();
-        self.cum.reserve(self.rows.len() + 1);
-        let mut total = 0u64;
-        self.cum.push(0);
-        for starts in &self.rows {
-            total += starts.len() as u64;
-            self.cum.push(total);
-        }
+    fn row_count(&self) -> usize {
+        self.offsets.len().saturating_sub(1)
+    }
+
+    fn row(&self, offset: usize) -> &[usize] {
+        let begin = self.offsets[offset];
+        let end = self.offsets[offset + 1];
+        &self.starts[begin..end]
     }
 
     fn total(&self) -> u64 {
-        self.cum.last().copied().unwrap_or(0)
+        self.offsets.last().copied().unwrap_or(0) as u64
+    }
+
+    fn split(&self, offset: usize) -> (Self, Self) {
+        let cut = self.offsets[offset];
+        let left = Self {
+            starts: self.starts[..cut].to_vec(),
+            offsets: self.offsets[..=offset].to_vec(),
+            prefix: 0,
+            first_line: 0,
+        };
+        let right = Self {
+            starts: self.starts[cut..].to_vec(),
+            offsets: self.offsets[offset..]
+                .iter()
+                .map(|value| value - cut)
+                .collect(),
+            prefix: 0,
+            first_line: 0,
+        };
+        (left, right)
     }
 }
 
@@ -78,8 +101,8 @@ impl WrapIndex {
             .map_or(0, |block| block.prefix + block.total())
     }
 
-    /// `(blocco, offset)` dell'indicazione logica `line`, con ricerca
-    /// binaria sui `first_line` dei blocchi.
+    /// `(blocco, offset)` della riga logica `line`, con ricerca binaria
+    /// sui `first_line` dei blocchi.
     fn block_for_line(&self, line: usize) -> Option<(usize, usize)> {
         if self.blocks.is_empty() || line >= self.len {
             return None;
@@ -91,7 +114,7 @@ impl WrapIndex {
             .saturating_sub(1)
             .min(self.blocks.len().saturating_sub(1));
         let block = &self.blocks[index];
-        if line < block.first_line + block.rows.len() {
+        if line < block.first_line + block.row_count() {
             Some((index, line - block.first_line))
         } else {
             None
@@ -104,14 +127,14 @@ impl WrapIndex {
         } else {
             let previous = &self.blocks[from - 1];
             (
-                previous.first_line + previous.rows.len(),
+                previous.first_line + previous.row_count(),
                 previous.prefix + previous.total(),
             )
         };
         for block in self.blocks.iter_mut().skip(from) {
             block.first_line = first_line;
             block.prefix = prefix;
-            first_line += block.rows.len();
+            first_line += block.row_count();
             prefix += block.total();
         }
     }
@@ -125,7 +148,7 @@ impl WrapIndex {
             return 0;
         };
         let block = &self.blocks[index];
-        block.prefix + block.cum.get(offset).copied().unwrap_or(0)
+        block.prefix + block.offsets.get(offset).copied().unwrap_or(0) as u64
     }
 
     /// Riga visuale `visual` -> `(linea logica, prefisso visuale)`.
@@ -139,7 +162,7 @@ impl WrapIndex {
             .saturating_sub(1)
             .min(last);
         let block = &self.blocks[index];
-        let Some(last_row) = block.rows.len().checked_sub(1) else {
+        let Some(last_row) = block.row_count().checked_sub(1) else {
             return (block.first_line, block.prefix);
         };
         let local = visual.saturating_sub(block.prefix);
@@ -147,18 +170,18 @@ impl WrapIndex {
             last_row
         } else {
             block
-                .cum
-                .partition_point(|&count| count <= local)
+                .offsets
+                .partition_point(|&count| count as u64 <= local)
                 .saturating_sub(1)
                 .min(last_row)
         };
-        let start = block.cum.get(offset).copied().unwrap_or(0);
+        let start = block.offsets.get(offset).copied().unwrap_or(0) as u64;
         (block.first_line + offset, block.prefix + start)
     }
 
-    pub(crate) fn rows_of(&self, line: usize) -> Option<&Vec<usize>> {
+    pub(crate) fn rows_of(&self, line: usize) -> Option<&[usize]> {
         let (index, offset) = self.block_for_line(line)?;
-        Some(&self.blocks[index].rows[offset])
+        Some(self.blocks[index].row(offset))
     }
 
     pub(crate) fn rebuild(&mut self, line_count: usize, rows: impl Iterator<Item = Vec<usize>>) {
@@ -193,9 +216,15 @@ impl WrapIndex {
         if offset == 0 {
             return index;
         }
-        let tail_rows = self.blocks[index].rows.split_off(offset);
-        self.blocks[index].rebuild_cum();
-        self.blocks.insert(index + 1, Block::new(tail_rows));
+        let old_first_line = self.blocks[index].first_line;
+        let old_prefix = self.blocks[index].prefix;
+        let (mut left, right) = self.blocks[index].split(offset);
+        // The left half keeps the position of the original block; only the
+        // blocks from the split point onward need recomputing.
+        left.first_line = old_first_line;
+        left.prefix = old_prefix;
+        self.blocks[index] = left;
+        self.blocks.insert(index + 1, right);
         self.recompute_meta(index + 1);
         index + 1
     }
@@ -227,9 +256,12 @@ impl WrapIndex {
         self.recompute_meta(start_block);
         // Blocchi troppo numerosi dopo molte modifiche sparse: ricompatta.
         if self.blocks.len() > self.len / BLOCK * 4 + 64 {
+            let old = std::mem::take(&mut self.blocks);
             let mut rows = Vec::with_capacity(self.len);
-            for block in self.blocks.drain(..) {
-                rows.extend(block.rows);
+            for block in &old {
+                for offset in 0..block.row_count() {
+                    rows.push(block.row(offset).to_vec());
+                }
             }
             let count = rows.len();
             self.rebuild(count, rows.into_iter());
@@ -252,7 +284,12 @@ mod tests {
         let mut prefix = Vec::new();
         let mut total = 0u64;
         for line in 0..index.len() {
-            rows.push(index.rows_of(line).cloned().unwrap_or_default());
+            rows.push(
+                index
+                    .rows_of(line)
+                    .map(<[usize]>::to_vec)
+                    .unwrap_or_default(),
+            );
             prefix.push(total);
             total += rows.last().unwrap().len() as u64;
         }
@@ -274,7 +311,7 @@ mod tests {
                 index.line_prefix(line),
                 rows[..line].iter().map(|r| r.len() as u64).sum::<u64>()
             );
-            assert_eq!(index.rows_of(line), Some(&rows[line]));
+            assert_eq!(index.rows_of(line), Some(rows[line].as_slice()));
         }
         let mut model = rows.clone();
         let edits = [

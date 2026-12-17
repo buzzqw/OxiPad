@@ -1015,9 +1015,13 @@ impl Editor {
     /// Testo attorno a `at`: `(inizio, finestra)`. Per i documenti normali
     /// è tutto il testo (inizio 0, nessuna copia); per quelli a pezzi una
     /// finestra di `radius` byte per lato, sui confini di carattere.
-    pub fn text_near(&self, at: usize, radius: usize) -> (usize, &str) {
+    ///
+    /// La finestra non entra nella cache `slices`: una finestra da 1 MB
+    /// accodata a ogni movimento del cursore su un documento a pezzi
+    /// cresceva la memoria finché non arrivava una modifica.
+    pub fn text_near(&self, at: usize, radius: usize) -> (usize, std::borrow::Cow<'_, str>) {
         if !self.is_piecewise() {
-            return (0, self.whole());
+            return (0, std::borrow::Cow::Borrowed(self.whole()));
         }
         let len = self.doc_len();
         let mut start = at.min(len).saturating_sub(radius);
@@ -1028,7 +1032,7 @@ impl Editor {
         while !self.is_boundary(end) {
             end += 1;
         }
-        (start, self.slice(start, end))
+        (start, self.read_range(start, end))
     }
 
     /// Fine riga del documento per la barra di stato e i menu: `"CRLF"`,
@@ -2210,7 +2214,7 @@ impl Editor {
         self.ensure_wrap_index();
         let column = self.display_column(line, byte);
         let index = self.wrap_index.borrow();
-        let slice: &[usize] = index.rows_of(line).map(Vec::as_slice).unwrap_or(&[]);
+        let slice: &[usize] = index.rows_of(line).unwrap_or(&[]);
         let row = match slice.binary_search(&column) {
             Ok(index) => index,
             Err(index) => index.saturating_sub(1),

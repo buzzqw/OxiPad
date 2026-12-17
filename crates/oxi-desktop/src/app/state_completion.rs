@@ -295,17 +295,24 @@ impl State {
             let Some(editor) = self.documents.get(&tab) else {
                 return;
             };
-            // Documenti a pezzi: finestra di 1 MB attorno al cursore.
-            let (base, text) = editor.text_near(editor.selection().head.0 as usize, 1024 * 1024);
-            let caret = (editor.selection().head.0 as usize - base).min(text.len());
-            let window = pair_window(text, caret);
+            let head = editor.selection().head.0 as usize;
+            // Prima basta la piccola finestra ±40 byte: `pair_window` guarda
+            // solo ±32 byte attorno al cursore e se lì non c'è una parentesi
+            // o un ambiente `find_matching_pair` non può trovare nulla. Solo
+            // quando serve si legge la finestra da 1 MB (su un documento a
+            // pezzi sono 2 MB di copia per ogni movimento del cursore).
+            let (small_base, small_text) = editor.text_near(head, 40);
+            let small_caret = head.saturating_sub(small_base).min(small_text.len());
+            let window = pair_window(&small_text, small_caret);
             let near_pair = window
                 .bytes()
                 .any(|b| matches!(b, b'{' | b'}' | b'[' | b']' | b'(' | b')'))
                 || window.contains("\\begin{")
                 || window.contains("\\end{");
             if near_pair {
-                oxi_editor::find_matching_pair(text, caret)
+                let (base, text) = editor.text_near(head, 1024 * 1024);
+                let caret = head.saturating_sub(base).min(text.len());
+                oxi_editor::find_matching_pair(&text, caret)
                     .map(|pair| {
                         pair.iter()
                             .map(|(start, stop)| ((base + start) as u64, (base + stop) as u64))

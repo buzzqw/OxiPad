@@ -206,18 +206,35 @@ impl LineIndex {
     }
 
     /// Lunghezza in byte della riga più lunga (fine = inizio successivo).
+    ///
+    /// It walks the stored starts directly: `get` on the block form does a
+    /// binary search per line, which made this O(lines · log blocks) on the
+    /// huge files where it is called (opening a 64 MB+ document).
     pub(crate) fn longest_span(&self, total: usize) -> usize {
-        let mut longest = 0;
-        let mut previous = None;
-        for line in 0..self.len() {
-            let start = self.get(line);
+        let mut longest = 0usize;
+        let mut previous: Option<usize> = None;
+        let mut visit = |start: usize| {
             if let Some(previous) = previous {
-                longest = longest.max(start - previous);
+                longest = longest.max(start.saturating_sub(previous));
             }
             previous = Some(start);
+        };
+        match self {
+            Self::Flat(starts) => {
+                for &start in starts {
+                    visit(start);
+                }
+            }
+            Self::Blocks { blocks, .. } => {
+                for block in blocks {
+                    for index in 0..block.starts.len() {
+                        visit(block.get(index));
+                    }
+                }
+            }
         }
         if let Some(previous) = previous {
-            longest = longest.max(total - previous);
+            longest = longest.max(total.saturating_sub(previous));
         }
         longest
     }

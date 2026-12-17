@@ -2432,7 +2432,7 @@ fn document_text<'a>(state: &'a State, path: &Path) -> std::borrow::Cow<'a, str>
                 // comment, preambolo, radice del progetto), come per i
                 // file letti dal disco; niente copia di gigabyte.
                 if editor.is_piecewise() {
-                    std::borrow::Cow::Borrowed(editor.text_near(0, 1024 * 1024).1)
+                    editor.text_near(0, 1024 * 1024).1
                 } else {
                     std::borrow::Cow::Borrowed(editor.text())
                 }

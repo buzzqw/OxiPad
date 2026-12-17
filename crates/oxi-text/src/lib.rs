@@ -259,6 +259,11 @@ pub struct TextBuffer {
     /// Testo cancellato all'indietro accumulato al contrario per il gruppo
     /// undo attivo: evita `insert_str(0, ...)` O(n²) a ogni backspace.
     delete_pending: String,
+    /// Prossima lunghezza di `edit_bytes` a cui vale la pena riscansionare
+    /// tutti i pezzi per decidere se compattare: dopo la soglia di 1 MiB un
+    /// tasto non deve più pagare O(pezzi) quando la ratio live/allocata è
+    /// buona.
+    compact_check_at: usize,
     /// Test hook: when set inside the crate, [`TextBuffer::now`] returns
     /// this instead of the system clock so grouping tests are
     /// deterministic.  No public setter exists.
@@ -300,6 +305,7 @@ impl TextBuffer {
             last_group: None,
             last_edit_at: None,
             delete_pending: String::new(),
+            compact_check_at: 0,
             now_override: None,
         })
     }
@@ -354,6 +360,7 @@ impl TextBuffer {
             last_group: None,
             last_edit_at: None,
             delete_pending: String::new(),
+            compact_check_at: 0,
             now_override: None,
         })
     }
@@ -964,9 +971,13 @@ impl TextBuffer {
     /// una copia testuale e cancellazioni/undo non la recuperavano mai).
     fn compact_edit_bytes(&mut self) {
         const MIN_COMPACT: usize = 1 << 20;
-        if self.edit_bytes.len() < MIN_COMPACT {
+        if self.edit_bytes.len() < MIN_COMPACT || self.edit_bytes.len() < self.compact_check_at {
             return;
         }
+        // Ricontrolla solo dopo altri 256 KiB di edit: i byte morti in eccesso
+        // restano limitati a questo margine, evitando la scansione di tutti i
+        // pezzi a ogni tasto quando `edit_bytes` è grande ma quasi tutto vivo.
+        self.compact_check_at = self.edit_bytes.len() + MIN_COMPACT / 4;
         let live: u64 = self
             .pieces
             .iter()
@@ -987,6 +998,7 @@ impl TextBuffer {
             }
         }
         self.edit_bytes = compacted;
+        self.compact_check_at = self.edit_bytes.len() + MIN_COMPACT / 4;
     }
 
     /// Index of the piece holding `offset` (the last piece for `offset ==
