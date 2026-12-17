@@ -53,6 +53,7 @@ oxi-latex-project = { path = "../oxi-latex-project" }
 oxi-cwl = { path = "../oxi-cwl" }
 portable-pty = "0.9"
 alacritty_terminal = "0.26"
+oxi-dap = { path = "../oxi-dap" }
 oxi-lsp = { path = "../oxi-lsp" }
 oxi-plugin = { path = "../oxi-plugin" }
 oxi-spreadsheet = { path = "../oxi-spreadsheet" }

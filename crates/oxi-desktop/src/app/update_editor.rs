@@ -81,6 +81,7 @@ pub(crate) fn update_editor(state: &mut State, msg: Msg) -> Task<Msg> {
             state.ensure_git();
             state.update_bracket_match();
             state.update_editor_diagnostics();
+            debug_session::sync_editor_breakpoints(state);
             // Cerca/Sostituisci segue il documento attivo: i match della
             // scheda precedente non devono restare (offset non validi sul
             // nuovo testo).
@@ -213,6 +214,7 @@ pub(crate) fn update_editor(state: &mut State, msg: Msg) -> Task<Msg> {
             }
             state.latex_hover = None;
             state.lsp_hover = None;
+            debug_session::sync_editor_breakpoints(state);
             let is_key = matches!(action, EditorMsg::Key(_));
             let completion_key = matches!(
                 &action,
@@ -484,6 +486,7 @@ pub(crate) fn update_editor(state: &mut State, msg: Msg) -> Task<Msg> {
             }
             state.ensure_git();
             state.update_editor_diagnostics();
+            debug_session::sync_editor_breakpoints(state);
         }
         Msg::EscapeCaptured(event) => {
             // Solo dove Esc deve chiudere qualcosa: nell'editor un widget

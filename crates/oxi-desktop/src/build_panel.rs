@@ -721,6 +721,12 @@ pub fn view(state: &State) -> Element<'_, Msg> {
             Msg::BuildTab(3),
             c
         ),
+        tab(
+            "Debug".to_string(),
+            state.build_tab == 4,
+            Msg::BuildTab(4),
+            c
+        ),
     ]
     .spacing(1)
     .padding(Padding::from([0.0, 6.0]));
@@ -728,6 +734,7 @@ pub fn view(state: &State) -> Element<'_, Msg> {
         1 => errors_view(state),
         2 => build_diagnostics_panel(state),
         3 => task_view(state),
+        4 => debug_view(state),
         _ => log_view(state),
     };
     column![toolbar, container(body).height(Length::Fill), tabs]
@@ -974,6 +981,186 @@ fn task_view(state: &State) -> Element<'_, Msg> {
         );
     }
     body.height(Length::Fill).into()
+}
+
+/// Scheda Debug: controlli di esecuzione, call stack, scope/variabili e
+/// output dell'adattatore DAP.
+fn debug_view(state: &State) -> Element<'_, Msg> {
+    let c = chrome(state);
+    let red = Color::from_rgb8(0xf4, 0x47, 0x47);
+    let session = state.debug_session.as_ref();
+    let live = session.is_some_and(|session| !session.terminated);
+    let paused = session.is_some_and(|session| {
+        !session.terminated && !session.running && session.stopped_thread.is_some()
+    });
+    let breakpoints: usize = state.debug_breakpoints.values().map(BTreeSet::len).sum();
+    let controls = row![
+        small_button(
+            c,
+            "▶ Avvia",
+            (!live).then_some(Msg::Activate(Action::DebugStart)),
+            c.text
+        ),
+        small_button(
+            c,
+            "Continua",
+            paused.then_some(Msg::Activate(Action::DebugContinue)),
+            c.text
+        ),
+        small_button(
+            c,
+            "Passo",
+            paused.then_some(Msg::Activate(Action::DebugStepOver)),
+            c.text
+        ),
+        small_button(
+            c,
+            "Entra",
+            paused.then_some(Msg::Activate(Action::DebugStepInto)),
+            c.text
+        ),
+        small_button(
+            c,
+            "Fuori",
+            paused.then_some(Msg::Activate(Action::DebugStepOut)),
+            c.text
+        ),
+        small_button(
+            c,
+            "■ Stop",
+            live.then_some(Msg::Activate(Action::DebugStop)),
+            red
+        ),
+        small_button(
+            c,
+            "◆ Breakpoint",
+            Some(Msg::Activate(Action::DebugToggleBreakpoint)),
+            c.text
+        ),
+        small_button(
+            c,
+            "Pulisci BP",
+            (breakpoints > 0).then_some(Msg::Activate(Action::DebugClearBreakpoints)),
+            c.text
+        ),
+    ]
+    .spacing(4)
+    .align_y(iced::Alignment::Center)
+    .wrap()
+    .vertical_spacing(4.0);
+
+    let status = match session {
+        Some(session) => format!(
+            "{} · {} · {} · breakpoint: {}",
+            session.adapter,
+            session.status,
+            if session.terminated {
+                "terminato"
+            } else if session.running {
+                "in esecuzione"
+            } else {
+                "in pausa"
+            },
+            breakpoints
+        ),
+        None => format!(
+            "Nessuna sessione di debug. Avvia con Build&Run → Avvia debug (breakpoint: {breakpoints})."
+        ),
+    };
+    let mut frames = column![].spacing(0);
+    if let Some(session) = session {
+        if session.frames.is_empty() {
+            frames = frames.push(
+                text("Nessun frame (programma in esecuzione o terminato)")
+                    .size(11)
+                    .color(c.text_dim),
+            );
+        }
+        for (index, frame) in session.frames.iter().enumerate() {
+            let location = frame.path.as_ref().map_or_else(
+                || format!("riga {}", frame.line),
+                |path| format!("{}:{}", path.display(), frame.line),
+            );
+            let selected = session.selected_frame == Some(index);
+            frames = frames.push(
+                mouse_area(
+                    container(
+                        text(format!("{}  —  {location}", frame.name))
+                            .size(11)
+                            .font(Font::MONOSPACE)
+                            .color(c.text),
+                    )
+                    .padding(Padding::from([2.0, 8.0]))
+                    .width(Length::Fill)
+                    .style(move |_| container::Style {
+                        background: selected.then_some(Background::Color(c.tab_active)),
+                        ..Default::default()
+                    }),
+                )
+                .on_press(Msg::DapSelectFrame(index)),
+            );
+        }
+    }
+    let mut variables = column![].spacing(0);
+    if let Some(session) = session {
+        for scope in &session.scopes {
+            variables = variables.push(text(scope.name.clone()).size(11).color(c.text_dim));
+            for variable in &scope.variables {
+                let type_name = if variable.type_name.is_empty() {
+                    String::new()
+                } else {
+                    format!("  [{}]", variable.type_name)
+                };
+                variables = variables.push(
+                    container(
+                        text(format!(
+                            "  {} = {}{type_name}",
+                            variable.name, variable.value
+                        ))
+                        .size(11)
+                        .font(Font::MONOSPACE)
+                        .color(c.text),
+                    )
+                    .padding(Padding::from([1.0, 4.0]))
+                    .width(Length::Fill),
+                );
+            }
+        }
+        if session.scopes.is_empty() && paused {
+            variables = variables.push(
+                text("(nessuna variabile visibile per il frame)")
+                    .size(11)
+                    .color(c.text_dim),
+            );
+        }
+    }
+    let output_text = session.map_or_else(String::new, |session| {
+        let lines: Vec<&str> = session.output.lines().collect();
+        let skip = lines.len().saturating_sub(2_000);
+        lines[skip..].join("\n")
+    });
+    let output = scrollable(
+        container(
+            text(output_text)
+                .size(11)
+                .font(Font::MONOSPACE)
+                .color(c.text),
+        )
+        .width(Length::Fill),
+    )
+    .anchor_bottom()
+    .height(Length::Fill);
+    column![
+        controls,
+        container(text(status).size(11).color(c.text_dim)).padding(Padding::from([2.0, 8.0])),
+        container(scrollable(frames).height(Length::Fixed(140.0))).height(Length::Fixed(140.0)),
+        container(scrollable(variables).height(Length::Fixed(180.0))).height(Length::Fixed(180.0)),
+        container(output).height(Length::Fill),
+    ]
+    .spacing(2)
+    .padding(Padding::from([4.0, 6.0]))
+    .height(Length::Fill)
+    .into()
 }
 
 /// Dialogo «Analizza log con AI» (`_AIAnalyzeDialog` upstream): modello,

@@ -339,6 +339,8 @@ impl State {
             build_status: build_panel::Status::Ready,
             build_terminal: false,
             build_task: build_panel::Tasks::default(),
+            debug_session: None,
+            debug_breakpoints: std::collections::BTreeMap::new(),
             build_ai: None,
             build_running: false,
             build_profile_used: None,

@@ -3936,6 +3936,38 @@ fn check(
                 state.status
             );
         }
+        Action::DebugStart => {
+            ensure!(
+                state.status.starts_with("Debug:") || state.status.contains("Debug già"),
+                "status={:?}",
+                state.status
+            );
+        }
+        Action::DebugContinue
+        | Action::DebugStop
+        | Action::DebugStepOver
+        | Action::DebugStepInto
+        | Action::DebugStepOut => {
+            ensure!(
+                state.status.contains("debug") || state.status.contains("Debug"),
+                "status={:?}",
+                state.status
+            );
+        }
+        Action::DebugToggleBreakpoint => {
+            ensure!(
+                state.status.starts_with("Breakpoint"),
+                "status={:?}",
+                state.status
+            );
+        }
+        Action::DebugClearBreakpoints => {
+            ensure!(
+                state.status.starts_with("Breakpoint rimossi"),
+                "status={:?}",
+                state.status
+            );
+        }
     }
     Ok(String::new())
 }

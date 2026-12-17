@@ -1157,10 +1157,15 @@ fn horizontal_target(editor: &Editor, bounds: Rectangle, x: f32) -> u64 {
     (frac * total.saturating_sub(view) as f32).round() as u64
 }
 
-/// Segnalibro sulla riga: cerchio ambra nel margine, a sinistra dei
-/// numeri (sopra la barretta git se presente).
+/// Segnalibro o breakpoint sulla riga: cerchio rosso per il breakpoint,
+/// altrimenti ambra per il segnalibro, nel margine a sinistra dei numeri.
 fn bookmark_glyph(frame: &mut Frame, editor: &Editor, line: u64, y: f32, row_h: f32) {
-    if editor.bookmarks().contains(&line) {
+    if editor.breakpoints().contains(&line) {
+        frame.fill(
+            &canvas::Path::circle(Point::new(4.5, y + row_h / 2.0), 3.5),
+            Color::from_rgb8(0xe0, 0x3a, 0x3a),
+        );
+    } else if editor.bookmarks().contains(&line) {
         frame.fill(
             &canvas::Path::circle(Point::new(4.5, y + row_h / 2.0), 3.0),
             Color::from_rgb8(0xe0, 0x8a, 0x1e),

@@ -15,6 +15,12 @@ pub(crate) fn update_build_pdf_handles(msg: &Msg) -> bool {
             | Msg::BuildStart
             | Msg::BuildStream(..)
             | Msg::CopyBuildLog
+            | Msg::DapActionDone(..)
+            | Msg::DapEvent(..)
+            | Msg::DapLaunched(..)
+            | Msg::DapScopes(..)
+            | Msg::DapSelectFrame(..)
+            | Msg::DapSnapshot(..)
             | Msg::ExternalDone(..)
             | Msg::MathPreviewClose
             | Msg::MathPreviewDone(..)
@@ -735,6 +741,12 @@ pub(crate) fn update_build_pdf(state: &mut State, msg: Msg) -> Task<Msg> {
             }
             Err(error) => state.status = error,
         },
+        Msg::DapEvent(message) => return debug_session::handle_event(state, message),
+        Msg::DapLaunched(label, result) => debug_session::handle_launched(state, label, result),
+        Msg::DapSnapshot(result) => debug_session::handle_snapshot(state, result),
+        Msg::DapScopes(result) => debug_session::handle_scopes(state, result),
+        Msg::DapActionDone(result) => debug_session::handle_action_done(state, result),
+        Msg::DapSelectFrame(index) => return debug_session::select_frame(state, index),
         _ => unreachable!("variante fuori dal gruppo"),
     }
     Task::none()

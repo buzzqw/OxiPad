@@ -65,6 +65,7 @@ mod context_menu;
 mod css_colors;
 mod customize_toolbar;
 mod db_tab;
+mod debug_session;
 mod env_sync;
 mod export_as;
 mod file_browser;
@@ -1116,6 +1117,13 @@ enum Msg {
     /// prelevare il testo dell'errore dal pannello Build).
     CopyBuildLog,
     BuildStream(BuildEvent),
+    /// Evento DAP (output, stopped, terminated, risposta asincrona).
+    DapEvent(serde_json::Value),
+    DapLaunched(String, Result<(), String>),
+    DapSnapshot(Result<debug_session::DebugSnapshot, String>),
+    DapScopes(Result<Vec<debug_session::DebugScope>, String>),
+    DapActionDone(Result<(), String>),
+    DapSelectFrame(usize),
     /// Lo scrollable del log ha cambiato posizione: `true` se è al fondo.
     BuildLogScrolled(bool),
     TerminalStream(BuildEvent),
@@ -2091,6 +2099,10 @@ struct State {
     build_status: build_panel::Status,
     build_terminal: bool,
     build_task: build_panel::Tasks,
+    /// Sessione del debugger DAP integrato.
+    debug_session: Option<debug_session::DebugSessionState>,
+    /// Breakpoint per file (`righe 0-based`).
+    debug_breakpoints: std::collections::BTreeMap<PathBuf, BTreeSet<u64>>,
     build_ai: Option<build_panel::AiAnalyze>,
     build_running: bool,
     /// Profilo usato dall'ultima build (per il parser degli errori).

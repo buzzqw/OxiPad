@@ -4807,6 +4807,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxi-dap"
+version = "1.0.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "oxi-db"
 version = "1.0.0"
 dependencies = [
@@ -4843,6 +4850,7 @@ dependencies = [
  "oxi-config",
  "oxi-crypto",
  "oxi-cwl",
+ "oxi-dap",
  "oxi-db",
  "oxi-editor",
  "oxi-encoding",

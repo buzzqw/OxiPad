@@ -2091,6 +2091,14 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
         }
         Action::RunTestAtCursor => return test_runner::run_at_cursor(state),
         Action::RunAllTests => return test_runner::run_all(state),
+        Action::DebugStart => return debug_session::start(state),
+        Action::DebugContinue => return debug_session::continue_(state),
+        Action::DebugStop => return debug_session::stop(state),
+        Action::DebugStepOver => return debug_session::step(state, "next"),
+        Action::DebugStepInto => return debug_session::step(state, "stepIn"),
+        Action::DebugStepOut => return debug_session::step(state, "stepOut"),
+        Action::DebugToggleBreakpoint => return debug_session::toggle_breakpoint(state),
+        Action::DebugClearBreakpoints => return debug_session::clear_breakpoints(state),
         Action::ProjectTasks => {
             let dir = active_path(state)
                 .map(|path| project_directory(&path))

@@ -242,6 +242,14 @@ pub enum Action {
     ProjectTasks,
     RunTestAtCursor,
     RunAllTests,
+    DebugStart,
+    DebugContinue,
+    DebugStop,
+    DebugStepOver,
+    DebugStepInto,
+    DebugStepOut,
+    DebugToggleBreakpoint,
+    DebugClearBreakpoints,
     ToggleLeftPanelSide,
     SetPreviewPosition(PreviewPosition),
     OpenContainingFolder,
@@ -3519,6 +3527,29 @@ fn build_menu(ctx: &Context) -> Vec<Entry> {
         .when(doc, "Attività progetto…", Action::ProjectTasks, "")
         .when(doc, "Esegui test al cursore", Action::RunTestAtCursor, "")
         .when(doc, "Esegui tutti i test", Action::RunAllTests, "")
+        .when(doc, "Avvia debug", Action::DebugStart, "Ctrl+F5")
+        .when(doc, "Continua debug", Action::DebugContinue, "")
+        .when(doc, "Stop debug", Action::DebugStop, "Shift+F5")
+        .when(doc, "Passo (step over)", Action::DebugStepOver, "F10")
+        .when(doc, "Entra (step into)", Action::DebugStepInto, "")
+        .when(
+            doc,
+            "Esci dalla funzione (step out)",
+            Action::DebugStepOut,
+            "",
+        )
+        .when(
+            doc,
+            "Attiva/disattiva breakpoint",
+            Action::DebugToggleBreakpoint,
+            "Ctrl+F9",
+        )
+        .when(
+            doc,
+            "Rimuovi tutti i breakpoint",
+            Action::DebugClearBreakpoints,
+            "",
+        )
         .sub(
             &format!(
                 "Profilo attivo: {}",

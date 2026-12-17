@@ -762,6 +762,8 @@ pub struct Editor {
     git_blame: BTreeMap<u64, String>,
     /// Segnalibri (righe logiche 0-based) disegnati nel gutter.
     bookmarks: std::collections::BTreeSet<u64>,
+    /// Breakpoint del debugger (righe logiche 0-based) nel gutter.
+    breakpoints: std::collections::BTreeSet<u64>,
     keyboard_enabled: bool,
     focus_request: u64,
     vim_enabled: bool,
@@ -869,6 +871,7 @@ impl Editor {
             git_marks: GitMarks::default(),
             git_blame: BTreeMap::new(),
             bookmarks: std::collections::BTreeSet::new(),
+            breakpoints: std::collections::BTreeSet::new(),
             keyboard_enabled: true,
             focus_request: 0,
             vim_enabled: false,
@@ -1109,6 +1112,7 @@ impl Editor {
         self.git_marks.hash(&mut hasher);
         self.git_blame.hash(&mut hasher);
         self.bookmarks.hash(&mut hasher);
+        self.breakpoints.hash(&mut hasher);
         #[cfg(feature = "highlight")]
         if let Ok(highlighter) = self.highlighter.try_borrow() {
             std::mem::discriminant(&highlighter.mode()).hash(&mut hasher);
@@ -1580,6 +1584,16 @@ impl Editor {
     #[must_use]
     pub fn bookmarks(&self) -> &std::collections::BTreeSet<u64> {
         &self.bookmarks
+    }
+
+    /// Sostituisce i breakpoint disegnati nel gutter (righe logiche 0-based).
+    pub fn set_breakpoints(&mut self, breakpoints: std::collections::BTreeSet<u64>) {
+        self.breakpoints = breakpoints;
+    }
+
+    #[must_use]
+    pub fn breakpoints(&self) -> &std::collections::BTreeSet<u64> {
+        &self.breakpoints
     }
 
     /// Autore per riga (0-based) del blame git.

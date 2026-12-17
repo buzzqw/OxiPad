@@ -117,13 +117,15 @@ OxiPad reads a small set of `OXIPAD_*` environment variables. They are optional 
 | `OXIPAD_NO_CLIPBOARD_IMAGE` | Disables clipboard image probing for smart paste. |
 | `OXIPAD_GPU_PROBE_ALL` | Disables OxiPad's automatic Vulkan driver selection (the same opt-out as setting `WGPU_BACKEND` or `VK_LOADER_DRIVERS_SELECT` yourself). |
 
-#### PDF preview and LSP
+#### PDF preview, LSP and debugger
 
 | Variable | Effect |
 |---|---|
 | `OXIPAD_PDF_RENDERER` | Forces the preview backend: `pdftoppm` (Poppler) or `hayro` (built-in Rust renderer). Beats the saved preference; invalid values fall back to the preference. |
 | `OXIPAD_PDF_DEBUG` | Enables extra PDF-render diagnostics in the status/log output. |
 | `OXIPAD_LSP_COMMAND` | Overrides the LSP server command for every file: a program name followed by whitespace-separated arguments, e.g. `OXIPAD_LSP_COMMAND="texlab"`. |
+| `OXIPAD_DAP_COMMAND` | Overrides the DAP debug adapter for every file: a program name followed by whitespace-separated arguments, e.g. `OXIPAD_DAP_COMMAND="lldb-dap"`. |
+| `OXIPAD_DAP_LAUNCH` | JSON object used as the DAP `launch` arguments when `OXIPAD_DAP_COMMAND` is set (defaults to `{"program": <file>, "cwd": <dir>}`). |
 
 #### AI, database, FTP and web-service endpoints
 
@@ -831,7 +833,7 @@ The following variables are available in commands, accepted in both `${VAR}` and
 
 **Error navigation**: after a build with errors, use `Alt+↑` and `Alt+↓`, or the ▲/▼ buttons in the panel, to move to the previous or next error.
 
-**Complete Build menu.** Run (`F5`), Compile (`F6`), Build (`F7`), Compile and Show (**Build & View**), Stop (only while running), Build Profiles… (`F8`), Next/Previous Error (`Alt+↓`/`Alt+↑`, only when diagnostics exist), then the checkable toggles: Clean LaTeX auxiliary files before/after compiling, Keep the .synctex.gz file, Clean auxiliary files now (action), ⚡ Draft Mode (no PDF produced), Run LaTeX auxiliary tools automatically, Auto-clean stale LaTeX auxiliary files and retry, Build on Save, Build while Editing, Build when Project Files Change, Unified Errors (LSP + Build). Below them: the LSP entries (Go to Definition `Ctrl+F12`, Show References `Shift+F12`, Rename Symbol `Shift+F6`, Format Document (LSP) `Ctrl+Alt+Shift+F`, Show Diagnostics; see [section 20](#20-lsp-language-server-protocol)), **Project Tasks…**, **Esegui test al cursore**, **Esegui tutti i test** (detect and run Rust `cargo test`, Go `go test`, Python `pytest`, JS/TS `npm test` and C/C++ `ctest` tasks in the Build panel's Task tab), the **Active Profile:** submenu (**Automatic (by extension)** plus one radio per configured profile — builds always resolve the profile afresh), **SyncTeX: Show in PDF** (LaTeX documents only), LSP Completion (`Ctrl+Space`), LSP Hover Info and LSP Code Actions (`Ctrl+.`).
+**Complete Build menu.** Run (`F5`), Compile (`F6`), Build (`F7`), Compile and Show (**Build & View**), Stop (only while running), Build Profiles… (`F8`), Next/Previous Error (`Alt+↓`/`Alt+↑`, only when diagnostics exist), then the checkable toggles: Clean LaTeX auxiliary files before/after compiling, Keep the .synctex.gz file, Clean auxiliary files now (action), ⚡ Draft Mode (no PDF produced), Run LaTeX auxiliary tools automatically, Auto-clean stale LaTeX auxiliary files and retry, Build on Save, Build while Editing, Build when Project Files Change, Unified Errors (LSP + Build). Below them: the LSP entries (Go to Definition `Ctrl+F12`, Show References `Shift+F12`, Rename Symbol `Shift+F6`, Format Document (LSP) `Ctrl+Alt+Shift+F`, Show Diagnostics; see [section 20](#20-lsp-language-server-protocol)), **Project Tasks…**, **Esegui test al cursore**, **Esegui tutti i test** (detect and run Rust `cargo test`, Go `go test`, Python `pytest`, JS/TS `npm test` and C/C++ `ctest` tasks in the Build panel's Task tab), **Avvia debug** (`Ctrl+F5`), **Continua debug**, **Stop debug** (`Shift+F5`), **Passo** (`F10`), **Entra**, **Esci dalla funzione**, **Attiva/disattiva breakpoint** (`Ctrl+F9`), **Rimuovi tutti i breakpoint** (debugger DAP nella scheda Debug del pannello Build), the **Active Profile:** submenu (**Automatic (by extension)** plus one radio per configured profile — builds always resolve the profile afresh), **SyncTeX: Show in PDF** (LaTeX documents only), LSP Completion (`Ctrl+Space`), LSP Hover Info and LSP Code Actions (`Ctrl+.`).
 
 Example: LaTeX compilation with pdflatex:
 ```
@@ -1138,6 +1140,12 @@ The Build tab of the bottom panel. The terminal is a separate bottom tab (sectio
 **Tab "⚡ Diagnostics"**: list of errors/warnings emitted by Language Servers (LSP):
 - Grouped by file, with severity (ERR/WARN/INFO/HINT)
 - Double-click: jumps to the exact file and line
+
+**Tab "Debug"**: integrated DAP debugger:
+- Controls: **Avvia**, **Continua**, **Passo** (step over), **Entra** (step into), **Fuori** (step out), **Stop**, **Breakpoint** and **Pulisci BP**
+- Breakpoints: placed with **Build&Run → Attiva/disattiva breakpoint** (`Ctrl+F9`) on the current line and shown as red dots in the gutter; breakpoints are kept for the current session
+- When the program stops: clickable call stack, selected frame's scopes/variables (`name = value [type]`) and program/adapter output
+- Adapters: `debugpy` (`python3 -m pip install debugpy`) for Python, `dlv` (`go install github.com/go-delve/delve/cmd/dlv@latest`) for Go, `lldb-dap`/`lldb-vscode` for C/C++/Rust (the executable must already be built: `target/debug/<crate>` for Cargo, file name next to the source or in `build/`/`bin/` for C/C++); any language or custom setup can be driven with `OXIPAD_DAP_COMMAND` + `OXIPAD_DAP_LAUNCH`
 
 ---
 
@@ -1650,6 +1658,10 @@ Note: `Ctrl+Alt+T` is **Text → Convert to Table → Markdown**, not the termin
 | `F6` | Compile |
 | `F7` | Build |
 | `F8` | Build profiles |
+| `Ctrl+F5` | Debug: start |
+| `Shift+F5` | Debug: stop |
+| `F10` | Debug: step over |
+| `Ctrl+F9` | Debug: toggle breakpoint |
 | `Ctrl+F12` | LSP: Go to definition |
 | `Shift+F12` | LSP: Show references |
 | `Shift+F6` | LSP: Rename symbol |
@@ -2380,6 +2392,14 @@ Every top-level menu and submenu, with each entry. Shortcuts are the ones bound 
 | **Rust extra:** Project Tasks… | | |
 | **Rust extra:** Esegui test al cursore | | |
 | **Rust extra:** Esegui tutti i test | | |
+| **Rust extra:** Avvia debug (Ctrl+F5) | | |
+| **Rust extra:** Continua debug | | |
+| **Rust extra:** Stop debug (Shift+F5) | | |
+| **Rust extra:** Passo (step over) (F10) | | |
+| **Rust extra:** Entra (step into) | | |
+| **Rust extra:** Esci dalla funzione (step out) | | |
+| **Rust extra:** Attiva/disattiva breakpoint (Ctrl+F9) | | |
+| **Rust extra:** Rimuovi tutti i breakpoint | | |
 
 ### Plugins
 
@@ -3010,6 +3030,7 @@ Highlights:
 - **Huge files (≥ 64 MB, piece mode):** no syntax colours, folding or local completion; a match longer than 64 KB across two search windows can be missed; no save-format/local-history snapshot; non-UTF-8/BOM huge files, Replace All and a few rare commands (Vim registers, sorting) still build one full copy; crash recovery does not cover piece-mode documents.
 - **Panels:** floating (in-window) and detached (OS window) panels are implemented (section 11). Markdown books over 600 lines are handled in rendered parts.
 - **LSP client:** diagnostics can be requested on demand and refresh automatically on save when Autocomplete → LSP is enabled; hover is automatic as a tooltip on code files and available as a menu action; call hierarchy, inlay hints and semantic highlighting are not implemented; type definition/implementation are used as fallback for Go to Definition and server commands from code actions are executed; see section 20.
+- **Debugger:** requires an external DAP adapter (`debugpy`, `dlv`, `lldb-dap`/`lldb-vscode`, or `OXIPAD_DAP_COMMAND`); breakpoints are kept in memory for the current session, and there is no watch-expression input yet (scopes and variables of the selected frame are shown).
 - **PDF viewer:** `/PageLabels` still missing.
 - **Git panel:** no SVN (out of scope) by design.
 - **Update check:** queries GitHub's public `releases/latest` endpoint for this repository and maps 404 to a dedicated “no release available” message.
