@@ -1146,6 +1146,11 @@ enum Msg {
     OpenLocation(PathBuf, u64, u64),
     LspCodeActionsDone(Result<Vec<oxi_lsp::LspCodeAction>, String>),
     LspApplyCodeAction(usize),
+    LspCommandDone(
+        String,
+        Result<Vec<(PathBuf, Vec<oxi_lsp::TextEdit>)>, String>,
+    ),
+    LspOutlineDone(TabId, u64, Result<Vec<oxi_lsp::LspSymbol>, String>),
     WorkspaceSymbolsDone(Vec<oxi_lsp::LspSymbol>),
     GotoLspDebounce(u64),
     LspReferencesDone(Result<Vec<oxi_lsp::LspLocation>, String>),
@@ -2153,6 +2158,10 @@ struct State {
     pending_clipboard_image: Option<(u32, u32, Vec<u8>)>,
     /// Azioni rapide LSP dell'ultimo controllo (popup di scelta).
     lsp_code_actions: Vec<oxi_lsp::LspCodeAction>,
+    /// Simboli documento LSP per la Function List: `(revisione, simboli)`.
+    lsp_outline_cache: HashMap<TabId, (u64, Vec<oxi_lsp::LspSymbol>)>,
+    /// Richiesta documentSymbol in corso per scheda → revisione.
+    lsp_outline_pending: HashMap<TabId, u64>,
     /// Simboli workspace LSP fusi nel «Vai a…» per la query corrente.
     goto_lsp_symbols: Vec<GotoTarget>,
     goto_lsp_generation: u64,
@@ -9140,6 +9149,49 @@ mod tests {
         let tex = deep.join("doc.tex");
         assert_eq!(build_working_dir(&file, true, &tex), deep);
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn lsp_outline_items_map_kinds_depths_and_hidden() {
+        let symbols = vec![
+            oxi_lsp::LspSymbol {
+                name: "Foo".into(),
+                kind: "Struct".into(),
+                path: PathBuf::from("/tmp/a.rs"),
+                line: 3,
+                column: 0,
+                depth: 0,
+            },
+            oxi_lsp::LspSymbol {
+                name: "bar".into(),
+                kind: "Method".into(),
+                path: PathBuf::new(),
+                line: 4,
+                column: 4,
+                depth: 1,
+            },
+            oxi_lsp::LspSymbol {
+                name: "baz".into(),
+                kind: "Function".into(),
+                path: PathBuf::from("/tmp/a.rs"),
+                line: 9,
+                column: 0,
+                depth: 0,
+            },
+        ];
+        let mut hidden = std::collections::HashSet::new();
+        let items = lsp_outline_items(&symbols, Path::new("/tmp/fallback.rs"), &hidden);
+        assert_eq!(items.len(), 3);
+        assert_eq!(items[0].kind, "class");
+        assert_eq!(items[0].level, 1);
+        assert_eq!(items[0].line, 3);
+        assert_eq!(items[1].kind, "method");
+        assert_eq!(items[1].level, 2);
+        assert_eq!(items[1].file, PathBuf::from("/tmp/fallback.rs"));
+        hidden.insert("function".to_string());
+        let filtered = lsp_outline_items(&symbols, Path::new("/tmp/fallback.rs"), &hidden);
+        assert_eq!(filtered.len(), 2);
+        assert!(filtered.iter().all(|item| item.kind != "function"));
     }
 
     #[test]

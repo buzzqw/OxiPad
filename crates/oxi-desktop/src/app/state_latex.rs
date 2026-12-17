@@ -108,6 +108,16 @@ impl State {
     /// Function List (utente in `config/function_list/`, inclusi
     /// come fallback). Lista vuota se nessun preset copre il file.
     pub(crate) fn preset_outline_items(&self, tab: TabId) -> (Vec<OutlineItem>, bool) {
+        let (items, grouped, _) = self.preset_outline_context(tab);
+        (items, grouped)
+    }
+
+    /// Come [`Self::preset_outline_items`], con anche i kind nascosti per il
+    /// linguaggio (servono a filtrare i simboli LSP con la stessa regola).
+    fn preset_outline_context(
+        &self,
+        tab: TabId,
+    ) -> (Vec<OutlineItem>, bool, std::collections::HashSet<String>) {
         let Some(path) = self
             .model
             .snapshot()
@@ -145,7 +155,7 @@ impl State {
                 file: path.clone(),
             })
             .collect();
-        (items, !preset.hierarchical)
+        (items, !preset.hierarchical, hidden)
     }
 
     /// C'è un dialogo modale aperto (ricerca e palette non lo sono).
@@ -248,7 +258,46 @@ impl State {
         self.project_includes.clear();
         // File non-LaTeX: simboli via preset Function List
         // per-linguaggio (inclusi + utente in config/function_list).
-        let (items, grouped) = self.preset_outline_items(tab);
+        // Con Autocomplete → LSP attivo si preferiscono i documentSymbol del
+        // server appena disponibili, tenendo i preset come fallback immediato.
+        let (mut items, mut grouped, hidden) = self.preset_outline_context(tab);
+        let path = self
+            .model
+            .snapshot()
+            .tabs
+            .iter()
+            .find(|entry| entry.id == tab)
+            .and_then(|entry| entry.path.clone());
+        if let Some(path) = &path
+            && self.settings.autocomplete_lsp()
+            && self
+                .documents
+                .get(&tab)
+                .is_some_and(|editor| matches!(editor.highlight_mode(), HighlightMode::Code(_)))
+            && LspServer::for_path(path).is_some()
+        {
+            let cached = self.lsp_outline_cache.get(&tab).cloned();
+            if cached
+                .as_ref()
+                .is_some_and(|(cached_revision, _)| *cached_revision == revision)
+            {
+                let symbols = cached.map_or_else(Vec::new, |(_, symbols)| symbols);
+                if !symbols.is_empty() {
+                    items = lsp_outline_items(&symbols, path, &hidden);
+                    grouped = false;
+                }
+            } else {
+                use std::collections::hash_map::Entry;
+                if let Entry::Vacant(entry) = self.lsp_outline_pending.entry(tab) {
+                    entry.insert(revision);
+                    if let Some(task) = start_lsp_outline(self, tab, revision) {
+                        self.background.push(task);
+                    } else {
+                        self.lsp_outline_pending.remove(&tab);
+                    }
+                }
+            }
+        }
         self.outline_cache.insert(
             tab,
             OutlineCache {

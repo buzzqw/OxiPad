@@ -423,7 +423,7 @@ Sublime Text-style quick navigation. Opens a palette that behaves differently ba
 | `@funcName` | Jump to **symbol** (def/class/function) in the current file |
 | `>text` | Search among **commands** (like the Command Palette) |
 
-Navigate with `↑`/`↓`, confirm with `Enter`, close with `Esc`.
+Navigate with `↑`/`↓`, confirm with `Enter`, close with `Esc`. In code files the `@` list also includes the current file's Function List symbols (functions, methods, classes, structs, interfaces), so a symbol can be reached without opening the panel.
 
 ### Quick Search Bar (`Ctrl+F`) and Incremental Search (`Ctrl+Shift+F2`)
 
@@ -1110,6 +1110,7 @@ Panel with the list of functions, classes, and methods in the current file. Upda
 - **Sorting**: order of appearance in the file (default) or alphabetical (A↓ button)
 - **Double-click**: jumps directly to the line in the file
 - **Context menu**: go to line, copy function name
+- **LSP document symbols**: with **Autocomplete → LSP** enabled, code files use the server's `textDocument/documentSymbol` tree (accurate for macros, nested types and generics); the built-in presets remain as immediate fallback and hidden-kind filters apply to both
 
 Languages with dedicated parser: Python, JavaScript/TypeScript, C/C++, Go, Rust, Java, C#, Kotlin, Swift, PHP, Ruby, Lua, R, Perl, Bash, SQL, YAML, LaTeX, Markdown. Rust and TypeScript presets include traits/impl blocks, generics, interfaces, namespaces, arrow functions and nested methods.
 
@@ -1677,15 +1678,16 @@ OxiPad uses an installed LSP server for the languages below. Interactive request
 |---|---|
 | **Diagnostics** (errors/warnings) | **Build&Run → Show Diagnostics** on demand, and automatically after each save when **Autocomplete → LSP** is enabled; the "⚡ Diagnostics" tab in the bottom panel lists the result and open documents show red/yellow underlines |
 | **Hover** (documentation) | **Build&Run → LSP Hover Info** (menu action; no automatic hover) |
-| **Go to definition** | `Ctrl+F12` or Build&Run → Go to Definition |
+| **Go to definition** | `Ctrl+F12` or Build&Run → Go to Definition; when the server has no direct definition it falls back to declaration, type definition and implementation |
 | **Show references** | `Shift+F12` |
 | **Rename symbol** | `Shift+F6` → enter new name |
 | **Format document (LSP)** | `Ctrl+Alt+Shift+F` (Build menu) — distinct from internal **Text → Format Document** (`Alt+Shift+F`) and external format (`Ctrl+Alt+Shift+D`) |
-| **Code actions** | `Ctrl+.` — actions with text edits are applied; actions that only carry a server command are not executed |
+| **Code actions** | `Ctrl+.` — text edits are applied and server commands are executed with `workspace/executeCommand`; edits returned directly or sent through `workspace/applyEdit` are applied to open documents and files |
+| **Document symbols** | With **Autocomplete → LSP** enabled, the Function List uses the server's `textDocument/documentSymbol` result (hierarchical tree, hidden kinds respected) instead of the regex presets; Goto Anything also lists current-file code symbols |
 | **Completion on demand** | `Ctrl+Space` always requests LSP completion when a server exists; with **Autocomplete → LSP** enabled, LSP items are also requested while typing and shown before local words in code files. Snippet completions (`insertTextFormat = 2`) are expanded with tab stops, and `additionalTextEdits` (auto-import and similar edits) are applied together with the insertion |
 | **Signature help** (parameter hints) | Automatic while typing `(` or `,` in code files with **Autocomplete → LSP** enabled: the status bar shows the signature, the active parameter and the first documentation line |
 
-Current LSP limits: no type definition/implementation, no call hierarchy, no inlay hints or semantic highlighting, no document symbols from the server (the Function List uses built-in regex presets), and `workspace/symbol` results are capped at 200.
+Current LSP limits: no separate type definition/implementation actions (they are used as fallback for Go to Definition), no call hierarchy, no inlay hints or semantic highlighting, no file-creating/renaming workspace edits, and `workspace/symbol` results are capped at 200.
 
 ---
 
@@ -3002,7 +3004,7 @@ Highlights:
 - **Catalog:** no signed catalog is published in `catalog/` yet (only an unsigned, empty placeholder `index.json`); the default URL is reachable because the repository is public, but catalog installs still require a signed index and a build with the official signing key.
 - **Huge files (≥ 64 MB, piece mode):** no syntax colours, folding or local completion; a match longer than 64 KB across two search windows can be missed; no save-format/local-history snapshot; non-UTF-8/BOM huge files, Replace All and a few rare commands (Vim registers, sorting) still build one full copy; crash recovery does not cover piece-mode documents.
 - **Panels:** floating (in-window) and detached (OS window) panels are implemented (section 11). Markdown books over 600 lines are handled in rendered parts.
-- **LSP client:** diagnostics can be requested on demand and refresh automatically on save when Autocomplete → LSP is enabled; hover is a menu action; type definition/implementation, call hierarchy, inlay hints, semantic highlighting and server commands from code actions are not implemented; see section 20.
+- **LSP client:** diagnostics can be requested on demand and refresh automatically on save when Autocomplete → LSP is enabled; hover is a menu action; call hierarchy, inlay hints and semantic highlighting are not implemented; type definition/implementation are used as fallback for Go to Definition and server commands from code actions are executed; see section 20.
 - **PDF viewer:** `/PageLabels` still missing.
 - **Git panel:** no SVN (out of scope) by design.
 - **Update check:** queries GitHub's public `releases/latest` endpoint for this repository and maps 404 to a dedicated “no release available” message.

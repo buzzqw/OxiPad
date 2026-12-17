@@ -20,11 +20,13 @@ pub(crate) fn update_search_lsp_handles(msg: &Msg) -> bool {
             | Msg::Incremental(..)
             | Msg::LspApplyCodeAction(..)
             | Msg::LspCodeActionsDone(..)
+            | Msg::LspCommandDone(..)
             | Msg::LspCompletionDone(..)
             | Msg::LspDefinitionDone(..)
             | Msg::LspDone(..)
             | Msg::LspFormatDone(..)
             | Msg::LspHoverDone(..)
+            | Msg::LspOutlineDone(..)
             | Msg::LspSignatureDone(..)
             | Msg::LspReferencesDone(..)
             | Msg::LspRenameDone(..)
@@ -524,21 +526,58 @@ pub(crate) fn update_search_lsp(state: &mut State, msg: Msg) -> Task<Msg> {
                 return Task::none();
             };
             state.lsp_code_actions.clear();
-            if action.edits.is_empty() {
-                let what = action
-                    .command
-                    .as_ref()
-                    .map_or_else(|| "sconosciuto".to_string(), |(id, _)| id.clone());
-                state.status = format!("Comando LSP «{what}» non eseguibile dal client one-shot");
-                return Task::none();
-            }
             let mut changed = 0usize;
             for (path, edits) in &action.edits {
                 if apply_lsp_edits(state, path, edits) {
                     changed += 1;
                 }
             }
+            if let Some((command, arguments)) = action.command.clone() {
+                state.status = format!("Azione «{}»: eseguo il comando {command}", action.title);
+                return start_lsp_command(state, action.title, command, arguments);
+            }
+            if action.edits.is_empty() {
+                state.status = format!("Azione «{}» senza modifiche né comando", action.title);
+                return Task::none();
+            }
             state.status = format!("Azione «{}» applicata a {changed} file", action.title);
+        }
+        Msg::LspCommandDone(title, result) => {
+            state.lsp_running = false;
+            match result {
+                Ok(edits) if !edits.is_empty() => {
+                    let mut changed = 0usize;
+                    for (path, file_edits) in &edits {
+                        if apply_lsp_edits(state, path, file_edits) {
+                            changed += 1;
+                        }
+                    }
+                    state.status = format!("Azione «{title}» eseguita ({changed} file)");
+                }
+                Ok(_) => state.status = format!("Azione «{title}» eseguita"),
+                Err(error) => {
+                    state.status = format!("LSP comando: {}", lsp_error_hint(&error));
+                }
+            }
+            state.update_editor_diagnostics();
+        }
+        Msg::LspOutlineDone(tab, revision, result) => {
+            let symbols = result.unwrap_or_default();
+            if state.lsp_outline_pending.get(&tab) == Some(&revision) {
+                state.lsp_outline_pending.remove(&tab);
+            }
+            if state
+                .lsp_outline_cache
+                .get(&tab)
+                .is_some_and(|(cached, _)| *cached > revision)
+            {
+                return Task::none();
+            }
+            state.lsp_outline_cache.insert(tab, (revision, symbols));
+            if state.active() == Some(tab) {
+                state.outline_cache.remove(&tab);
+                state.refresh_outline();
+            }
         }
         Msg::WorkspaceSymbolsDone(symbols) => {
             state.lsp_running = false;

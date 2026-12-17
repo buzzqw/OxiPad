@@ -769,6 +769,17 @@ pub(crate) fn goto_targets(state: &State) -> Vec<GotoTarget> {
         .is_some_and(|editor| editor.highlight_mode() == HighlightMode::Markdown)
     {
         push_markdown_symbols(state, &mut targets, path);
+    } else if let Some(tab) = state.active() {
+        // File di codice: funzioni/classi del preset Function List anche
+        // senza server LSP (il workspace/symbol LSP si aggiunge via query).
+        let (items, _) = state.preset_outline_items(tab);
+        for item in items.into_iter().take(400) {
+            targets.push(GotoTarget::symbol(
+                format!("{} ({})", item.name, item.kind),
+                Some(item.file),
+                item.line,
+            ));
+        }
     }
     targets
 }

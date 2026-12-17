@@ -185,6 +185,8 @@ pub struct LspSymbol {
     pub path: PathBuf,
     pub line: u64,
     pub column: u64,
+    /// Profondità gerarchica (0 per `SymbolInformation` piatti).
+    pub depth: u64,
 }
 
 /// Azione rapida restituita da `textDocument/codeAction`.
@@ -367,7 +369,7 @@ fn range_start(value: &Value) -> Option<(u64, u64)> {
 }
 
 /// Simbolo singolo (SymbolInformation o DocumentSymbol) più eventuali figli.
-fn collect_symbol(item: &Value, fallback: &Path, out: &mut Vec<LspSymbol>) {
+fn collect_symbol(item: &Value, fallback: &Path, out: &mut Vec<LspSymbol>, depth: u64) {
     if out.len() >= MAX_LSP_SYMBOLS {
         return;
     }
@@ -400,11 +402,12 @@ fn collect_symbol(item: &Value, fallback: &Path, out: &mut Vec<LspSymbol>) {
             path,
             line,
             column,
+            depth,
         });
     }
     if let Some(children) = item.get("children").and_then(Value::as_array) {
         for child in children {
-            collect_symbol(child, fallback, out);
+            collect_symbol(child, fallback, out, depth + 1);
             if out.len() >= MAX_LSP_SYMBOLS {
                 return;
             }
@@ -417,13 +420,13 @@ fn parse_workspace_symbols(result: &Value, fallback: &Path) -> Vec<LspSymbol> {
     match result {
         Value::Array(items) => {
             for item in items {
-                collect_symbol(item, fallback, &mut symbols);
+                collect_symbol(item, fallback, &mut symbols, 0);
                 if symbols.len() >= MAX_LSP_SYMBOLS {
                     break;
                 }
             }
         }
-        Value::Object(_) => collect_symbol(result, fallback, &mut symbols),
+        Value::Object(_) => collect_symbol(result, fallback, &mut symbols, 0),
         _ => {}
     }
     symbols.truncate(MAX_LSP_SYMBOLS);
@@ -503,6 +506,8 @@ struct PersistentSession {
     next_id: i64,
     documents: HashMap<String, (i64, String)>,
     recent_diagnostics: DiagnosticsCache,
+    /// Modifiche ricevute via `workspace/applyEdit` durante un comando.
+    pending_edits: Vec<(PathBuf, Vec<TextEdit>)>,
 }
 
 impl Drop for PersistentSession {
@@ -589,7 +594,121 @@ impl PersistentSession {
             &mut self.stdin,
             &json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}),
         )?;
-        wait_response(&self.receiver, id, timeout)
+        self.wait_response(id, timeout)
+    }
+
+    /// Attende la risposta `id`; nel frattempo risponde alle richieste del
+    /// server (capability, configurazione, `workspace/applyEdit`) invece di
+    /// ignorarle, così il server non resta in attesa.
+    fn wait_response(&mut self, id: i64, timeout: Duration) -> Result<Value, LspError> {
+        let deadline = Instant::now() + timeout;
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(LspError::Timeout(format!("risposta id {id}")));
+            }
+            let message = self
+                .receiver
+                .recv_timeout(remaining)
+                .map_err(|_| LspError::Timeout(format!("risposta id {id}")))?;
+            let message_id = message.get("id");
+            let method = message.get("method").and_then(Value::as_str);
+            if let Some(method) = method
+                && message_id.is_some()
+                && message.get("result").is_none()
+                && message.get("error").is_none()
+            {
+                self.answer_server_request(method, message_id, message.get("params"))?;
+                continue;
+            }
+            if message_id.and_then(Value::as_i64) == Some(id) {
+                if let Some(error) = message.get("error") {
+                    return Err(LspError::Protocol(error.to_string()));
+                }
+                return Ok(message);
+            }
+        }
+    }
+
+    fn answer_server_request(
+        &mut self,
+        method: &str,
+        id: Option<&Value>,
+        params: Option<&Value>,
+    ) -> Result<(), LspError> {
+        let request_id = id.cloned().unwrap_or(Value::Null);
+        match method {
+            "workspace/applyEdit" => {
+                let edit = params
+                    .and_then(|params| params.get("edit"))
+                    .unwrap_or(&Value::Null);
+                self.pending_edits.extend(parse_workspace_edit(edit));
+                write_message(
+                    &mut self.stdin,
+                    &json!({"jsonrpc":"2.0","id":request_id,"result":{"applied":true}}),
+                )?;
+            }
+            "client/registerCapability"
+            | "client/unregisterCapability"
+            | "window/workDoneProgress/create"
+            | "window/showMessageRequest" => {
+                write_message(
+                    &mut self.stdin,
+                    &json!({"jsonrpc":"2.0","id":request_id,"result":null}),
+                )?;
+            }
+            "workspace/configuration" => {
+                let count = params
+                    .and_then(|params| params.get("items"))
+                    .and_then(Value::as_array)
+                    .map_or(0, Vec::len);
+                let result = vec![Value::Null; count];
+                write_message(
+                    &mut self.stdin,
+                    &json!({"jsonrpc":"2.0","id":request_id,"result":result}),
+                )?;
+            }
+            _ => {
+                write_message(
+                    &mut self.stdin,
+                    &json!({
+                        "jsonrpc":"2.0",
+                        "id":request_id,
+                        "error":{"code":-32601,"message":format!("Metodo non supportato: {method}")}
+                    }),
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    fn execute_command(
+        &mut self,
+        server: &LspServer,
+        path: &Path,
+        text: &str,
+        command: &str,
+        arguments: Value,
+        timeout: Duration,
+    ) -> Result<Vec<(PathBuf, Vec<TextEdit>)>, LspError> {
+        self.ensure_document(server, path, text)?;
+        self.pending_edits.clear();
+        let id = self.next_id;
+        self.next_id += 1;
+        write_message(
+            &mut self.stdin,
+            &json!({
+                "jsonrpc":"2.0",
+                "id":id,
+                "method":"workspace/executeCommand",
+                "params":{"command":command,"arguments":arguments}
+            }),
+        )?;
+        let response = self.wait_response(id, timeout)?;
+        let mut edits = std::mem::take(&mut self.pending_edits);
+        let result = response.get("result").unwrap_or(&Value::Null);
+        edits.extend(command_result_edits(result));
+        Ok(group_edits(edits))
     }
 
     fn diagnostics(
@@ -802,6 +921,7 @@ fn spawn_session(
             next_id: 2,
             documents: HashMap::new(),
             recent_diagnostics: recent,
+            pending_edits: Vec::new(),
         }),
         Err(error) => {
             let _ = child.kill();
@@ -1089,7 +1209,9 @@ pub fn signature_help(
     ))
 }
 
-/// Vai a definizione (`textDocument/definition`).
+/// Vai a definizione (`textDocument/definition`), con fallback su
+/// dichiarazione, tipo e implementazione quando il server non ha una
+/// definizione diretta (metodi di trait/interface, alias di tipo).
 pub fn definition(
     server: &LspServer,
     path: &Path,
@@ -1099,20 +1221,40 @@ pub fn definition(
     timeout: Duration,
 ) -> Result<Vec<LspLocation>, LspError> {
     let uri = path_to_uri(path);
-    let response = request(
-        server,
-        path,
-        text,
+    let params = json!({
+        "textDocument": {"uri": uri},
+        "position": {"line": line, "character": column}
+    });
+    let methods = [
         "textDocument/definition",
-        json!({
-            "textDocument": {"uri": uri},
-            "position": {"line": line, "character": column}
-        }),
-        timeout,
-    )?;
-    Ok(parse_locations(
-        response.get("result").unwrap_or(&Value::Null),
-    ))
+        "textDocument/declaration",
+        "textDocument/typeDefinition",
+        "textDocument/implementation",
+    ];
+    let mut fallback_error: Option<LspError> = None;
+    for (index, method) in methods.iter().enumerate() {
+        match request(server, path, text, method, params.clone(), timeout) {
+            Ok(response) => {
+                let locations = parse_locations(response.get("result").unwrap_or(&Value::Null));
+                if !locations.is_empty() {
+                    return Ok(locations);
+                }
+            }
+            Err(LspError::Protocol(_)) if index > 0 => continue,
+            Err(error) => {
+                if index == 0 {
+                    return Err(error);
+                }
+                if fallback_error.is_none() {
+                    fallback_error = Some(error);
+                }
+            }
+        }
+    }
+    if let Some(error) = fallback_error {
+        return Err(error);
+    }
+    Ok(Vec::new())
 }
 
 /// Trova riferimenti (`textDocument/references`, inclusa la dichiarazione).
@@ -1223,6 +1365,74 @@ pub fn workspace_symbols(
         response.get("result").unwrap_or(&Value::Null),
         root_file,
     ))
+}
+
+/// Simboli del documento (`textDocument/documentSymbol`), con profondità
+/// gerarchica per le risposte `DocumentSymbol`.
+pub fn document_symbols(
+    server: &LspServer,
+    path: &Path,
+    text: &str,
+    timeout: Duration,
+) -> Result<Vec<LspSymbol>, LspError> {
+    let response = request(
+        server,
+        path,
+        text,
+        "textDocument/documentSymbol",
+        json!({"textDocument": {"uri": path_to_uri(path)}}),
+        timeout,
+    )?;
+    Ok(parse_workspace_symbols(
+        response.get("result").unwrap_or(&Value::Null),
+        path,
+    ))
+}
+
+/// Esegue un comando di code action (`workspace/executeCommand`) e
+/// restituisce le modifiche raccolte da `workspace/applyEdit` o dal risultato.
+pub fn execute_command(
+    server: &LspServer,
+    path: &Path,
+    text: &str,
+    command: &str,
+    arguments: Value,
+    timeout: Duration,
+) -> Result<Vec<(PathBuf, Vec<TextEdit>)>, LspError> {
+    for attempt in 0..2 {
+        let (key, session) = acquire_session(server, path, timeout)?;
+        let result = {
+            let mut guard = session
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            guard.execute_command(server, path, text, command, arguments.clone(), timeout)
+        };
+        match result {
+            Ok(edits) => return Ok(edits),
+            Err(error) => {
+                sessions()
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .remove(&key);
+                if attempt == 1 {
+                    return Err(error);
+                }
+            }
+        }
+    }
+    unreachable!("loop ritorna")
+}
+
+/// Modifiche dirette nel risultato di `workspace/executeCommand` (oggetto
+/// `WorkspaceEdit` o `{ edit: ... }`), se il server le restituisce lì invece
+/// di usare `workspace/applyEdit`.
+fn command_result_edits(result: &Value) -> Vec<(PathBuf, Vec<TextEdit>)> {
+    let direct = if result.get("changes").is_some() || result.get("documentChanges").is_some() {
+        result
+    } else {
+        result.get("edit").unwrap_or(&Value::Null)
+    };
+    parse_workspace_edit(direct)
 }
 
 /// Diagnostic in formato JSON del protocollo LSP, per `context.diagnostics`.
@@ -1643,6 +1853,7 @@ mod tests {
                 path: PathBuf::from("/tmp/main.rs"),
                 line: 3,
                 column: 4,
+                depth: 0,
             }
         );
         assert_eq!(symbols[1].kind, "Class");
@@ -1685,13 +1896,16 @@ mod tests {
         assert_eq!(symbols[0].kind, "Class");
         assert_eq!(symbols[0].path, PathBuf::from("/tmp/main.rs"));
         assert_eq!((symbols[0].line, symbols[0].column), (1, 6));
+        assert_eq!(symbols[0].depth, 0);
         assert_eq!(symbols[1].name, "inner");
         assert_eq!(symbols[1].kind, "Method");
         assert_eq!((symbols[1].line, symbols[1].column), (3, 8));
+        assert_eq!(symbols[1].depth, 1);
         // Senza selectionRange si usa range.
         assert_eq!(symbols[2].name, "deep");
         assert_eq!(symbols[2].kind, "Variable");
         assert_eq!((symbols[2].line, symbols[2].column), (4, 8));
+        assert_eq!(symbols[2].depth, 2);
         assert_eq!(symbols[2].path, PathBuf::from("/tmp/main.rs"));
     }
 
@@ -1835,6 +2049,33 @@ mod tests {
         assert_eq!(text_offset(text, 1, 1), 0);
         assert_eq!(text_offset(text, 1, 3), 5); // 'b' dopo emoji (2 unità UTF-16)
         assert_eq!(text_offset(text, 2, 1), 7);
+    }
+
+    #[test]
+    fn parses_command_result_workspace_edits() {
+        let edits = command_result_edits(&json!({
+            "changes": {
+                "file:///tmp/a.rs": [
+                    {"range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 3}}, "newText": "use x;\n"}
+                ]
+            }
+        }));
+        assert_eq!(edits.len(), 1);
+        assert_eq!(edits[0].0, PathBuf::from("/tmp/a.rs"));
+        assert_eq!(edits[0].1[0].new_text, "use x;\n");
+        let wrapped = command_result_edits(&json!({
+            "edit": {
+                "changes": {
+                    "file:///tmp/b.rs": [
+                        {"range": {"start": {"line": 1, "character": 0}, "end": {"line": 1, "character": 1}}, "newText": "y"}
+                    ]
+                }
+            }
+        }));
+        assert_eq!(wrapped.len(), 1);
+        assert_eq!(wrapped[0].0, PathBuf::from("/tmp/b.rs"));
+        assert!(command_result_edits(&Value::Null).is_empty());
+        assert!(command_result_edits(&json!(null)).is_empty());
     }
 
     #[test]

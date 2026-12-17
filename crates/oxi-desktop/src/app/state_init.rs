@@ -380,6 +380,8 @@ impl State {
             file_op_target: None,
             pending_clipboard_image: None,
             lsp_code_actions: Vec::new(),
+            lsp_outline_cache: HashMap::new(),
+            lsp_outline_pending: HashMap::new(),
             goto_lsp_symbols: Vec::new(),
             goto_lsp_generation: 0,
             settings_mtime: None,

@@ -318,6 +318,74 @@ pub(crate) fn start_lsp_signature(state: &mut State) -> Task<Msg> {
     )
 }
 
+/// Richiesta asincrona dei simboli documento per la Function List di una
+/// scheda di codice. Non usa `lsp_running` (è in sottofondo e non blocca i
+/// comandi interattivi); il risultato arriva con `Msg::LspOutlineDone`.
+pub(crate) fn start_lsp_outline(state: &State, tab: TabId, revision: u64) -> Option<Task<Msg>> {
+    let path = state
+        .model
+        .snapshot()
+        .tabs
+        .iter()
+        .find(|entry| entry.id == tab)?
+        .path
+        .clone()?;
+    let server = LspServer::for_path(&path)?;
+    let editor = state.documents.get(&tab)?;
+    if editor.revision() != revision || editor.len_bytes() > 64 * 1024 * 1024 {
+        return None;
+    }
+    let text = editor.text().to_string();
+    Some(Task::perform(
+        async move {
+            let result = lsp_blocking(move || {
+                oxi_lsp::document_symbols(&server, &path, &text, Duration::from_secs(6))
+                    .map_err(|error| error.to_string())
+            })
+            .await;
+            (tab, revision, result)
+        },
+        |(tab, revision, result)| Msg::LspOutlineDone(tab, revision, result),
+    ))
+}
+
+/// Esegue un comando LSP (`workspace/executeCommand`) di una code action,
+/// applicando le modifiche restituite o inviate con `workspace/applyEdit`.
+pub(crate) fn start_lsp_command(
+    state: &mut State,
+    title: String,
+    command: String,
+    arguments: serde_json::Value,
+) -> Task<Msg> {
+    if state.lsp_running {
+        state.status = "LSP già in corso".to_string();
+        return Task::none();
+    }
+    let Some((server, path, text, _, _)) = lsp_context(state) else {
+        state.status = "Nessun server LSP per il documento".to_string();
+        return Task::none();
+    };
+    state.lsp_running = true;
+    state.status = format!("LSP: comando {command}");
+    Task::perform(
+        async move {
+            lsp_blocking(move || {
+                oxi_lsp::execute_command(
+                    &server,
+                    &path,
+                    &text,
+                    &command,
+                    arguments,
+                    Duration::from_secs(10),
+                )
+                .map_err(|error| error.to_string())
+            })
+            .await
+        },
+        move |result| Msg::LspCommandDone(title, result),
+    )
+}
+
 /// Confronta percorsi anche quando uno è relativo o passa da un symlink: il
 /// server LSP restituisce sempre URI canonici, il modello conserva il percorso
 /// con cui il file è stato aperto.
@@ -853,4 +921,51 @@ fn start_lsp_mode(state: &mut State, announce: bool) -> Task<Msg> {
         },
         Msg::LspDone,
     )
+}
+
+/// Tipo e icona della Function List per un `SymbolKind` LSP.
+fn lsp_symbol_kind(kind: &str) -> (&'static str, &'static str) {
+    match kind {
+        "Function" => ("function", "𝑓"),
+        "Method" | "Constructor" => ("method", "⚙"),
+        "Class" | "Struct" => ("class", "🔷"),
+        "Enum" => ("enum", "≡"),
+        "Interface" | "Trait" => ("interface", "📋"),
+        "Module" | "Namespace" | "Package" => ("module", "📦"),
+        "Variable" => ("variable", "·"),
+        "Constant" => ("const", "·"),
+        "Field" | "Property" => ("property", "·"),
+        "TypeParameter" => ("type", "🔹"),
+        "Event" => ("event", "⚡"),
+        _ => ("symbol", "•"),
+    }
+}
+
+/// Converte i simboli documento LSP in voci della Function List, con la
+/// stessa filtrazione dei kind nascosti usata dai preset.
+pub(crate) fn lsp_outline_items(
+    symbols: &[oxi_lsp::LspSymbol],
+    fallback: &Path,
+    hidden: &std::collections::HashSet<String>,
+) -> Vec<OutlineItem> {
+    symbols
+        .iter()
+        .filter_map(|symbol| {
+            let (kind, icon) = lsp_symbol_kind(&symbol.kind);
+            if hidden.contains(kind) {
+                return None;
+            }
+            Some(OutlineItem {
+                level: symbol.depth.min(8) as u8 + 1,
+                kind: kind.to_string(),
+                name: format!("{icon} {}", symbol.name),
+                line: symbol.line,
+                file: if symbol.path.as_os_str().is_empty() {
+                    fallback.to_path_buf()
+                } else {
+                    symbol.path.clone()
+                },
+            })
+        })
+        .collect()
 }
