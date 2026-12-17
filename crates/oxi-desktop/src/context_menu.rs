@@ -24,6 +24,8 @@ pub(crate) struct Info {
     pub column: usize,
     pub latex: bool,
     pub markdown: bool,
+    /// LSP attivo per il documento: mostra «Azioni rapide (LSP)…».
+    pub lsp: bool,
     pub wikilink: Option<String>,
     /// Segnalazioni LanguageTool al cursore.
     pub language_tool: Vec<(usize, usize, String, Vec<String>)>,
@@ -243,11 +245,13 @@ pub(crate) fn items(info: &Info) -> Vec<Entry> {
             Action::GotoMatch,
             true,
         ));
-        out.push(std_item(
-            "Azioni rapide (LSP)…",
-            Action::LspCodeActions,
-            true,
-        ));
+        if info.lsp {
+            out.push(std_item(
+                "Azioni rapide (LSP)…",
+                Action::LspCodeActions,
+                true,
+            ));
+        }
         out.push(Entry::Sep);
         if info.markdown
             && let Some(target) = &info.wikilink

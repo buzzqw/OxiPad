@@ -4920,6 +4920,7 @@ fn every_shortcut_reaches_its_item() {
                     "f7" => Named::F7,
                     "f8" => Named::F8,
                     "f9" => Named::F9,
+                    "f10" => Named::F10,
                     "f11" => Named::F11,
                     "f12" => Named::F12,
                     other => panic!("tasto funzione non mappato nel test: {other}"),

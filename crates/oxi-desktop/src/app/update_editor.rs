@@ -610,9 +610,16 @@ pub(crate) fn update_editor(state: &mut State, msg: Msg) -> Task<Msg> {
                 {
                     return task;
                 }
+                // F10 apre la barra dei menu, tranne con una sessione di debug
+                // attiva: lì è il passo (step over) del debugger.
+                let debugging = state
+                    .debug_session
+                    .as_ref()
+                    .is_some_and(|session| !session.terminated);
                 if matches!(&key, keyboard::Key::Named(Named::F10))
                     && state.open_top.is_none()
                     && !state.terminal_focused
+                    && !debugging
                 {
                     menu_view::open_top_from_keyboard(state, 0);
                     return Task::none();

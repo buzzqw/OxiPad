@@ -5094,6 +5094,7 @@ fn editor_context_info(state: &State, clicked: Option<usize>) -> context_menu::I
         column: at - line_start,
         latex: mode == HighlightMode::Latex,
         markdown: mode == HighlightMode::Markdown,
+        lsp: lsp_auto_enabled(state),
         wikilink: (mode == HighlightMode::Markdown)
             .then(|| wikilink_at_cursor(editor))
             .flatten(),
@@ -8864,6 +8865,7 @@ pub(crate) fn pressed_chord(
             Named::F7 => "f7".into(),
             Named::F8 => "f8".into(),
             Named::F9 => "f9".into(),
+            Named::F10 => "f10".into(),
             Named::F11 => "f11".into(),
             Named::F12 => "f12".into(),
             Named::ArrowUp => "up".into(),

@@ -3519,6 +3519,16 @@ fn build_menu(ctx: &Context) -> Vec<Entry> {
             Action::LspReferences,
             "Shift+F12",
         )
+        .when(doc, "Rinomina simbolo", Action::LspRename, "Shift+F6")
+        .when(
+            doc,
+            "Formatta documento (LSP)",
+            Action::LspFormat,
+            "Ctrl+Alt+Shift+F",
+        )
+        .when(doc, "Mostra diagnostici", Action::LspDiagnostics, "")
+        // Extra di OxiPad.
+        .sep()
         .when(
             doc,
             "Gerarchia chiamate (LSP)",
@@ -3537,16 +3547,6 @@ fn build_menu(ctx: &Context) -> Vec<Entry> {
             Action::LspImplementation,
             "",
         )
-        .when(doc, "Rinomina simbolo", Action::LspRename, "Shift+F6")
-        .when(
-            doc,
-            "Formatta documento (LSP)",
-            Action::LspFormat,
-            "Ctrl+Alt+Shift+F",
-        )
-        .when(doc, "Mostra diagnostici", Action::LspDiagnostics, "")
-        // Extra di OxiPad.
-        .sep()
         .when(doc, "Attività progetto…", Action::ProjectTasks, "")
         .when(doc, "Esegui test al cursore", Action::RunTestAtCursor, "")
         .when(doc, "Esegui tutti i test", Action::RunAllTests, "")

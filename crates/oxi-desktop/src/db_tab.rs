@@ -1900,8 +1900,7 @@ fn results<'a>(c: Chrome, tab: TabId, db: &'a DbTab, query: &'a Query) -> Elemen
     let full = HEAD_H + result.rows.len() as f32 * ROW_H + ROW_H;
     let top = query.scroll.1.clamp(0.0, full);
     let mut lines = column![Space::new().height(Length::Fixed(top)), head];
-    for row_index in first..first + count {
-        let data = &result.rows[row_index];
+    for (row_index, data) in result.rows.iter().enumerate().skip(first).take(count) {
         let mut line = row![
             container(
                 text((query.offset + row_index + 1).to_string())

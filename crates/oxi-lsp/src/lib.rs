@@ -1981,7 +1981,7 @@ fn decode_semantic_tokens(
     let mut line = 0u64;
     let mut start_char = 0u64;
     let mut tokens = Vec::new();
-    for chunk in numbers.chunks_exact(5) {
+    for chunk in numbers.as_chunks::<5>().0 {
         let delta_line = chunk[0];
         let delta_start = chunk[1];
         let length = chunk[2];

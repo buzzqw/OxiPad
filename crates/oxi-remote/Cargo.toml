@@ -16,4 +16,3 @@ russh = { version = "0.66", default-features = false, features = ["ring", "ciphe
 russh-sftp = "4"
 tokio = { version = "1", features = ["rt", "net", "time", "io-util"] }
 serde = { version = "1", features = ["derive"] }
-base64 = "0.22"

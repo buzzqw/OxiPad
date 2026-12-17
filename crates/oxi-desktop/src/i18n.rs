@@ -1313,7 +1313,7 @@ mod tests {
         }
         let shown: Vec<String> = missing
             .iter()
-            .take(30)
+            .take(200)
             .map(|(text, loc)| format!("{loc}\t{text:?}"))
             .collect();
         assert!(

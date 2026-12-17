@@ -172,7 +172,7 @@ pub fn hex_decode(text: &str) -> Result<String, String> {
         return Err("numero di cifre esadecimali dispari".to_string());
     }
     let mut out = Vec::with_capacity(clean.len() / 2);
-    for pair in clean.as_bytes().chunks_exact(2) {
+    for pair in clean.as_bytes().as_chunks::<2>().0 {
         let pair = std::str::from_utf8(pair).expect("ASCII filtrato");
         out.push(
             u8::from_str_radix(pair, 16)

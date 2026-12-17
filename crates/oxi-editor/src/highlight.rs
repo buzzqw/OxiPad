@@ -1320,8 +1320,8 @@ fn recolor_brackets_code(
         .unwrap_or(window.start)
         .min(bytes.len());
     let scan_start = window.start.min(first_start);
-    for pos in scan_start..first_start {
-        let b = bytes[pos];
+    for (offset, &b) in bytes[scan_start..first_start].iter().enumerate() {
+        let pos = scan_start + offset;
         if !matches!(b, b'{' | b'}' | b'(' | b')' | b'[' | b']') {
             continue;
         }
