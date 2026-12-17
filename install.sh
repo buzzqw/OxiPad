@@ -440,7 +440,17 @@ build_and_install() {
     # L'ultima build locale resta anche nel repository (ignorata da git),
     # pronta da copiare o lanciare senza cercarla in target/.
     install -Dm755 "$ROOT/target/$TARGET_PROFILE/oxipad" "$ROOT/oxipad"
-    install -Dm644 "$ROOT/assets/desktop/oxipad.desktop" "$APPS_DIR/oxipad.desktop"
+    # Exec assoluto nel .desktop installato: il PATH della sessione grafica
+    # spesso non include ~/.local/bin e i menu (Gio, Garcon/Whisker) nascondono
+    # le voci il cui eseguibile non è risolvibile nel PATH. Il file in assets/
+    # resta relativo, per i pacchetti di distribuzione (installano in /usr/bin).
+    local bin_exec="$BIN_DIR/oxipad"
+    [[ "$bin_exec" == *[[:space:]]* ]] && bin_exec="\"${bin_exec//\"/\\\"}\""
+    BIN_EXEC="$bin_exec" awk '
+        /^Exec=oxipad / { print "Exec=" ENVIRON["BIN_EXEC"] " " substr($0, index($0, " ") + 1); next }
+        { print }
+    ' "$ROOT/assets/desktop/oxipad.desktop" \
+        | install -Dm644 /dev/stdin "$APPS_DIR/oxipad.desktop"
     local size
     for size in 16 32 48 64 128 256; do
         install -Dm644 "$ROOT/assets/icons/oxipad_${size}.png" \

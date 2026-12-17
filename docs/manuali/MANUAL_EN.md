@@ -51,7 +51,7 @@ oxipad -n scratch.txt          # opens in a new, separate window
 oxipad -d before.txt after.txt # compares the two files
 ```
 
-(The binary is built by `./install.sh` to `~/.local/bin/oxipad`; the development builds are `target/fast/oxipad` and `target/release/oxipad`.)
+(The binary is built by `./install.sh` to `~/.local/bin/oxipad`, which also installs the desktop entry with an absolute `Exec` path so the applications-menu entry shows up even when `~/.local/bin` is not in the graphical session's `PATH`; the development builds are `target/fast/oxipad` and `target/release/oxipad`.)
 
 Command-line options (`oxipad --help` prints this list):
 
