@@ -1282,6 +1282,46 @@ pub(crate) fn latex_tooltip_style(c: Chrome, dark: bool) -> container::Style {
     }
 }
 
+/// Tooltip dell'hover LSP (file di codice), ancorato al puntatore e tenuto
+/// dentro la finestra; il testo è limitato alle prime righe utili.
+pub(crate) fn lsp_hover_overlay(state: &State) -> Element<'_, Msg> {
+    let c = chrome(state);
+    let dark = state.settings.is_dark();
+    let Some(hover_text) = &state.lsp_hover else {
+        return Space::new().into();
+    };
+    const MAX_LINES: usize = 16;
+    const MAX_CHARS: usize = 1200;
+    let mut body_text = String::new();
+    for line in hover_text.lines().take(MAX_LINES) {
+        let line = line.trim_end();
+        if !body_text.is_empty() {
+            body_text.push('\n');
+        }
+        let remaining = MAX_CHARS.saturating_sub(body_text.len());
+        if line.len() <= remaining {
+            body_text.push_str(line);
+        } else {
+            body_text.extend(line.chars().take(remaining));
+            body_text.push('…');
+            break;
+        }
+    }
+    let panel = container(text(body_text).size(12).font(Font::MONOSPACE).color(c.text))
+        .width(Length::Fixed(520.0))
+        .padding(Padding::from(10))
+        .style(move |_| latex_tooltip_style(c, dark));
+    let width = 536.0;
+    let (pointer_x, pointer_y) = state.pointer_pos;
+    let x = (pointer_x + 16.0).min((state.window_size.0 - width).max(0.0));
+    let y = (pointer_y + 18.0).min((state.window_size.1 - 220.0).max(0.0));
+    column![
+        Space::new().height(Length::Fixed(y)),
+        row![Space::new().width(Length::Fixed(x)), panel],
+    ]
+    .into()
+}
+
 /// Riquadro della documentazione del comando LaTeX, ancorato al puntatore
 /// e tenuto dentro la finestra.
 pub(crate) fn latex_tooltip_overlay(state: &State) -> Element<'_, Msg> {

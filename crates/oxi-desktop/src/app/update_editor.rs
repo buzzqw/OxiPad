@@ -209,9 +209,10 @@ pub(crate) fn update_editor(state: &mut State, msg: Msg) -> Task<Msg> {
         Msg::Editor(action) => {
             if let EditorMsg::Hover { line, column } = action {
                 update_latex_hover(state, line, column);
-                return Task::none();
+                return update_lsp_hover(state, line, column);
             }
             state.latex_hover = None;
+            state.lsp_hover = None;
             let is_key = matches!(action, EditorMsg::Key(_));
             let completion_key = matches!(
                 &action,

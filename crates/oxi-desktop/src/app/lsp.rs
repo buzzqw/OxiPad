@@ -266,6 +266,92 @@ pub(crate) fn start_lsp_rename(state: &mut State, new_name: String) -> Task<Msg>
     )
 }
 
+/// Hover LSP automatico sotto il puntatore: azzera il tooltip corrente,
+/// incrementa la generazione e, se il documento è di codice con LSP attivo,
+/// programma la richiesta dopo un breve debounce.
+pub(crate) fn update_lsp_hover(state: &mut State, line: u64, column: u64) -> Task<Msg> {
+    state.lsp_hover = None;
+    state.lsp_hover_generation = state.lsp_hover_generation.wrapping_add(1);
+    let generation = state.lsp_hover_generation;
+    if line == u64::MAX {
+        state.lsp_hover_cell = None;
+        return Task::none();
+    }
+    let Some(tab) = state.active() else {
+        state.lsp_hover_cell = None;
+        return Task::none();
+    };
+    let can_hover = state
+        .documents
+        .get(&tab)
+        .is_some_and(|editor| matches!(editor.highlight_mode(), HighlightMode::Code(_)))
+        && state.settings.autocomplete_lsp()
+        && !state.lsp_running;
+    let has_server = state
+        .model
+        .snapshot()
+        .tabs
+        .iter()
+        .find(|entry| entry.id == tab)
+        .and_then(|entry| entry.path.as_deref())
+        .and_then(LspServer::for_path)
+        .is_some();
+    if !can_hover || !has_server {
+        state.lsp_hover_cell = None;
+        return Task::none();
+    }
+    state.lsp_hover_cell = Some((line, column));
+    if tokio::runtime::Handle::try_current().is_err() {
+        return Task::none();
+    }
+    Task::perform(tokio::time::sleep(Duration::from_millis(250)), move |()| {
+        Msg::LspHoverAutoDebounce(generation)
+    })
+}
+
+/// Esegue la richiesta `textDocument/hover` per la cella sotto il puntatore.
+pub(crate) fn start_lsp_hover_auto(state: &State, generation: u64) -> Task<Msg> {
+    if generation != state.lsp_hover_generation || state.lsp_running {
+        return Task::none();
+    }
+    let Some((line, column)) = state.lsp_hover_cell else {
+        return Task::none();
+    };
+    let Some(tab) = state.active() else {
+        return Task::none();
+    };
+    let Some(editor) = state.documents.get(&tab) else {
+        return Task::none();
+    };
+    let Some(path) = state
+        .model
+        .snapshot()
+        .tabs
+        .iter()
+        .find(|entry| entry.id == tab)
+        .and_then(|entry| entry.path.clone())
+    else {
+        return Task::none();
+    };
+    let Some(server) = LspServer::for_path(&path) else {
+        return Task::none();
+    };
+    let text = editor.text().to_string();
+    let offset = editor.offset_for(line, column).0 as usize;
+    let (line, column) = lsp_pos_of(&text, offset);
+    Task::perform(
+        async move {
+            let result = lsp_blocking(move || {
+                oxi_lsp::hover(&server, &path, &text, line, column, Duration::from_secs(4))
+                    .map_err(|error| error.to_string())
+            })
+            .await;
+            (generation, result)
+        },
+        |(generation, result)| Msg::LspHoverAutoDone(generation, result),
+    )
+}
+
 /// Firma leggibile per la barra di stato: etichetta, parametro attivo e
 /// prima riga di documentazione.
 pub(crate) fn format_signature_help(help: &oxi_lsp::SignatureHelp) -> String {

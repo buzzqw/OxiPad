@@ -1140,6 +1140,8 @@ enum Msg {
     LspDone(Result<Vec<LspDiagnostic>, String>),
     LspCompletionDone(Result<Vec<CompletionItem>, String>),
     LspHoverDone(Result<Option<String>, String>),
+    LspHoverAutoDebounce(u64),
+    LspHoverAutoDone(u64, Result<Option<String>, String>),
     LspSignatureDone(Result<Option<oxi_lsp::SignatureHelp>, String>),
     LspDefinitionDone(Result<Vec<oxi_lsp::LspLocation>, String>),
     /// Apre una location LSP scelta dal popup (definizione/riferimenti).
@@ -2129,6 +2131,10 @@ struct State {
     snippet_stop_index: usize,
     /// Ultimo calltip mostrato in status bar (firma comando LaTeX).
     calltip_text: String,
+    /// Tooltip del server LSP sotto il puntatore (file di codice).
+    lsp_hover: Option<String>,
+    lsp_hover_generation: u64,
+    lsp_hover_cell: Option<(u64, u64)>,
     /// Parole hunspell non riconosciute (squiggle ortografici).
     spell_words: Vec<String>,
     /// `(scheda, revisione)` per cui è stato programmato o avviato l'ultimo controllo.

@@ -674,9 +674,11 @@ impl Highlighter {
         };
         code.ensure(text, line_starts, start, end, last + 1 - first);
         let window = code.window.as_ref().expect("finestra appena calcolata");
-        spans_for_lines(text, line_starts, first, last, window, |id| {
+        let mut lines = spans_for_lines(text, line_starts, first, last, window, |id| {
             CodeStyle::from_id(id).map_or(HighlightClass::Default, HighlightClass::from_code)
-        })
+        });
+        recolor_brackets_code(text, line_starts, first, &mut lines, window);
+        lines
     }
 }
 
@@ -1297,6 +1299,52 @@ fn recolor_brackets(
             _ => {}
         }
     }
+    recolor_bracket_spans(text, line_starts, first, lines, &mut stack);
+}
+
+/// Come [`recolor_brackets`] ma per il codice: lo stack delle parentesi
+/// viene ricostruito dagli stili del lexer, così le parentesi dentro
+/// stringhe e commenti non alterano la profondità.
+fn recolor_brackets_code(
+    text: &str,
+    line_starts: &[usize],
+    first: usize,
+    lines: &mut [Vec<HighlightSpan>],
+    window: &Window,
+) {
+    let bytes = text.as_bytes();
+    let mut stack = Vec::new();
+    let first_start = line_starts
+        .get(first)
+        .copied()
+        .unwrap_or(window.start)
+        .min(bytes.len());
+    let scan_start = window.start.min(first_start);
+    for pos in scan_start..first_start {
+        let b = bytes[pos];
+        if !matches!(b, b'{' | b'}' | b'(' | b')' | b'[' | b']') {
+            continue;
+        }
+        let style = window.styles.get(pos - window.start).copied().unwrap_or(0);
+        let class =
+            CodeStyle::from_id(style).map_or(HighlightClass::Default, HighlightClass::from_code);
+        if matches!(class, HighlightClass::Operator | HighlightClass::Default) {
+            advance_bracket(&mut stack, b);
+        }
+    }
+    recolor_bracket_spans(text, line_starts, first, lines, &mut stack);
+}
+
+/// Ricolora le parentesi negli span delle righe richieste, partendo dallo
+/// stack corrente (aggiornato in avanti).
+fn recolor_bracket_spans(
+    text: &str,
+    line_starts: &[usize],
+    first: usize,
+    lines: &mut [Vec<HighlightSpan>],
+    stack: &mut Vec<u8>,
+) {
+    let bytes = text.as_bytes();
     for (offset, spans) in lines.iter_mut().enumerate() {
         let line = first + offset;
         let Some(&line_start) = line_starts.get(line) else {
@@ -1321,7 +1369,7 @@ fn recolor_brackets(
                             class: span.class,
                         });
                     }
-                    let class = advance_bracket(&mut stack, b);
+                    let class = advance_bracket(stack, b);
                     out.push(HighlightSpan {
                         start: pos,
                         end: pos + 1,
@@ -1455,18 +1503,39 @@ mod tests {
     ) -> Vec<Vec<HighlightClass>> {
         let lexer = Lexer::from_tables(oxi_syntax::engine::TABLES_JSON, alias).expect("lexer");
         let styles = style_bytes(text, text.len(), &lexer);
+        let style_class = |byte: usize| {
+            CodeStyle::from_id(styles[byte])
+                .map_or(HighlightClass::Default, HighlightClass::from_code)
+        };
+        let window_start = code_window_start(text, line_starts, first);
+        let mut stack = Vec::new();
+        for byte in window_start..line_starts[first] {
+            let b = text.as_bytes()[byte];
+            if matches!(b, b'{' | b'}' | b'(' | b')' | b'[' | b']')
+                && matches!(
+                    style_class(byte),
+                    HighlightClass::Operator | HighlightClass::Default
+                )
+            {
+                advance_bracket(&mut stack, b);
+            }
+        }
         let mut lines = Vec::new();
         for line in first..=last {
             let start = line_starts[line];
             let end = line_content_end(text, line_starts, line);
-            lines.push(
-                (start..end)
-                    .map(|byte| {
-                        CodeStyle::from_id(styles[byte])
-                            .map_or(HighlightClass::Default, HighlightClass::from_code)
-                    })
-                    .collect(),
-            );
+            let mut classes = Vec::with_capacity(end - start);
+            for byte in start..end {
+                let mut class = style_class(byte);
+                let b = text.as_bytes()[byte];
+                if matches!(class, HighlightClass::Operator | HighlightClass::Default)
+                    && matches!(b, b'{' | b'}' | b'(' | b')' | b'[' | b']')
+                {
+                    class = advance_bracket(&mut stack, b);
+                }
+                classes.push(class);
+            }
+            lines.push(classes);
         }
         lines
     }
@@ -1739,6 +1808,39 @@ mod tests {
                 .iter()
                 .any(|line| line.contains(&HighlightClass::CommentLine))
         );
+    }
+
+    #[test]
+    fn code_brackets_are_coloured_by_depth_except_in_strings_and_comments() {
+        let text = "fn f() {\n    let a = (1 + [2]); // ) non conta\n    let s = \"} non conta\";\n    {\n    }\n}\n";
+        let mut editor = Editor::from_text(text);
+        editor.set_highlight_mode(HighlightMode::Code(languages::by_alias("rust").unwrap()));
+        let lines = editor.highlight_lines(0, 5);
+        let classes: Vec<Vec<HighlightClass>> = (0..6usize)
+            .map(|line| expand(editor.line_text(line as u64), &lines[line]))
+            .collect();
+        // Riga 0: parentesi di f() e graffa della funzione, profondità 0.
+        assert!(classes[0].contains(&HighlightClass::Bracket1));
+        // Riga 1: '(' e '[' sono più annidate (Bracket2/Bracket3).
+        assert!(classes[1].contains(&HighlightClass::Bracket2));
+        assert!(classes[1].contains(&HighlightClass::Bracket3));
+        // La parentesi nel commento resta commento, non viene ricolorata.
+        let comment_pos = editor.line_text(1).find("non conta").unwrap() - 2;
+        assert!(
+            classes[1][comment_pos] == HighlightClass::CommentLine
+                || classes[1][comment_pos] == HighlightClass::Comment,
+            "parentesi nel commento: {:?}",
+            classes[1][comment_pos]
+        );
+        let string_brace = editor.line_text(2).find('}').unwrap();
+        assert_eq!(classes[2][string_brace], HighlightClass::String);
+        // Le graffe annidate della riga 3/4 sono Bracket2, la chiusura finale Bracket1.
+        let nested = editor.line_text(3).find('{').unwrap();
+        assert_eq!(classes[3][nested], HighlightClass::Bracket2);
+        let closing = editor.line_text(4).find('}').unwrap();
+        assert_eq!(classes[4][closing], HighlightClass::Bracket2);
+        let outer = editor.line_text(5).find('}').unwrap();
+        assert_eq!(classes[5][outer], HighlightClass::Bracket1);
     }
 
     #[test]

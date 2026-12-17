@@ -25,6 +25,8 @@ pub(crate) fn update_search_lsp_handles(msg: &Msg) -> bool {
             | Msg::LspDefinitionDone(..)
             | Msg::LspDone(..)
             | Msg::LspFormatDone(..)
+            | Msg::LspHoverAutoDebounce(..)
+            | Msg::LspHoverAutoDone(..)
             | Msg::LspHoverDone(..)
             | Msg::LspOutlineDone(..)
             | Msg::LspSignatureDone(..)
@@ -494,6 +496,15 @@ pub(crate) fn update_search_lsp(state: &mut State, msg: Msg) -> Task<Msg> {
                 }
                 Ok(None) => state.status = "LSP: nessun hover".to_string(),
                 Err(error) => state.status = format!("LSP hover: {}", lsp_error_hint(&error)),
+            }
+        }
+        Msg::LspHoverAutoDebounce(generation) => return start_lsp_hover_auto(state, generation),
+        Msg::LspHoverAutoDone(generation, result) => {
+            if generation == state.lsp_hover_generation {
+                state.lsp_hover = match result {
+                    Ok(Some(text)) if !text.trim().is_empty() => Some(text),
+                    _ => None,
+                };
             }
         }
         Msg::LspCodeActionsDone(result) => {

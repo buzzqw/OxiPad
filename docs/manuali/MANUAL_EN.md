@@ -404,6 +404,8 @@ You must select the table rows before activating this function. If no recognizab
 ### Auto-close Brackets
 **Edit → Auto-close Brackets** (toggle): automatically closes `(`, `[`, `{`, `"`, `'` when you type them.
 
+**Bracket pair colorization:** nested `()`, `[]` and `{}` are colored by nesting depth (five colors) in LaTeX and in code files; brackets inside strings and comments keep the lexer's color and do not alter the depth.
+
 ---
 
 ## 4. Find and Replace
@@ -1677,7 +1679,7 @@ OxiPad uses an installed LSP server for the languages below. Interactive request
 | Feature | How to use |
 |---|---|
 | **Diagnostics** (errors/warnings) | **Build&Run → Show Diagnostics** on demand, and automatically after each save when **Autocomplete → LSP** is enabled; the "⚡ Diagnostics" tab in the bottom panel lists the result and open documents show red/yellow underlines |
-| **Hover** (documentation) | **Build&Run → LSP Hover Info** (menu action; no automatic hover) |
+| **Hover** (documentation) | Automatic: resting the mouse over an identifier in a code file with **Autocomplete → LSP** enabled shows a tooltip anchored to the pointer (after a short debounce, first 16 lines). **Build&Run → LSP Hover Info** still opens the full hover text in the Plugins panel for any document |
 | **Go to definition** | `Ctrl+F12` or Build&Run → Go to Definition; when the server has no direct definition it falls back to declaration, type definition and implementation |
 | **Show references** | `Shift+F12` |
 | **Rename symbol** | `Shift+F6` → enter new name |
@@ -3004,7 +3006,7 @@ Highlights:
 - **Catalog:** no signed catalog is published in `catalog/` yet (only an unsigned, empty placeholder `index.json`); the default URL is reachable because the repository is public, but catalog installs still require a signed index and a build with the official signing key.
 - **Huge files (≥ 64 MB, piece mode):** no syntax colours, folding or local completion; a match longer than 64 KB across two search windows can be missed; no save-format/local-history snapshot; non-UTF-8/BOM huge files, Replace All and a few rare commands (Vim registers, sorting) still build one full copy; crash recovery does not cover piece-mode documents.
 - **Panels:** floating (in-window) and detached (OS window) panels are implemented (section 11). Markdown books over 600 lines are handled in rendered parts.
-- **LSP client:** diagnostics can be requested on demand and refresh automatically on save when Autocomplete → LSP is enabled; hover is a menu action; call hierarchy, inlay hints and semantic highlighting are not implemented; type definition/implementation are used as fallback for Go to Definition and server commands from code actions are executed; see section 20.
+- **LSP client:** diagnostics can be requested on demand and refresh automatically on save when Autocomplete → LSP is enabled; hover is automatic as a tooltip on code files and available as a menu action; call hierarchy, inlay hints and semantic highlighting are not implemented; type definition/implementation are used as fallback for Go to Definition and server commands from code actions are executed; see section 20.
 - **PDF viewer:** `/PageLabels` still missing.
 - **Git panel:** no SVN (out of scope) by design.
 - **Update check:** queries GitHub's public `releases/latest` endpoint for this repository and maps 404 to a dedicated “no release available” message.

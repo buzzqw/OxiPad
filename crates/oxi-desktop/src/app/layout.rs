@@ -413,12 +413,16 @@ pub(crate) fn view_inner(state: &State) -> Element<'_, Msg> {
     {
         root = root.push(overlay);
     }
-    if state.latex_hover.is_some()
+    if (state.latex_hover.is_some() || state.lsp_hover.is_some())
         && !state.dialog_open()
         && state.open_top.is_none()
         && state.context_menu.is_none()
     {
-        root = root.push(latex_tooltip_overlay(state));
+        root = root.push(if state.latex_hover.is_some() {
+            latex_tooltip_overlay(state)
+        } else {
+            lsp_hover_overlay(state)
+        });
     }
     if state.palette_open {
         root = root.push(palette_overlay(state));
