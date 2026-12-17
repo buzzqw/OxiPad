@@ -86,7 +86,7 @@ A directory argument opens as the file-browser root rather than a tab. A plain `
 
 The interface consists of:
 
-- **Menubar**: File / Edit / Text / Lines / Search / View / Document / Tools / Build&Run / Plugins / Window, plus a conditional **LaTeX** menu (LaTeX documents only) or **Markdown** menu (Markdown documents only), and Help. The **Help → Manual** entry opens this manual in the editor as a normal tab; **F1** (Context Help) opens context-sensitive help for the word under the cursor. Every leaf is listed in [Appendix A](#27-complete-menu-index-appendix-a).
+- **Menubar**: File / Edit / Text / Lines / Search / View / Document / Tools / Build&Run / Plugins / Window, plus a conditional **LaTeX** menu (LaTeX documents only) or **Markdown** menu (Markdown documents only), and Help. The **Help → Manual** entry opens this manual in the editor as a normal tab; **F1** (Context Help) opens context-sensitive help for the word under the cursor, or for the hovered entry when a menu or toolbar popup is open. The Help menu also holds **Context Help** (`F1`), **About OxiPad…**, **Check for Updates…**, **Support the Project (PayPal)…**, **Keyboard Shortcuts** and **Command Palette…**. Every leaf is listed in [Appendix A](#27-complete-menu-index-appendix-a).
 - **Toolbar**: common actions with icons (Lucide icons are bundled under `assets/icons/lucide/`; the toolbar content is customizable via **View → Customize Toolbar…**, persisted in the `toolbar/items` key)
 - **Tab bar**: one tab per open file; modified files show `*` in the title; `Ctrl+Tab` shows the MRU popup
 - **Editor**: main text area with syntax highlighting, line numbers, fold margin, symbol margin (bookmarks), optional breadcrumbs bar, optional minimap strip drawn on the editor canvas (it is **not** a dock panel)
@@ -172,6 +172,7 @@ Internal variables set by OxiPad itself or used only by the test harness (`OXIPA
 | Local history… | (none) — snapshots of the file on disk, restorable |
 | Diff with saved file | (none) — compares the in-memory buffer with the file on disk |
 | Restore As → Reload from Disk / Recent Files | (none) — reload, or reopen a recent file into this tab |
+| Open recent file… | (none) — pick a recent file for the current tab (Restore As → Recent Files) |
 | File properties | `Ctrl+Shift+V` |
 | Page setup | (none) — paper, orientation, margins (mm), pages per sheet, print order |
 | Print | `Ctrl+P` |
@@ -508,16 +509,16 @@ The incremental bar (above) recomputes matches whenever the document fingerprint
 
 ## 5. Color Highlighting (Mark)
 
-Accessible from **Search → Highlight in [color]** or with shortcuts:
+Accessible from the Search menu or with shortcuts:
 
-| Shortcut | Color |
-|---|---|
-| `Ctrl+1` | Red |
-| `Ctrl+2` | Green |
-| `Ctrl+3` | Blue |
-| `Ctrl+4` | Orange |
-| `Ctrl+5` | Purple |
-| `Ctrl+0` | Remove all marks |
+| Entry | Color | Shortcut |
+|---|---|---|
+| Highlight in Red (Ctrl+1) | Red | `Ctrl+1` |
+| Highlight in Green (Ctrl+2) | Green | `Ctrl+2` |
+| Highlight in Blue (Ctrl+3) | Blue | `Ctrl+3` |
+| Highlight in Orange (Ctrl+4) | Orange | `Ctrl+4` |
+| Highlight in Purple (Ctrl+5) | Purple | `Ctrl+5` |
+| Remove all marks (Ctrl+0) | — | `Ctrl+0` |
 
 **How it works:**
 
@@ -537,7 +538,7 @@ for documents over 200,000 characters it is disabled to avoid excessive cost.
 
 It is separate from the 5 manual colors and does not interfere with them.
 
-**Enable/disable:** **Search → Automatic word highlight** (checkable item). The state is saved between sessions.
+**Enable/disable:** **Search → Smart Highlight Word** (checkable item; the menu label used to read Automatic word highlight). The state is saved between sessions.
 
 ---
 
@@ -632,6 +633,7 @@ When enabled (**View → Minimap: hover preview**, or in **Preferences → Edito
 - **Dark Theme** (`theme/active` = the built-in "Dark" theme, `theme/follow_system` can follow the OS instead).
 - **Side Panel** submenu: Show side panel plus one check per left tab — File (`Ctrl+Shift+E`), Structure, Plugins, Search in Files, Project, Include, Git, JSON/XML Structure (`Ctrl+Shift+J`), Hex Viewer, Web Search, AI Assistant, FTP/SFTP/SMB Navigator — and **Side panel on the right** to move the whole column.
 - **Bottom Panel** submenu: Show bottom panel (`Ctrl+``) plus radio tabs Build, Terminal (`Ctrl+Shift+``), Clipboard, Data (CSV).
+- **Show line endings** toggles end-of-line symbols; **Build & Terminal Panel** (`Ctrl+``) shows or hides the bottom Build/Terminal panel; **Show Whitespace** shows spaces and tabs.
 - **Preview Panel** check and **Preview Position** submenu (Right / Bottom / Left radios, `view/preview_position`).
 - **Function List** (`Ctrl+Alt+G`, left tab 1) and **Include List** (left tab 5) are also direct View checks; **Character Panel** and **Global LaTeX References** require a document (the latter a LaTeX one).
 
@@ -827,7 +829,7 @@ The following variables are available in commands, accepted in both `${VAR}` and
 
 **Error navigation**: after a build with errors, use `Alt+↑` and `Alt+↓`, or the ▲/▼ buttons in the panel, to move to the previous or next error.
 
-**Complete Build menu.** Run (`F5`), Compile (`F6`), Build (`F7`), Compile and Show, Stop (only while running), Build Profiles… (`F8`), Next/Previous Error (`Alt+↓`/`Alt+↑`, only when diagnostics exist), then the checkable toggles: Clean LaTeX auxiliary files before/after compiling, Keep the .synctex.gz file, Clean auxiliary files now (action), ⚡ Draft Mode (no PDF produced), Run LaTeX auxiliary tools automatically, Auto-clean stale LaTeX auxiliary files and retry, Build on Save, Build while Editing, Build when Project Files Change, Unified Errors (LSP + Build). Below them: the LSP entries (Go to Definition `Ctrl+F12`, Show References `Shift+F12`, Rename Symbol `Shift+F6`, Format Document (LSP) `Ctrl+Alt+Shift+F`, Show Diagnostics; see [section 20](#20-lsp-language-server-protocol)), **Project Tasks…**, the **Active Profile:** submenu (Automatic (by extension) plus one radio per configured profile — builds always resolve the profile afresh), **SyncTeX: Show in PDF** (LaTeX documents only), LSP Completion (`Ctrl+Space`), LSP Hover Info and LSP Code Actions (`Ctrl+.`).
+**Complete Build menu.** Run (`F5`), Compile (`F6`), Build (`F7`), Compile and Show (**Build & View**), Stop (only while running), Build Profiles… (`F8`), Next/Previous Error (`Alt+↓`/`Alt+↑`, only when diagnostics exist), then the checkable toggles: Clean LaTeX auxiliary files before/after compiling, Keep the .synctex.gz file, Clean auxiliary files now (action), ⚡ Draft Mode (no PDF produced), Run LaTeX auxiliary tools automatically, Auto-clean stale LaTeX auxiliary files and retry, Build on Save, Build while Editing, Build when Project Files Change, Unified Errors (LSP + Build). Below them: the LSP entries (Go to Definition `Ctrl+F12`, Show References `Shift+F12`, Rename Symbol `Shift+F6`, Format Document (LSP) `Ctrl+Alt+Shift+F`, Show Diagnostics; see [section 20](#20-lsp-language-server-protocol)), **Project Tasks…**, the **Active Profile:** submenu (**Automatic (by extension)** plus one radio per configured profile — builds always resolve the profile afresh), **SyncTeX: Show in PDF** (LaTeX documents only), LSP Completion (`Ctrl+Space`), LSP Hover Info and LSP Code Actions (`Ctrl+.`).
 
 Example: LaTeX compilation with pdflatex:
 ```
@@ -932,7 +934,7 @@ about 3 seconds on an Intel N97).
 | **Convert Text…** | Case/encoding/line-ending conversions on the selection or document |
 | **Reload Configuration** | Re-reads the settings file from disk |
 | **Open Terminal Here** | Opens the terminal panel in the current file's directory |
-| **Format Document / Format Selection** (`Ctrl+Alt+Shift+D` / `Ctrl+Alt+Shift+S`) | Run the configured external formatter (Tools → Formatter Preferences…); distinct from Text → Format Document and from the LSP formatter |
+| **Format Document / Format Selection** (`Ctrl+Alt+Shift+D` / `Ctrl+Alt+Shift+S`) | Run the configured external formatter (Tools → **Formatter Preferences…**); distinct from Text → Format Document and from the LSP formatter |
 | **Encrypt Selected Text… / Decrypt Selected Text…** (`Ctrl+Shift+E` / `Ctrl+Shift+W`) | AES-256-GCM (default) or ChaCha20-Poly1305 (see Plugins) |
 | **Open Settings (file)…** | Opens the TOML settings file itself in the editor |
 
@@ -979,6 +981,51 @@ Advanced operations on document lines. Applied to the selection (if present) or 
 OxiPad has two plugin kinds. **Built-in Rust plugins** (in the `oxi-plugin` crate) are: Text Tools, Encrypt, Git, Hex Viewer, Compare & Merge, Code Formatter, REST Client, Web Search, LanguageTool, Spreadsheet, AI Assistant, Database, FTP/SFTP/SMB Navigator, Rich Text (conversions), Advanced Search — plus two built-in panels that are not registry plugins: Clipboard History and the PDF Viewer. Their commands appear under **Plugins → …** (Clipboard History `Ctrl+Alt+V`, Compare & Merge `F9`, Advanced Search `Ctrl+Alt+F`, AI Assistant `Ctrl+Alt+A`, REST Client `Ctrl+Alt+R`, Hex Viewer `Ctrl+Alt+H`), in upstream order; plugins disabled in the Plugin Manager (`plugin/disabled`) are hidden. Generic plugin commands need a document open.
 
 **External signed WASM plugins** are managed from **Plugins → Plugin Manager…** (*Installed* and *Catalog* tabs). The catalog is a signed `index.json` at `plugin/catalog_url` (default: `https://raw.githubusercontent.com/buzzqw/OxiPad/master/catalog/index.json`, i.e. the `catalog/` folder of this repository); install/update/uninstall verify the index signature (Ed25519), per-file size and SHA-256, the plugin signature and id/version match, and replace files atomically. `file://` catalogs work for local testing. **Honest state:** the repository is public, but no signed catalog is published yet (`catalog/` currently contains only an unsigned placeholder `index.json`) and builds without the official signing key refuse catalog installs — both are shown in the dialog. Maintainers build/sign a catalog with `oxipad-plugin-sign catalog`. The sample plugin in `samples/hello-plugin/` shows the manifest format.
+
+Other Plugin menu entries that open panels or dialogs are **New connection…**, **Saved connections…** and **Manage drivers…** (Database), **FTP/SFTP/SMB Browser**, **Web Search Settings…** and **Open PDF** (PDF Viewer).
+
+Plugin command entries exposed in the Plugins submenus:
+
+| Command | Function |
+|---|---|
+| Local LanguageTool | Submenu with the LanguageTool grammar-check commands |
+| Enable LanguageTool check | Toggles LanguageTool grammar checking |
+| Check current document | Checks the active document with LanguageTool |
+| Settings... | Opens the LanguageTool settings |
+| Encrypt selection | Encrypts the selected text |
+| Decrypt selection | Decrypts the selected text |
+| Format (configured command) | Runs the configured formatter command |
+| Format with rustfmt | Runs rustfmt on the selection or document |
+| Format with black | Runs black on the selection or document |
+| Format with ruff | Runs ruff on the selection or document |
+| Format with prettier | Runs prettier on the selection or document |
+| Format with gofmt | Runs gofmt on the selection or document |
+| Format with clang-format | Runs clang-format on the selection or document |
+| Format with shfmt | Runs shfmt on the selection or document |
+| Format LaTeX with latexindent | Formats the LaTeX selection or document with latexindent |
+| Table preview | Previews the sheet as a table |
+| Open spreadsheet… | Opens a CSV/XLSX/XLS/ODS file in a spreadsheet tab |
+| New spreadsheet… | Creates an empty spreadsheet |
+| Convert to CSV | Converts the sheet to CSV |
+| Convert to JSON | Converts the sheet to JSON |
+| Convert to TSV | Converts the sheet to TSV |
+| Convert to Markdown table | Converts the sheet to a Markdown table |
+| Convert to LaTeX tabularx | Converts the sheet to a LaTeX `tabularx` |
+| Sort by column | Sorts the sheet by the selected column |
+| Evaluate formulas (=…) | Evaluates formulas in the sheet |
+| Document blame | Shows per-line Git blame |
+| Current branch | Shows the current Git branch |
+| Local configuration | Shows `git config --local` |
+| Uncommitted diff | Shows the diff of uncommitted changes |
+| Staged diff | Shows the diff of staged changes |
+| Git Panel | Opens the Git panel |
+| Repository status | Shows the repository status |
+| All branches | Lists all Git branches |
+| Recent commits | Shows recent commits |
+| HTML → text | Converts HTML to plain text |
+| Markdown → text | Converts Markdown to plain text |
+| RTF → text | Converts RTF to plain text |
+| Text → HTML | Converts plain text to HTML |
 
 | Plugin | Shortcut | Function |
 |---|---|---|
@@ -1605,7 +1652,7 @@ Note: `Ctrl+Alt+T` is **Text → Convert to Table → Markdown**, not the termin
 | `Alt+Shift+F` | Text: Format Document (internal) |
 | `Ctrl+Alt+Shift+F` | LSP: Format Document |
 | `Ctrl+Alt+A` | Open/close AI Assistant panel |
-| `F1` | Context help (opens manual at the word under the cursor) |
+| `F1` | Context help (opens manual at the word under the cursor, or the hovered menu entry) |
 
 ---
 
@@ -2095,8 +2142,8 @@ Every top-level menu and submenu, with each entry. Shortcuts are the ones bound 
 | Find Next | `F3` |  |
 | Find Previous | `Shift+F3` |  |
 | Replace... | `Ctrl+H` |  |
-| Find  Replace in Directory... | `Ctrl+Alt+F` |  |
-| Find  Replace in Open Documents | `Ctrl+Shift+H` |  |
+| Find & Replace in Directory... | `Ctrl+Alt+F` |  |
+| Find & Replace in Open Documents | `Ctrl+Shift+H` |  |
 | Go to Line... | `Ctrl+G` |  |
 | Go to Match (bracket/environment) | `Ctrl+]` |  |
 | Toggle Bookmark | `Ctrl+F2` |  |
@@ -2121,10 +2168,10 @@ Every top-level menu and submenu, with each entry. Shortcuts are the ones bound 
 | Line Numbers | `` | ✓ checkable |
 | Fold Margin | `` | ✓ checkable |
 | Show Whitespace | `` | ✓ checkable |
-| Show End of Line | `` | ✓ checkable |
+| Show line endings | `` | ✓ checkable |
 | Minimap | `` | ✓ checkable |
 | Minimap: hover preview | `` | ✓ checkable |
-| Build  Terminal Panel | `Ctrl+`` | ✓ checkable |
+| Build & Terminal Panel | `Ctrl+`` | ✓ checkable |
 | Terminal | `Ctrl+Shift+`` |  |
 | File Browser | `Ctrl+Shift+E` | ✓ checkable |
 | Project Manager | `` | ✓ checkable |
@@ -2296,7 +2343,6 @@ Every top-level menu and submenu, with each entry. Shortcuts are the ones bound 
 | Run | `F5` |  |
 | Compile | `F6` |  |
 | Build | `F7` |  |
-| Build  View | `` |  |
 | Stop | `` |  |
 | Build Profiles... | `F8` |  |
 | Next error | `Alt+Down` |  |
@@ -2317,7 +2363,7 @@ Every top-level menu and submenu, with each entry. Shortcuts are the ones bound 
 | Rename Symbol | `Shift+F6` |  |
 | Format Document (LSP) | `Ctrl+Alt+Shift+F` |  |
 | Show Diagnostics | `` |  |
-| **Rust extra:** Compile and Show | | |
+| Build & View | `` |  |
 | **Rust extra:** Active Profile: submenu (Automatic + one radio per profile) | | |
 | **Rust extra:** SyncTeX: Show in PDF (LaTeX only) | | |
 | **Rust extra:** LSP Completion (Ctrl+Space) | | |
@@ -2445,10 +2491,10 @@ Every top-level menu and submenu, with each entry. Shortcuts are the ones bound 
 | Horizontal Spacing > \quad | `` |  |
 | Horizontal Spacing > \qquad | `` |  |
 | Horizontal Spacing > \enspace | `` |  |
-| Horizontal Spacing > \,  (spazio sottile) | `` |  |
-| Horizontal Spacing > \:  (spazio medio) | `` |  |
-| Horizontal Spacing > \;  (spazio spesso) | `` |  |
-| Horizontal Spacing > \ (spazio forzato) | `` |  |
+| Horizontal Spacing > \,  (thin space) | `` |  |
+| Horizontal Spacing > \:  (medium space) | `` |  |
+| Horizontal Spacing > \;  (thick space) | `` |  |
+| Horizontal Spacing > \ (forced space) | `` |  |
 | Horizontal Spacing > \noindent | `` |  |
 | Horizontal Spacing > \indent | `` |  |
 | Vertical Spacing | `` |  |
@@ -2458,26 +2504,26 @@ Every top-level menu and submenu, with each entry. Shortcuts are the ones bound 
 | Vertical Spacing > \smallskip | `` |  |
 | Vertical Spacing > \medskip | `` |  |
 | Vertical Spacing > \bigskip | `` |  |
-| Vertical Spacing > \\ (a capo) | `` |  |
-| Vertical Spacing > \\[] (a capo con spazio) | `` |  |
+| Vertical Spacing > \\ (line break) | `` |  |
+| Vertical Spacing > \\[] (line break with space) | `` |  |
 | Vertical Spacing > \newline | `` |  |
 | Vertical Spacing > \newpage | `` |  |
 | Vertical Spacing > \clearpage | `` |  |
 | Vertical Spacing > \cleardoublepage | `` |  |
 | International Accents | `` |  |
-| International Accents > \'{} — acuto (á é) | `` |  |
+| International Accents > \'{} — acute (á é) | `` |  |
 | International Accents > \`{} — grave (à è) | `` |  |
-| International Accents > \^{} — circonflesso (â ê) | `` |  |
-| International Accents > \"{}  — dieresi (ä ë) | `` |  |
+| International Accents > \^{} — circumflex (â ê) | `` |  |
+| International Accents > \"{}  — diaeresis (ä ë) | `` |  |
 | International Accents > \~{} — tilde (ã ñ) | `` |  |
 | International Accents > \={} — macron (ā ē) | `` |  |
-| International Accents > \.{} — punto (ḃ ċ) | `` |  |
+| International Accents > \.{} — dot (ḃ ċ) | `` |  |
 | International Accents > \u{} — breve (ă ĕ) | `` |  |
 | International Accents > \v{} — caron (č š) | `` |  |
-| International Accents > \c{} — cediglia (ç) | `` |  |
-| International Accents > \H{} — doppio acuto (ő) | `` |  |
-| International Accents > \d{} — punto sotto (ạ) | `` |  |
-| International Accents > \b{} — barra sotto (ḇ) | `` |  |
+| International Accents > \c{} — cedilla (ç) | `` |  |
+| International Accents > \H{} — double acute (ő) | `` |  |
+| International Accents > \d{} — dot below (ạ) | `` |  |
+| International Accents > \b{} — bar below (ḇ) | `` |  |
 | Insert/Include File | `` |  |
 | Insert/Include File > \input{} | `` |  |
 | Insert/Include File > \include{} | `` |  |
@@ -2498,7 +2544,7 @@ Every top-level menu and submenu, with each entry. Shortcuts are the ones bound 
 | Cross References > \eqref{} | `` |  |
 | Cross References > \cite{} | `` |  |
 | Cross References > \cite[]{} | `` |  |
-| Cross References > Scegli citazione... | `` |  |
+| Cross References > Choose citation… | `` |  |
 | Cross References > \nocite{} | `` |  |
 | Cross References > \footnote{} | `` |  |
 | Cross References > \endnote{} | `` |  |
@@ -2512,7 +2558,8 @@ Every top-level menu and submenu, with each entry. Shortcuts are the ones bound 
 | Bibliography > @techreport | `` |  |
 | Bibliography > @unpublished | `` |  |
 | Bibliography > BibTeX Wizard... | `` |  |
-| Bibliography > Importa file BibTeX... | `` |  |
+| Bibliography > Import BibTeX file… | `` |  |
+| Bibliography > Editor BibTeX… | `` |  |
 | Bibliography > Format .bib file | `` |  |
 | Bibliography > Sort by key | `` |  |
 | Bibliography > Sort by year (descending) | `` |  |
@@ -2541,7 +2588,7 @@ Every top-level menu and submenu, with each entry. Shortcuts are the ones bound 
 | Add Magic Comments… > % !arara: xelatex | `` |  |
 | Add Magic Comments… > % !arara: lualatex | `` |  |
 | Project tools | `` |  |
-| Project tools > Table/equation/environment wizard… | `` |  |
+| Project tools > Tables/equations/environments wizard… | `` |  |
 | Project tools > LaTeX symbol palette… | `` |  |
 | Project tools > Project dashboard… | `` |  |
 | Project tools > Build recipes… | `` |  |
@@ -2569,8 +2616,7 @@ Every top-level menu and submenu, with each entry. Shortcuts are the ones bound 
 |---|---|---|
 | Context Help | `F1` |  |
 | Manual | `` |  |
-| About NotePadPQ... | `` |  |
-| About Qt... | `` |  |
+| About OxiPad... | `` |  |
 | Check for Updates... | `` |  |
 | Support the Project (PayPal)... | `` |  |
 | **Rust extra:** Keyboard Shortcuts | | |
@@ -2578,10 +2624,26 @@ Every top-level menu and submenu, with each entry. Shortcuts are the ones bound 
 
 ### Markdown (conditional, Markdown documents)
 
-- **Rust extra:** Bold **…**, Italic *…*, Strikethrough ~~…~~, Inline Code `…`
-- **Rust extra:** Headings > Heading 1/2/3/4 (# … #### …)
-- **Rust extra:** Bulleted List, Numbered List, Task - [ ], Blockquote >
-- **Rust extra:** Link [text](url), Image ![alt](url), Code Block, Table, Horizontal Rule
+| Entry | Syntax / result |
+|---|---|
+| Bold | Wraps the selection in `**…**` |
+| Italic | Wraps the selection in `*…*` |
+| Strikethrough | Wraps the selection in `~~…~~` |
+| Inline Code | Wraps the selection in backticks |
+| Headings | Submenu of heading levels |
+| Heading 1 | `# ` |
+| Heading 2 | `## ` |
+| Heading 3 | `### ` |
+| Heading 4 | `#### ` |
+| Bulleted List | `- ` |
+| Numbered List | `1. ` |
+| Task List | `- [ ] ` |
+| Blockquote | `> ` |
+| Link | `[text](url)` |
+| Image | `![alt](url)` |
+| Code Block | Fenced code block |
+| Table | Markdown table |
+| Horizontal Rule | `---` |
 
 ### Window
 

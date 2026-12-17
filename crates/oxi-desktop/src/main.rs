@@ -7915,14 +7915,36 @@ fn default_formatter_command(language: &str) -> &'static str {
         .map_or("", |(_, default)| default)
 }
 
-/// Indice del manuale: titoli di sezione e, per una ricerca non vuota,
-/// anche il testo in grassetto, come F1 dell'upstream.
+/// Cella di intestazione/voce di una riga di tabella Markdown (`| cella | …`).
+fn table_first_cell(text: &str) -> Option<&str> {
+    let trimmed = text.trim();
+    let rest = trimmed.strip_prefix('|')?;
+    let end = rest.find('|')?;
+    let cell = rest[..end].trim();
+    (!cell.is_empty()).then_some(cell)
+}
+
+/// Riga separatrice di una tabella Markdown (`|---|---|`).
+fn table_separator(text: &str) -> bool {
+    let trimmed = text.trim();
+    trimmed.starts_with('|')
+        && trimmed
+            .chars()
+            .all(|ch| matches!(ch, '|' | '-' | ':' | ' ' | '\t'))
+}
+
+/// Indice del manuale: titoli di sezione, testo in grassetto e prima
+/// colonna delle tabelle (le voci di menu dell'Appendice A e delle
+/// tabelle funzionali), per una ricerca non vuota.
 fn help_index(query: &str) -> Vec<HelpEntry> {
-    let needle = query.trim().to_lowercase();
+    let needle = query.trim().to_lowercase().replace('`', "");
+    let lines: Vec<&str> = MANUAL_TEXT.lines().collect();
     let mut entries = Vec::new();
     let mut section = String::new();
     let mut seen_bold: HashSet<String> = HashSet::new();
-    for (line, text) in MANUAL_TEXT.lines().enumerate() {
+    let mut seen_rows: HashSet<String> = HashSet::new();
+    for (line, text) in lines.iter().enumerate() {
+        let text = *text;
         let trimmed = text.trim_start();
         let hashes = trimmed.bytes().take_while(|byte| *byte == b'#').count();
         if (1..=4).contains(&hashes) && trimmed.as_bytes().get(hashes) == Some(&b' ') {
@@ -7962,6 +7984,27 @@ fn help_index(query: &str) -> Vec<HelpEntry> {
             };
             entries.push(HelpEntry { label, line });
         }
+        let Some(cell) = table_first_cell(text) else {
+            continue;
+        };
+        let next_separator = lines
+            .get(line + 1)
+            .is_some_and(|next| table_separator(next));
+        if next_separator || table_separator(text) {
+            continue;
+        }
+        let plain = cell.replace("**", "").replace('`', "");
+        let plain = plain.trim().trim_start_matches("Rust extra: ");
+        let key = plain.to_lowercase();
+        if plain.len() < 2 || !key.contains(&needle) || !seen_rows.insert(key) {
+            continue;
+        }
+        let label = if section.is_empty() {
+            plain.to_string()
+        } else {
+            format!("{plain}  —  {section}")
+        };
+        entries.push(HelpEntry { label, line });
     }
     entries.truncate(60);
     entries
@@ -7997,6 +8040,57 @@ fn help_query_from_cursor(state: &State) -> String {
         .collect::<String>()
         .trim()
         .to_string()
+}
+
+/// Query di ricerca nel manuale per un'etichetta di menu: inglese (la
+/// lingua del manuale), senza le «&&» di Qt, senza la coda di sintassi
+/// dopo due spazi (es. «Bold  **…**») e senza puntini finali.
+fn help_query_from_label(lang: &str, label: &str) -> String {
+    let english = i18n::english_label(lang, label);
+    let cleaned = english.replace("&&", "and");
+    let head = cleaned.split("  ").next().unwrap_or(&cleaned);
+    head.trim().trim_end_matches(['…', '.']).trim().to_string()
+}
+
+/// Parola da cercare con F1 quando un menu è aperto: l'etichetta in
+/// inglese della voce evidenziata (sotto il puntatore o da tastiera).
+/// `Some("")` se il menu è aperto ma nessuna voce lo è: F1 mostra
+/// l'indice. `None` se non c'è alcun menu aperto.
+fn help_query_from_menu(state: &State) -> Option<String> {
+    if state.open_top.is_none() && state.popup.is_none() {
+        return None;
+    }
+    let Some(path) = state.menu_hover.as_deref().filter(|path| !path.is_empty()) else {
+        return Some(String::new());
+    };
+    let menus = state.menus();
+    let items = if let Some(index) = state.open_top {
+        let Some(menu) = menus.get(index) else {
+            return Some(String::new());
+        };
+        &menu.items
+    } else if let Some(popup) = &state.popup {
+        &popup.items
+    } else {
+        return Some(String::new());
+    };
+    let mut current: &[menu::Entry] = items;
+    let mut label: Option<&str> = None;
+    for &index in path {
+        let Some(entry) = current.get(index) else {
+            return Some(String::new());
+        };
+        label = match entry {
+            menu::Entry::Item { label, .. } | menu::Entry::Sub { label, .. } => Some(label),
+            _ => None,
+        };
+        current = entry.children();
+    }
+    let Some(label) = label else {
+        return Some(String::new());
+    };
+    let lang = i18n::effective_language(&state.settings);
+    Some(help_query_from_label(&lang, label))
 }
 
 /// Apre il manuale sulla voce scelta.
@@ -9409,6 +9503,105 @@ mod tests {
             "manuale non aperto"
         );
         assert!(text(&state).contains("OxiPad"));
+    }
+
+    #[test]
+    fn context_help_on_an_open_menu_searches_the_hovered_item() {
+        use crate::menu::{Action, Entry};
+        use crate::menu_audit::{Doc, Env, fresh, select, set_text};
+        fn path_of(items: &[Entry], action: &Action) -> Option<Vec<usize>> {
+            for (index, entry) in items.iter().enumerate() {
+                match entry {
+                    Entry::Item {
+                        action: found,
+                        enabled: true,
+                        ..
+                    } if found == action => return Some(vec![index]),
+                    Entry::Sub { items, .. } => {
+                        if let Some(mut path) = path_of(items, action) {
+                            path.insert(0, index);
+                            return Some(path);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            None
+        }
+        let env = Env::new("context-help-menu");
+        let (mut state, _) = fresh(&env, 1, Doc::Tex);
+        // Parola lunghissima sotto il cursore: a menu aperto non deve
+        // finire nella ricerca.
+        set_text(&mut state, &format!("{} fine\n", "x".repeat(200)));
+        select(&mut state, 10, 10);
+        assert!(help_query_from_cursor(&state).len() > 100);
+        let menus = state.menus();
+        let (top, path) = menus
+            .iter()
+            .enumerate()
+            .find_map(|(index, menu)| path_of(&menu.items, &Action::Save).map(|path| (index, path)))
+            .expect("voce Salva nel menu File");
+        state.open_top = Some(top);
+        state.menu_hover = Some(path);
+        let _ = update(&mut state, Msg::HelpOpen);
+        let help = state.help.as_ref().expect("aiuto contestuale non aperto");
+        assert_eq!(help.query, "Save");
+        assert!(!help.entries.is_empty(), "nessuna voce per {help:?}");
+        assert!(state.open_top.is_none(), "il menu resta sotto il dialogo");
+    }
+
+    #[test]
+    fn context_help_covers_static_menu_entries() {
+        use crate::menu::Entry;
+        use crate::menu_audit::{Doc, Env, fresh};
+        // Voci dynamiche: un elemento per file/tab/profilo/lingua/codifica
+        // configurati, non un comando fisso da documentare.
+        const DYNAMIC: &[&str] = &[
+            "File › File recenti",
+            "File › Ripristina come",
+            "Finestre ›",
+            "Compila/Esegui › Profilo attivo:",
+            "Documento › Lingua dizionario",
+            "Documento › Imposta tipo di file",
+            "Documento › Imposta codifica",
+            "Documento › Imposta fine riga",
+        ];
+        fn walk(items: &[Entry], prefix: &str, lang: &str, missing: &mut Vec<String>) {
+            for entry in items {
+                let (Entry::Item { label, .. } | Entry::Sub { label, .. }) = entry else {
+                    continue;
+                };
+                let path = format!("{prefix}{label}");
+                if DYNAMIC.iter().any(|skip| path.starts_with(skip)) {
+                    continue;
+                }
+                let query = help_query_from_label(lang, label);
+                if query.is_empty() || help_index(&query).is_empty() {
+                    missing.push(format!("{path} -> [{query}]"));
+                }
+                if let Entry::Sub { items, .. } = entry {
+                    walk(items, &format!("{path} › "), lang, missing);
+                }
+            }
+        }
+        let env = Env::new("context-help-coverage");
+        let mut missing = Vec::new();
+        for doc in [Doc::Tex, Doc::Md] {
+            let (state, _) = fresh(&env, 1, doc);
+            let lang = i18n::effective_language(&state.settings);
+            for menu in state.menus().iter() {
+                walk(
+                    &menu.items,
+                    &format!("{} › ", menu.title),
+                    &lang,
+                    &mut missing,
+                );
+            }
+        }
+        assert!(
+            missing.is_empty(),
+            "voci di menu senza aiuto nel manuale: {missing:#?}"
+        );
     }
 
     #[test]

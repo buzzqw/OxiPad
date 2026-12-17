@@ -718,6 +718,38 @@ fn translate_entries(items: &mut [Entry], map: &HashMap<String, String>) {
     }
 }
 
+/// Etichetta inglese (la lingua del manuale) di un'etichetta di menu
+/// mostrata nella lingua `lang`. Passa dal testo italiano sorgente
+/// tramite gli indici inversi; se non la conosce la lascia com'è.
+#[must_use]
+pub fn english_label(lang: &str, label: &str) -> String {
+    let Some(english) = label_map("en") else {
+        return label.to_string();
+    };
+    if lang == "en" {
+        return label.to_string();
+    }
+    if let Some(translated) = english.get(label) {
+        return translated.clone();
+    }
+    if lang != "it"
+        && let Some(local) = label_map(lang)
+    {
+        let mut keys: Vec<&str> = local
+            .iter()
+            .filter(|(_, value)| value.as_str() == label)
+            .map(|(key, _)| key.as_str())
+            .collect();
+        keys.sort_unstable();
+        for key in keys {
+            if let Some(translated) = english.get(key) {
+                return translated.clone();
+            }
+        }
+    }
+    label.to_string()
+}
+
 /// Applica la traduzione `lang` a titoli ed etichette dei menu.
 /// `it` è identità (nessun lavoro).
 pub fn translate_menus(menus: &mut [Menu], lang: &str) {

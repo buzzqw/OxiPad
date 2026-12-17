@@ -329,7 +329,9 @@ pub(crate) fn update_menus(state: &mut State, msg: Msg) -> Task<Msg> {
             }
         }
         Msg::HelpOpen => {
-            let query = help_query_from_cursor(state);
+            let query =
+                help_query_from_menu(state).unwrap_or_else(|| help_query_from_cursor(state));
+            state.close_menus();
             state.help = Some(HelpDialog {
                 entries: help_index(&query),
                 query,
