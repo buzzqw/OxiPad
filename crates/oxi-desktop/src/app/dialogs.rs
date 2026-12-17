@@ -554,6 +554,12 @@ pub(crate) fn confirm_overlay(c: Chrome, dark: bool) -> Element<'static, Msg> {
 /// il filtro richiede tutte le parole della ricerca, in qualsiasi ordine.
 pub(crate) fn filtered_actions(state: &State) -> Vec<(String, Action, String)> {
     let words: Vec<&str> = state.palette_query.split_whitespace().collect();
+    // Un scorer riutilizzabile per parola: gli scratch del DP non vengono
+    // riallocati per ogni comando della palette.
+    let mut scorers: Vec<oxi_fuzzy::Scorer> = words
+        .iter()
+        .map(|word| oxi_fuzzy::Scorer::new(word))
+        .collect();
     // Dal registro dei comandi (A-05): un'azione una volta sola, con la
     // prima voce di menu che la contiene, come prima.
     let registry = state.registry();
@@ -564,8 +570,8 @@ pub(crate) fn filtered_actions(state: &State) -> Vec<(String, Action, String)> {
             // Fuzzy per parola (sottosequenza con bonus di confine):
             // «salvat» trova «Salva tutto», «mn» trova «main».
             let mut total = 0i32;
-            for word in &words {
-                total += oxi_fuzzy::score(word, &command.path)?.0;
+            for scorer in &mut scorers {
+                total += scorer.score_value(&command.path)?;
             }
             Some((
                 total,
@@ -762,34 +768,38 @@ pub(crate) fn goto_anything_matches(state: &State) -> Vec<GotoTarget> {
         out.extend(state.goto_anything_all.iter().cloned());
     } else {
         let words: Vec<&str> = query.split_whitespace().collect();
-        let mut scored: Vec<(i32, GotoTarget)> = state
+        let mut scorers: Vec<oxi_fuzzy::Scorer> = words
+            .iter()
+            .map(|word| oxi_fuzzy::Scorer::new(word))
+            .collect();
+        // Chiave di ranking calcolata una volta per voce (prima
+        // `to_lowercase()` veniva rifatto a ogni confronto dell'ordinamento).
+        let mut scored: Vec<((bool, u8), i32, GotoTarget)> = state
             .goto_anything_all
             .iter()
             .chain(state.goto_lsp_symbols.iter())
             .filter_map(|target| {
                 let mut total = 0i32;
-                for word in &words {
-                    total += oxi_fuzzy::score(word, &target.haystack)?.0;
+                for scorer in &mut scorers {
+                    total += scorer.score_value(&target.haystack)?;
                 }
-                Some((total, target.clone()))
-            })
-            .collect();
-        // Ranking storico primario (nome sopra percorso, sorgenti sopra
-        // artefatti di build); il punteggio fuzzy ordina a parità.
-        scored.sort_by(|(score_a, a), (score_b, b)| {
-            let rank = |target: &GotoTarget| {
                 let source_rank = match &target.kind {
                     GotoKind::File(path) => goto_file_rank(path),
                     GotoKind::Line { .. } | GotoKind::Symbol { .. } => 0,
                 };
-                (
+                let rank = (
                     !target.primary().to_lowercase().contains(&query),
                     source_rank,
-                )
-            };
-            rank(a).cmp(&rank(b)).then_with(|| score_b.cmp(score_a))
+                );
+                Some((rank, total, target.clone()))
+            })
+            .collect();
+        // Ranking storico primario (nome sopra percorso, sorgenti sopra
+        // artefatti di build); il punteggio fuzzy ordina a parità.
+        scored.sort_by(|(rank_a, score_a, _), (rank_b, score_b, _)| {
+            rank_a.cmp(rank_b).then_with(|| score_b.cmp(score_a))
         });
-        out.extend(scored.into_iter().map(|(_, target)| target));
+        out.extend(scored.into_iter().map(|(_, _, target)| target));
     }
     out.truncate(200);
     out

@@ -34,7 +34,7 @@ const NEG: i32 = i32::MIN / 4;
 /// occur in the candidate in order (`""` always matches with score 0), and
 /// `None` otherwise. Higher scores are better.
 pub fn score(query: &str, candidate: &str) -> Option<(i32, Vec<usize>)> {
-    score_prepared(&PreparedQuery::new(query), candidate)
+    Scorer::new(query).score(candidate)
 }
 
 /// Keep the candidates that match `query`, best score first.
@@ -43,15 +43,52 @@ pub fn score(query: &str, candidate: &str) -> Option<(i32, Vec<usize>)> {
 /// keeps every candidate with score 0 and no matched positions.
 pub fn filter_and_rank<'a>(query: &str, candidates: &[&'a str]) -> Vec<(&'a str, i32, Vec<usize>)> {
     let prepared = PreparedQuery::new(query);
+    let mut scratch = Scratch::default();
     let mut ranked: Vec<(&'a str, i32, Vec<usize>)> = candidates
         .iter()
         .filter_map(|&candidate| {
-            score_prepared(&prepared, candidate)
-                .map(|(points, positions)| (candidate, points, positions))
+            let mut positions = Vec::new();
+            score_prepared_into(&prepared, candidate, &mut scratch, Some(&mut positions))
+                .map(|points| (candidate, points, positions))
         })
         .collect();
     ranked.sort_by_key(|entry| std::cmp::Reverse(entry.1));
     ranked
+}
+
+/// Reusable scorer for filtering many candidates with the same query
+/// (command palette, goto-anything): the DP rows and per-candidate buffers
+/// are kept across calls instead of being allocated per candidate.
+#[derive(Debug)]
+pub struct Scorer {
+    prepared: PreparedQuery,
+    scratch: Scratch,
+}
+
+impl Scorer {
+    pub fn new(query: &str) -> Self {
+        Self {
+            prepared: PreparedQuery::new(query),
+            scratch: Scratch::default(),
+        }
+    }
+
+    /// Score and return the matched byte positions (same as [`score`]).
+    pub fn score(&mut self, candidate: &str) -> Option<(i32, Vec<usize>)> {
+        let mut positions = Vec::new();
+        let points = score_prepared_into(
+            &self.prepared,
+            candidate,
+            &mut self.scratch,
+            Some(&mut positions),
+        )?;
+        Some((points, positions))
+    }
+
+    /// Score without materialising the matched positions.
+    pub fn score_value(&mut self, candidate: &str) -> Option<i32> {
+        score_prepared_into(&self.prepared, candidate, &mut self.scratch, None)
+    }
 }
 
 /// Fold a character for comparison: identity in case-sensitive mode, first
@@ -60,11 +97,14 @@ pub fn filter_and_rank<'a>(query: &str, candidates: &[&'a str]) -> Vec<(&'a str,
 fn fold_char(character: char, case_sensitive: bool) -> char {
     if case_sensitive {
         character
+    } else if character.is_ascii() {
+        character.to_ascii_lowercase()
     } else {
         character.to_lowercase().next().unwrap_or(character)
     }
 }
 
+#[derive(Debug)]
 struct PreparedQuery {
     chars: Vec<char>,
     folded: Vec<char>,
@@ -106,6 +146,16 @@ impl PreparedQuery {
     }
 }
 
+#[derive(Debug, Default)]
+struct Scratch {
+    candidate_chars: Vec<char>,
+    byte_positions: Vec<usize>,
+    folded_candidate: Vec<char>,
+    parents: Vec<i32>,
+    previous_dp: Vec<i32>,
+    current_dp: Vec<i32>,
+}
+
 /// Boundary bonus for a match at candidate character index `index`.
 fn boundary_bonus(candidate: &[char], index: usize) -> i32 {
     if index == 0 {
@@ -134,20 +184,37 @@ fn boundary_bonus(candidate: &[char], index: usize) -> i32 {
     }
 }
 
-fn score_prepared(query: &PreparedQuery, candidate: &str) -> Option<(i32, Vec<usize>)> {
+fn score_prepared_into(
+    query: &PreparedQuery,
+    candidate: &str,
+    scratch: &mut Scratch,
+    positions: Option<&mut Vec<usize>>,
+) -> Option<i32> {
     if query.chars.is_empty() {
-        return Some((0, Vec::new()));
+        if let Some(out) = positions {
+            out.clear();
+        }
+        return Some(0);
     }
     if !query.is_subsequence(candidate) {
         return None;
     }
-    let candidate_chars: Vec<char> = candidate.chars().collect();
-    let byte_positions: Vec<usize> = candidate.char_indices().map(|(index, _)| index).collect();
-    let (match_count, candidate_len) = (query.chars.len(), candidate_chars.len());
-    let folded_candidate: Vec<char> = candidate_chars
-        .iter()
-        .map(|&c| fold_char(c, query.case_sensitive))
-        .collect();
+    scratch.candidate_chars.clear();
+    scratch.byte_positions.clear();
+    scratch.folded_candidate.clear();
+    for (byte, character) in candidate.char_indices() {
+        scratch.candidate_chars.push(character);
+        scratch.byte_positions.push(byte);
+        scratch
+            .folded_candidate
+            .push(fold_char(character, query.case_sensitive));
+    }
+    let (match_count, candidate_len) = (query.chars.len(), scratch.candidate_chars.len());
+    scratch.parents.resize(candidate_len * match_count, -1);
+    scratch.parents.fill(-1);
+    scratch.previous_dp.resize(candidate_len, NEG);
+    scratch.previous_dp.fill(NEG);
+    scratch.current_dp.resize(candidate_len, NEG);
 
     // dp[k][i]: best score matching the first k+1 query chars with query
     // char k matched at candidate char i. Transitions either extend the
@@ -158,38 +225,36 @@ fn score_prepared(query: &PreparedQuery, candidate: &str) -> Option<(i32, Vec<us
     // form lets a running prefix maximum answer every gap transition in
     // O(1), keeping the whole scan O(match_count * candidate_len).
     // One flat matrix (row = query char) instead of one Vec per row.
-    let mut parents = vec![-1i32; candidate_len * match_count];
-    let mut previous_dp = vec![NEG; candidate_len];
-    let mut current_dp = vec![NEG; candidate_len];
     for (query_index, &query_char) in query.chars.iter().enumerate() {
-        current_dp.fill(NEG);
+        scratch.current_dp.fill(NEG);
         // Best (dp_prev[p] + GAP_EXTEND_PENALTY * p, p) over p <= i - 2.
         let mut best_gap: Option<(i32, usize)> = None;
         for index in 0..candidate_len {
             if query_index > 0 && index >= 2 {
                 let gap_start = index - 2;
-                if previous_dp[gap_start] != NEG {
-                    let key = previous_dp[gap_start] + GAP_EXTEND_PENALTY * gap_start as i32;
+                if scratch.previous_dp[gap_start] != NEG {
+                    let key =
+                        scratch.previous_dp[gap_start] + GAP_EXTEND_PENALTY * gap_start as i32;
                     if best_gap.is_none_or(|(best, _)| key > best) {
                         best_gap = Some((key, gap_start));
                     }
                 }
             }
-            if folded_candidate[index] != query.folded[query_index] {
+            if scratch.folded_candidate[index] != query.folded[query_index] {
                 continue;
             }
-            let mut points = MATCH_SCORE + boundary_bonus(&candidate_chars, index);
-            if !query.case_sensitive && candidate_chars[index] == query_char {
+            let mut points = MATCH_SCORE + boundary_bonus(&scratch.candidate_chars, index);
+            if !query.case_sensitive && scratch.candidate_chars[index] == query_char {
                 points += EXACT_CASE_BONUS;
             }
             if query_index == 0 {
-                current_dp[index] = points - LEADING_PENALTY * index as i32;
+                scratch.current_dp[index] = points - LEADING_PENALTY * index as i32;
                 continue;
             }
             let mut best: Option<(i32, i32)> = None;
-            if index > 0 && previous_dp[index - 1] != NEG {
+            if index > 0 && scratch.previous_dp[index - 1] != NEG {
                 best = Some((
-                    previous_dp[index - 1] + CONSECUTIVE_BONUS + points,
+                    scratch.previous_dp[index - 1] + CONSECUTIVE_BONUS + points,
                     (index - 1) as i32,
                 ));
             }
@@ -205,16 +270,16 @@ fn score_prepared(query: &PreparedQuery, candidate: &str) -> Option<(i32, Vec<us
                 }
             }
             if let Some((total, parent)) = best {
-                current_dp[index] = total;
-                parents[query_index * candidate_len + index] = parent;
+                scratch.current_dp[index] = total;
+                scratch.parents[query_index * candidate_len + index] = parent;
             }
         }
-        std::mem::swap(&mut previous_dp, &mut current_dp);
+        std::mem::swap(&mut scratch.previous_dp, &mut scratch.current_dp);
     }
 
     let mut best_index = 0usize;
     let mut best_points = NEG;
-    for (index, &points) in previous_dp.iter().enumerate() {
+    for (index, &points) in scratch.previous_dp.iter().enumerate() {
         if points > best_points {
             best_points = points;
             best_index = index;
@@ -224,17 +289,19 @@ fn score_prepared(query: &PreparedQuery, candidate: &str) -> Option<(i32, Vec<us
         return None;
     }
 
-    let mut char_positions = Vec::with_capacity(match_count);
-    let mut current = best_index;
-    for query_index in (0..match_count).rev() {
-        char_positions.push(byte_positions[current]);
-        if query_index > 0 {
-            current = parents[query_index * candidate_len + current] as usize;
+    if let Some(out) = positions {
+        out.clear();
+        out.reserve(match_count);
+        let mut current = best_index;
+        for query_index in (0..match_count).rev() {
+            out.push(scratch.byte_positions[current]);
+            if query_index > 0 {
+                current = scratch.parents[query_index * candidate_len + current] as usize;
+            }
         }
+        out.reverse();
     }
-    char_positions.reverse();
-    let total = best_points - LENGTH_PENALTY * candidate_len as i32;
-    Some((total, char_positions))
+    Some(best_points - LENGTH_PENALTY * candidate_len as i32)
 }
 
 #[cfg(test)]

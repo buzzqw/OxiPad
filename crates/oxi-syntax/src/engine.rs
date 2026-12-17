@@ -1611,7 +1611,12 @@ impl Lexer {
 
             let start = context.pos;
             let end = start + length;
-            let stack_before = context.stack.clone();
+            // Only a zero-width match or a callback can leave the position
+            // unchanged; every other action sets `pos = end` (and `length > 0`
+            // advances it), so the stack clone is skipped on the common
+            // token path.
+            let stack_before = (length == 0 || matches!(&rule.action, Action::Callback(_)))
+                .then(|| context.stack.clone());
             match &rule.action {
                 Action::Token(token_type) => {
                     tokens.push(Token {
@@ -1711,7 +1716,11 @@ impl Lexer {
             if let Some(transition) = &rule.transition {
                 apply_transition_from_top(&mut context.stack, transition);
             }
-            if context.pos == start && context.stack == stack_before {
+            if context.pos == start
+                && stack_before
+                    .as_ref()
+                    .is_some_and(|before| &context.stack == before)
+            {
                 // No callback of the exported languages can make no progress;
                 // advance one character instead of looping forever.
                 context.pos = start + text[start..].chars().next().map_or(1, char::len_utf8);
@@ -2456,9 +2465,10 @@ fn pop_state(stack: &mut Vec<String>, count: usize) {
 
 /// Apply one entry of a Pygments `new_state` list.  Besides regular state
 /// names, Pygments accepts `#pop`, `#pop:n` and `#push` here.
-fn apply_state_name(stack: &mut Vec<String>, current: &str, name: &str) {
+fn apply_state_name(stack: &mut Vec<String>, name: &str) {
     if name == "#push" {
-        stack.push(current.to_string());
+        let current = stack.last().cloned().unwrap_or_else(|| "root".to_string());
+        stack.push(current);
     } else if let Some(count) = name.strip_prefix("#pop:") {
         pop_state(stack, count.parse().unwrap_or(1));
     } else if name == "#pop" {
@@ -2473,27 +2483,21 @@ fn current_state(stack: &[String]) -> &str {
     stack.last().map_or("root", String::as_str)
 }
 
-/// [`apply_transition`] con lo stato corrente preso dalla cima dello
-/// stack, copiato solo quando la transizione lo richiede davvero.
+/// [`StateOp`] applicata con lo stato corrente preso dalla cima dello stack:
+/// niente `to_string()` del nome corrente per le transizioni `push` normali,
+/// che non lo usano (`#push` lo legge dallo stack al momento dell'uso).
 fn apply_transition_from_top(stack: &mut Vec<String>, transition: &StateOp) {
     match transition {
         StateOp::Pop(count) => pop_state(stack, *count),
-        _ => {
-            let current = current_state(stack).to_string();
-            apply_transition(stack, &current, transition);
+        StateOp::PushCurrent => {
+            let current = stack.last().cloned().unwrap_or_else(|| "root".to_string());
+            stack.push(current);
         }
-    }
-}
-
-fn apply_transition(stack: &mut Vec<String>, current: &str, transition: &StateOp) {
-    match transition {
         StateOp::Push(states) => {
-            for state in states {
-                apply_state_name(stack, current, state);
+            for name in states {
+                apply_state_name(stack, name);
             }
         }
-        StateOp::PushCurrent => stack.push(current.to_string()),
-        StateOp::Pop(count) => pop_state(stack, *count),
     }
 }
 

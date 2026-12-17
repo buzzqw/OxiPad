@@ -5317,7 +5317,13 @@ impl Editor {
 
     /// Cifre del numero di riga più grande (minimo 3).
     pub fn gutter_digits(&self) -> usize {
-        self.line_starts.len().to_string().len().max(3)
+        let mut digits = 1usize;
+        let mut lines = self.line_starts.len();
+        while lines >= 10 {
+            digits += 1;
+            lines /= 10;
+        }
+        digits.max(3)
     }
 
     /// Ascissa della colonna `left_column()`.

@@ -1205,7 +1205,7 @@ impl Program<'_> {
     ) {
         let editor = self.editor;
         let palette = &self.palette;
-        let metrics = editor.metrics().clone();
+        let metrics = editor.metrics();
         let font = font_for_family(metrics.font_family.as_deref());
         let row_h = metrics.row_height;
         let cell_w = metrics.char_width;

@@ -81,12 +81,18 @@ const BUNDLED: &[&str] = &[
 
 /// Preset inclusi nel binario (JSON validi per costruzione: un
 /// fallimento di parse qui è un bug, si degrada a lista vuota).
+///
+/// Il parse dei 22 JSON avviene una sola volta: prima veniva rifatto a
+/// ogni aggiornamento dell'outline.
 #[must_use]
 pub fn bundled_presets() -> Vec<FlPreset> {
-    BUNDLED
-        .iter()
-        .filter_map(|text| serde_json::from_str(text).ok())
-        .collect()
+    static PARSED: std::sync::LazyLock<Vec<FlPreset>> = std::sync::LazyLock::new(|| {
+        BUNDLED
+            .iter()
+            .filter_map(|text| serde_json::from_str(text).ok())
+            .collect()
+    });
+    PARSED.clone()
 }
 
 /// Preset utente da una directory `*.json` (quelli non parsabili sono
@@ -145,12 +151,33 @@ pub fn preset_for_extension<'a>(
 
 /// Estrae i simboli del testo con i pattern del preset, riga per
 /// riga (come upstream): ordinati per (riga, ordine del pattern).
+/// Regex compilata una volta per sorgente e riusata tra i refresh
+/// dell'outline (i pattern dei preset inclusi sono costanti).
+fn compiled_preset_regex(pattern: &str) -> Option<std::sync::Arc<fancy_regex::Regex>> {
+    static CACHE: std::sync::LazyLock<
+        std::sync::Mutex<
+            std::collections::HashMap<String, Option<std::sync::Arc<fancy_regex::Regex>>>,
+        >,
+    > = std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+    let mut cache = CACHE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(entry) = cache.get(pattern) {
+        return entry.clone();
+    }
+    let compiled = fancy_regex::Regex::new(pattern)
+        .ok()
+        .map(std::sync::Arc::new);
+    cache.insert(pattern.to_string(), compiled.clone());
+    compiled
+}
+
 #[must_use]
 pub fn preset_symbols(text: &str, preset: &FlPreset) -> Vec<PresetSymbol> {
-    let compiled: Vec<Option<fancy_regex::Regex>> = preset
+    let compiled: Vec<Option<std::sync::Arc<fancy_regex::Regex>>> = preset
         .patterns
         .iter()
-        .map(|pattern| fancy_regex::Regex::new(&pattern.regex).ok())
+        .map(|pattern| compiled_preset_regex(&pattern.regex))
         .collect();
     let mut symbols = Vec::new();
     for (line_index, line) in text.lines().enumerate() {

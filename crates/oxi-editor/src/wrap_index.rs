@@ -12,8 +12,47 @@ const BLOCK: usize = 1024;
 #[derive(Debug, Clone)]
 struct Block {
     rows: Vec<Vec<usize>>,
+    /// `cum[i]` = righe visuali nelle righe `0..i` del blocco; l'ultimo
+    /// elemento è il totale del blocco. Permette ricerche binarie sia per
+    /// riga logica sia per riga visuale senza sommare le righe ogni volta.
+    cum: Vec<u64>,
     /// Righe visuali prima di questo blocco.
     prefix: u64,
+    /// Riga logica di `rows[0]`.
+    first_line: usize,
+}
+
+impl Block {
+    fn new(rows: Vec<Vec<usize>>) -> Self {
+        let mut cum = Vec::with_capacity(rows.len() + 1);
+        let mut total = 0u64;
+        cum.push(0);
+        for starts in &rows {
+            total += starts.len() as u64;
+            cum.push(total);
+        }
+        Self {
+            rows,
+            cum,
+            prefix: 0,
+            first_line: 0,
+        }
+    }
+
+    fn rebuild_cum(&mut self) {
+        self.cum.clear();
+        self.cum.reserve(self.rows.len() + 1);
+        let mut total = 0u64;
+        self.cum.push(0);
+        for starts in &self.rows {
+            total += starts.len() as u64;
+            self.cum.push(total);
+        }
+    }
+
+    fn total(&self) -> u64 {
+        self.cum.last().copied().unwrap_or(0)
+    }
 }
 
 #[derive(Debug, Default, Clone)]
@@ -33,29 +72,48 @@ impl WrapIndex {
         self.len
     }
 
-    fn block_total(block: &Block) -> u64 {
-        block.rows.iter().map(|starts| starts.len() as u64).sum()
-    }
-
     pub(crate) fn total(&self) -> u64 {
         self.blocks
             .last()
-            .map_or(0, |block| block.prefix + Self::block_total(block))
+            .map_or(0, |block| block.prefix + block.total())
     }
 
+    /// `(blocco, offset)` dell'indicazione logica `line`, con ricerca
+    /// binaria sui `first_line` dei blocchi.
     fn block_for_line(&self, line: usize) -> Option<(usize, usize)> {
         if self.blocks.is_empty() || line >= self.len {
             return None;
         }
-        let mut offset = 0usize;
-        for (index, block) in self.blocks.iter().enumerate() {
-            let end = offset + block.rows.len();
-            if line < end {
-                return Some((index, line - offset));
-            }
-            offset = end;
+        let position = self
+            .blocks
+            .partition_point(|block| block.first_line <= line);
+        let index = position
+            .saturating_sub(1)
+            .min(self.blocks.len().saturating_sub(1));
+        let block = &self.blocks[index];
+        if line < block.first_line + block.rows.len() {
+            Some((index, line - block.first_line))
+        } else {
+            None
         }
-        None
+    }
+
+    fn recompute_meta(&mut self, from: usize) {
+        let (mut first_line, mut prefix) = if from == 0 {
+            (0, 0)
+        } else {
+            let previous = &self.blocks[from - 1];
+            (
+                previous.first_line + previous.rows.len(),
+                previous.prefix + previous.total(),
+            )
+        };
+        for block in self.blocks.iter_mut().skip(from) {
+            block.first_line = first_line;
+            block.prefix = prefix;
+            first_line += block.rows.len();
+            prefix += block.total();
+        }
     }
 
     /// Righe visuali prima della riga logica `line` (0..=len).
@@ -67,40 +125,35 @@ impl WrapIndex {
             return 0;
         };
         let block = &self.blocks[index];
-        block.prefix
-            + block.rows[..offset]
-                .iter()
-                .map(|starts| starts.len() as u64)
-                .sum::<u64>()
+        block.prefix + block.cum.get(offset).copied().unwrap_or(0)
     }
 
     /// Riga visuale `visual` -> `(linea logica, prefisso visuale)`.
     pub(crate) fn line_at_visual(&self, visual: u64) -> (usize, u64) {
-        if self.blocks.is_empty() {
+        let Some(last) = self.blocks.len().checked_sub(1) else {
             return (0, 0);
-        }
-        let mut block_index = 0usize;
-        for (index, block) in self.blocks.iter().enumerate() {
-            if block.prefix <= visual {
-                block_index = index;
-            } else {
-                break;
-            }
-        }
-        let block = &self.blocks[block_index];
-        let mut line_count = 0usize;
-        for block in self.blocks.iter().take(block_index) {
-            line_count += block.rows.len();
-        }
-        let mut acc = block.prefix;
-        for (offset, starts) in block.rows.iter().enumerate() {
-            let count = starts.len() as u64;
-            if visual < acc + count || offset + 1 == block.rows.len() {
-                return (line_count + offset, acc);
-            }
-            acc += count;
-        }
-        (line_count.saturating_sub(1), acc)
+        };
+        let index = self
+            .blocks
+            .partition_point(|block| block.prefix <= visual)
+            .saturating_sub(1)
+            .min(last);
+        let block = &self.blocks[index];
+        let Some(last_row) = block.rows.len().checked_sub(1) else {
+            return (block.first_line, block.prefix);
+        };
+        let local = visual.saturating_sub(block.prefix);
+        let offset = if local >= block.total() {
+            last_row
+        } else {
+            block
+                .cum
+                .partition_point(|&count| count <= local)
+                .saturating_sub(1)
+                .min(last_row)
+        };
+        let start = block.cum.get(offset).copied().unwrap_or(0);
+        (block.first_line + offset, block.prefix + start)
     }
 
     pub(crate) fn rows_of(&self, line: usize) -> Option<&Vec<usize>> {
@@ -111,31 +164,20 @@ impl WrapIndex {
     pub(crate) fn rebuild(&mut self, line_count: usize, rows: impl Iterator<Item = Vec<usize>>) {
         self.blocks.clear();
         self.len = 0;
-        let mut prefix = 0u64;
         let mut current: Vec<Vec<usize>> = Vec::with_capacity(BLOCK);
         let mut count = 0usize;
         for starts in rows.take(line_count) {
             count += 1;
             current.push(starts);
             if current.len() == BLOCK {
-                let total = current
-                    .iter()
-                    .map(|starts| starts.len() as u64)
-                    .sum::<u64>();
-                self.blocks.push(Block {
-                    rows: std::mem::take(&mut current),
-                    prefix,
-                });
-                prefix += total;
+                self.blocks.push(Block::new(std::mem::take(&mut current)));
             }
         }
         if !current.is_empty() {
-            self.blocks.push(Block {
-                rows: current,
-                prefix,
-            });
+            self.blocks.push(Block::new(current));
         }
         self.len = count;
+        self.recompute_meta(0);
     }
 
     fn split_at(&mut self, line: usize) -> usize {
@@ -151,28 +193,11 @@ impl WrapIndex {
         if offset == 0 {
             return index;
         }
-        let tail = self.blocks[index].rows.split_off(offset);
-        let prefix = self.blocks[index].prefix
-            + self.blocks[index]
-                .rows
-                .iter()
-                .map(|starts| starts.len() as u64)
-                .sum::<u64>();
-        self.blocks.insert(index + 1, Block { rows: tail, prefix });
+        let tail_rows = self.blocks[index].rows.split_off(offset);
+        self.blocks[index].rebuild_cum();
+        self.blocks.insert(index + 1, Block::new(tail_rows));
+        self.recompute_meta(index + 1);
         index + 1
-    }
-
-    fn recompute_prefixes(&mut self, from: usize) {
-        let mut running = if from == 0 {
-            0
-        } else {
-            let previous = &self.blocks[from - 1];
-            previous.prefix + Self::block_total(previous)
-        };
-        for block in self.blocks.iter_mut().skip(from) {
-            block.prefix = running;
-            running += Self::block_total(block);
-        }
     }
 
     /// Sostituisce le righe logiche `[first, last)` con `new_rows`.
@@ -187,28 +212,19 @@ impl WrapIndex {
         self.blocks.drain(start_block..end_block);
         let new_count = new_rows.len();
         let mut inserted: Vec<Block> = Vec::new();
-        let mut prefix = 0u64;
         let mut chunk: Vec<Vec<usize>> = Vec::with_capacity(BLOCK.min(new_rows.len()));
         for row in new_rows {
             chunk.push(row);
             if chunk.len() == BLOCK {
-                let total = chunk.iter().map(|starts| starts.len() as u64).sum::<u64>();
-                inserted.push(Block {
-                    rows: std::mem::take(&mut chunk),
-                    prefix,
-                });
-                prefix += total;
+                inserted.push(Block::new(std::mem::take(&mut chunk)));
             }
         }
         if !chunk.is_empty() {
-            inserted.push(Block {
-                rows: chunk,
-                prefix,
-            });
+            inserted.push(Block::new(chunk));
         }
         self.blocks.splice(start_block..start_block, inserted);
         self.len = self.len - (last - first) + new_count;
-        self.recompute_prefixes(start_block);
+        self.recompute_meta(start_block);
         // Blocchi troppo numerosi dopo molte modifiche sparse: ricompatta.
         if self.blocks.len() > self.len / BLOCK * 4 + 64 {
             let mut rows = Vec::with_capacity(self.len);

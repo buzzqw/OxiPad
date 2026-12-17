@@ -280,7 +280,7 @@ impl Walker {
                             subdirectories.push(path);
                         }
                     }
-                    Ok(_) => {
+                    Ok(kind) => {
                         // Pattern già in Vec<char>, nome convertito una volta:
                         // prima ogni pattern ricreava entrambi i vettori.
                         let name_chars: Vec<char> = name.chars().collect();
@@ -297,16 +297,27 @@ impl Walker {
                             continue;
                         }
                         // `metadata` follows symlinks, like Python's `stat()`.
-                        let Ok(metadata) = fs::metadata(&path) else {
-                            continue;
+                        // For a plain regular file with no size limit the
+                        // `DirEntry::file_type` already answers everything, so
+                        // the `stat` syscall is skipped (saves one per file
+                        // in a workspace scan). Symlinks and size-limited
+                        // scans still call `metadata` to preserve semantics.
+                        let metadata = if kind.is_file() && self.options.max_size.is_none() {
+                            None
+                        } else {
+                            let Ok(metadata) = fs::metadata(&path) else {
+                                continue;
+                            };
+                            if !metadata.is_file() {
+                                continue;
+                            }
+                            Some(metadata)
                         };
-                        if !metadata.is_file() {
-                            continue;
-                        }
-                        if self
-                            .options
-                            .max_size
-                            .is_some_and(|limit| metadata.len() > limit)
+                        if let Some(metadata) = metadata
+                            && self
+                                .options
+                                .max_size
+                                .is_some_and(|limit| metadata.len() > limit)
                         {
                             continue;
                         }
@@ -416,7 +427,15 @@ fn same(left: char, right: char, case_insensitive: bool) -> bool {
     if left == right {
         return true;
     }
-    case_insensitive && left.to_lowercase().eq(right.to_lowercase())
+    if !case_insensitive {
+        return false;
+    }
+    // ASCII fast path: file names are overwhelmingly ASCII and this avoids
+    // building two `to_lowercase` iterators per mismatching character.
+    if left.is_ascii() && right.is_ascii() {
+        return left.eq_ignore_ascii_case(&right);
+    }
+    left.to_lowercase().eq(right.to_lowercase())
 }
 
 fn class_matches(class: &[char], candidate: char, case_insensitive: bool) -> bool {

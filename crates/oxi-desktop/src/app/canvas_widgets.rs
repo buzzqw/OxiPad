@@ -437,7 +437,7 @@ impl canvas::Program<Msg> for MinimapProgram<'_> {
         let mut y = 0.0_f32;
         let mut line_index = 0_u64;
         while line_index < line_count && y < bounds.height {
-            let length = self.editor.line_text(line_index).chars().count().min(160);
+            let length = self.editor.line_text(line_index).chars().take(160).count();
             let width =
                 (4.0 + (length as f32 / 160.0) * (bounds.width - 8.0)).clamp(4.0, bounds.width);
             frame.fill_rectangle(
