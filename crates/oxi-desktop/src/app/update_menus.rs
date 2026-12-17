@@ -334,11 +334,14 @@ pub(crate) fn update_menus(state: &mut State, msg: Msg) -> Task<Msg> {
         Msg::HelpOpen => {
             let query =
                 help_query_from_menu(state).unwrap_or_else(|| help_query_from_cursor(state));
+            // Se la parola sotto il cursore è un termine dell'interfaccia
+            // in un'altra lingua e il manuale inglese non lo trova, mostra
+            // e cerca la traduzione inglese (es. Tipografia → Smart
+            // typography).
+            let query = help_translated_query(&query);
+            let entries = help_index(&query);
             state.close_menus();
-            state.help = Some(HelpDialog {
-                entries: help_index(&query),
-                query,
-            });
+            state.help = Some(HelpDialog { entries, query });
             state.set_editor_keyboard(false);
             return operation::focus(HELP_INPUT);
         }

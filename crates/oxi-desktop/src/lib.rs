@@ -8098,11 +8098,48 @@ fn help_match_score(label: &str, needle: &str, bonus: i32) -> Option<i32> {
     Some(base + bonus)
 }
 
+/// Indice del manuale per una query; se la query non trova nulla (es.
+/// termine italiano dell'interfaccia come «Tipografia») riprova con le
+/// traduzioni inglesi delle tabelle i18n, perché il manuale è in inglese.
+fn help_index(query: &str) -> Vec<HelpEntry> {
+    let needle = query.trim().to_lowercase().replace('`', "");
+    let entries = help_index_for(&needle);
+    if entries.is_empty() && !needle.is_empty() {
+        for variant in i18n::english_variants(query) {
+            let found = help_index_for(&variant.trim().to_lowercase().replace('`', ""));
+            if !found.is_empty() {
+                return found;
+            }
+        }
+    }
+    entries
+}
+
+/// Traduce la query mostrata nel dialogo F1 quando è un termine
+/// dell'interfaccia in una lingua diversa dall'inglese (manuale) e il
+/// testo originale non ha corrispondenze dirette nel manuale.
+pub(crate) fn help_translated_query(query: &str) -> String {
+    if query.trim().is_empty() {
+        return query.to_string();
+    }
+    let direct = query.trim().to_lowercase().replace('`', "");
+    if !help_index_for(&direct).is_empty() {
+        return query.to_string();
+    }
+    for variant in i18n::english_variants(query) {
+        let needle = variant.trim().to_lowercase().replace('`', "");
+        if !help_index_for(&needle).is_empty() {
+            return variant;
+        }
+    }
+    query.to_string()
+}
+
 /// Indice del manuale: titoli di sezione, testo in grassetto e prima
 /// colonna delle tabelle (le voci di menu dell'Appendice A e delle
 /// tabelle funzionali), ordinato per pertinenza.
-fn help_index(query: &str) -> Vec<HelpEntry> {
-    let needle = query.trim().to_lowercase().replace('`', "");
+fn help_index_for(needle: &str) -> Vec<HelpEntry> {
+    let needle = needle.to_string();
     let lines: Vec<&str> = MANUAL_TEXT.lines().collect();
     let mut scored: Vec<(i32, HelpEntry)> = Vec::new();
     let mut section = String::new();
@@ -8198,7 +8235,17 @@ fn help_index(query: &str) -> Vec<HelpEntry> {
 /// primo token. Con la sola parola sotto il cursore scarta numeri e
 /// singole lettere, che riempirebbero l'elenco di voci casuali.
 fn clean_help_query(raw: &str, selection: bool) -> String {
-    let token = raw.split_whitespace().next().unwrap_or("");
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return String::new();
+    }
+    // Una selezione può essere una frase («Tipografia intelligente»): si
+    // tengono fino a quattro parole per consentire il match della voce.
+    let token = if selection {
+        raw.split_whitespace().take(4).collect::<Vec<_>>().join(" ")
+    } else {
+        raw.split_whitespace().next().unwrap_or("").to_string()
+    };
     let cleaned = token.trim_matches(|ch: char| !ch.is_alphanumeric() && !matches!(ch, '_' | '-'));
     if cleaned.is_empty() {
         return String::new();
@@ -9804,6 +9851,56 @@ mod tests {
                 .iter()
                 .all(|entry| entry.label.to_lowercase().contains("ctrl+0"))
         );
+    }
+
+    #[test]
+    fn context_help_translates_italian_ui_terms_to_the_english_manual() {
+        use crate::menu_audit::{Doc, Env, fresh, select, set_text};
+        let env = Env::new("context-help-translate");
+        let (mut state, _) = fresh(&env, 1, Doc::Tex);
+        set_text(&mut state, "Tipografia intelligente\n");
+        select(&mut state, 0, 0);
+        assert_eq!(help_query_from_cursor(&state), "Tipografia");
+        // La parola italiana trova la voce inglese del manuale.
+        let entries = help_index("Tipografia");
+        assert!(
+            entries
+                .iter()
+                .any(|entry| entry.label.to_lowercase().contains("smart typography")),
+            "nessuna voce Smart typography: {entries:?}"
+        );
+        // Selezionando la frase intera vale il match esatto.
+        select(&mut state, 0, 23);
+        assert_eq!(help_query_from_cursor(&state), "Tipografia intelligente");
+        let _ = update(&mut state, Msg::HelpOpen);
+        let help = state.help.as_ref().expect("aiuto contestuale non aperto");
+        assert_eq!(help.query, "Smart typography");
+        assert!(!help.entries.is_empty());
+        // Le query inglesi già presenti nel manuale non vengono toccate.
+        let export = help_index("export");
+        assert!(
+            export
+                .iter()
+                .any(|entry| entry.label.to_lowercase().contains("export"))
+        );
+        // Vale per tutte le lingue dell'interfaccia, non solo l'italiano.
+        for localized in [
+            "Intelligente Typografie",
+            "Tipografía inteligente",
+            "Typographie intelligente",
+            "Inteligentna typografia",
+            "Умная типографика",
+            "智能排版",
+            "स्मार्ट टाइपोग्राफी",
+        ] {
+            let found = help_index(localized);
+            assert!(
+                found
+                    .iter()
+                    .any(|entry| entry.label.to_lowercase().contains("smart typography")),
+                "{localized}: {found:?}"
+            );
+        }
     }
 
     #[test]

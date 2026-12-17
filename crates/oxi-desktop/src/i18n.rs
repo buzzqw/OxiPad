@@ -750,6 +750,113 @@ pub fn english_label(lang: &str, label: &str) -> String {
     label.to_string()
 }
 
+/// Coppie (valore localizzato, valore inglese) delle tabelle i18n per
+/// tutte le lingue supportate: servono a tradurre verso l'inglese i
+/// termini cercati con F1 in qualunque lingua dell'interfaccia.
+fn localized_english_pairs() -> &'static [(String, String)] {
+    static PAIRS: OnceLock<Vec<(String, String)>> = OnceLock::new();
+    PAIRS.get_or_init(|| {
+        let Some(english) = lang_map("en") else {
+            return Vec::new();
+        };
+        let Some(italian) = lang_map("it") else {
+            return Vec::new();
+        };
+        let mut pairs = Vec::new();
+        for lang in ["it", "de", "es", "fr", "pl", "ru", "zh", "hi"] {
+            let Some(map) = lang_map(lang) else {
+                continue;
+            };
+            for key in italian.keys() {
+                let Some(localized) = map.get(key) else {
+                    continue;
+                };
+                let Some(english_value) = english.get(key) else {
+                    continue;
+                };
+                let localized = localized.trim();
+                let english_value = english_value.trim();
+                if localized.is_empty()
+                    || english_value.is_empty()
+                    || localized.eq_ignore_ascii_case(english_value)
+                {
+                    continue;
+                }
+                pairs.push((localized.to_string(), english_value.to_string()));
+            }
+        }
+        pairs
+    })
+}
+
+fn push_variant(out: &mut Vec<String>, query: &str, value: &str) {
+    let value = value.trim();
+    if !value.is_empty()
+        && !value.eq_ignore_ascii_case(query)
+        && !out.iter().any(|existing| existing == value)
+    {
+        out.push(value.to_string());
+    }
+}
+
+/// Traduzioni inglesi plausibili di un termine dell'interfaccia in una
+/// qualunque lingua supportata: prima il match esatto, poi l'inizio di
+/// parola (es. «Tipografia» → «Smart typography»). Le query già inglesi
+/// restano invariate quando il manuale le trova direttamente; qui si
+/// restituiscono solo i candidati alternativi.
+pub(crate) fn english_variants(text: &str) -> Vec<String> {
+    let query = text.trim();
+    if query.is_empty() {
+        return Vec::new();
+    }
+    let lower = query.to_lowercase();
+    let mut exact = Vec::new();
+    let mut partial: Vec<(usize, String, String)> = Vec::new();
+    for (localized, translated) in localized_english_pairs() {
+        let loc_lower = localized.to_lowercase();
+        if loc_lower == lower {
+            if !translated.eq_ignore_ascii_case(query) {
+                exact.push(translated.clone());
+            }
+            continue;
+        }
+        if lower.chars().count() < 3 {
+            continue;
+        }
+        let words: Vec<&str> = loc_lower
+            .split(|ch: char| !ch.is_alphanumeric())
+            .filter(|word| !word.is_empty())
+            .collect();
+        if words.contains(&lower.as_str()) {
+            partial.push((0, localized.clone(), translated.clone()));
+        } else if words.iter().any(|word| word.starts_with(&lower)) {
+            partial.push((
+                1 + localized.chars().count(),
+                localized.clone(),
+                translated.clone(),
+            ));
+        }
+    }
+    partial.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
+    let mut out: Vec<String> = Vec::new();
+    for value in &exact {
+        push_variant(&mut out, query, value);
+        if out.len() >= 4 {
+            break;
+        }
+    }
+    if out.len() < 4 {
+        for (_, _, value) in &partial {
+            push_variant(&mut out, query, value);
+            if out.len() >= 4 {
+                break;
+            }
+        }
+    }
+    out.truncate(4);
+    out
+}
+
 /// Applica la traduzione `lang` a titoli ed etichette dei menu.
 /// `it` è identità (nessun lavoro).
 pub fn translate_menus(menus: &mut [Menu], lang: &str) {
