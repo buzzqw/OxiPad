@@ -109,9 +109,14 @@ pub(crate) fn refresh_character_panel(state: &mut State) {
 }
 
 fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
-    // `Cmd::Popup` legge `popup_menu` (che `close_menus` azzera come
-    // igiene): chiuderlo prima perderebbe la voce scelta.
-    if !matches!(action, Action::Context(context_menu::Cmd::Popup(_))) {
+    // `Cmd::Popup` legge `popup_menu` e `ContextHelp` legge il menu/vocе
+    // sotto il puntatore (che `close_menus` azzera come igiene):
+    // chiuderli prima perderebbe la voce scelta. HelpOpen chiude poi lui
+    // i menu dopo aver calcolato la query.
+    if !matches!(
+        action,
+        Action::Context(context_menu::Cmd::Popup(_)) | Action::ContextHelp
+    ) {
         state.close_menus();
     }
     if matches!(

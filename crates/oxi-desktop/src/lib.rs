@@ -8315,19 +8315,26 @@ fn help_query_from_menu(state: &State) -> Option<String> {
     };
     let mut current: &[menu::Entry] = items;
     let mut label: Option<&str> = None;
+    let mut action: Option<&menu::Action> = None;
     for &index in path {
         let Some(entry) = current.get(index) else {
             return Some(String::new());
         };
-        label = match entry {
-            menu::Entry::Item { label, .. } | menu::Entry::Sub { label, .. } => Some(label),
-            _ => None,
+        (label, action) = match entry {
+            menu::Entry::Item { label, action, .. } => (Some(label.as_str()), Some(action)),
+            menu::Entry::Sub { label, .. } => (Some(label.as_str()), None),
+            _ => (None, None),
         };
         current = entry.children();
     }
     let Some(label) = label else {
         return Some(String::new());
     };
+    // La voce «Aiuto contestuale» stessa non è un argomento: scegliendola
+    // dal menu si vuole l'aiuto per la parola/la selezione corrente.
+    if action.is_some_and(|action| matches!(action, menu::Action::ContextHelp)) {
+        return None;
+    }
     let lang = i18n::effective_language(&state.settings);
     Some(help_query_from_label(&lang, label))
 }
@@ -9816,6 +9823,68 @@ mod tests {
             "manuale non aperto"
         );
         assert!(text(&state).contains("OxiPad"));
+    }
+
+    #[test]
+    fn context_help_f1_while_menu_open_uses_hovered_item() {
+        use crate::menu::{Action, Entry};
+        use crate::menu_audit::{Doc, Env, fresh, select, set_text};
+        fn path_of(items: &[Entry], action: &Action) -> Option<Vec<usize>> {
+            for (index, entry) in items.iter().enumerate() {
+                match entry {
+                    Entry::Item {
+                        action: found,
+                        enabled: true,
+                        ..
+                    } if found == action => return Some(vec![index]),
+                    Entry::Sub { items, .. } => {
+                        if let Some(mut path) = path_of(items, action) {
+                            path.insert(0, index);
+                            return Some(path);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            None
+        }
+        let env = Env::new("context-help-f1-menu");
+        let (mut state, _) = fresh(&env, 1, Doc::Tex);
+        set_text(&mut state, "export the document\n");
+        select(&mut state, 0, 0);
+        let menus = state.menus();
+        let (top, path) = menus
+            .iter()
+            .enumerate()
+            .find_map(|(index, menu)| {
+                path_of(&menu.items, &Action::ToggleSmartTypography).map(|path| (index, path))
+            })
+            .expect("voce Tipografia intelligente nel menu");
+        let _ = update(&mut state, Msg::ToggleTop(top));
+        let _ = update(
+            &mut state,
+            Msg::HoverItem {
+                path: path.clone(),
+                has_sub: false,
+            },
+        );
+        assert_eq!(state.menu_hover.as_deref(), Some(&path[..]));
+        let key = keyboard::Key::Named(Named::F1);
+        let event = keyboard::Event::KeyPressed {
+            key: key.clone(),
+            modified_key: key,
+            physical_key: keyboard::key::Physical::Unidentified(
+                keyboard::key::NativeCode::Unidentified,
+            ),
+            location: keyboard::Location::Standard,
+            modifiers: keyboard::Modifiers::empty(),
+            text: None,
+            repeat: false,
+        };
+        let _ = update(&mut state, Msg::Key(event));
+        let help = state.help.as_ref().expect("aiuto contestuale non aperto");
+        assert_eq!(help.query, "Smart typography", "voci: {:?}", help.entries);
+        assert!(!help.entries.is_empty());
     }
 
     #[test]
