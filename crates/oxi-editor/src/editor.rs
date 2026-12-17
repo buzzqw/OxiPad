@@ -5309,6 +5309,11 @@ impl Editor {
         // conta a blocchi invece di piegare carattere per carattere (la
         // funzione gira per ogni riga visibile a ogni frame).
         if memchr::memchr(b'\t', text.as_bytes()).is_none() {
+            // ASCII (la stragrande maggioranza del codice): la colonna è la
+            // lunghezza in byte; `is_ascii` evita la decodifica UTF-8.
+            if text.is_ascii() {
+                return text.len();
+            }
             return text.chars().count();
         }
         text.chars().fold(0, |column, c| self.advance(column, c))
@@ -5433,7 +5438,9 @@ impl Editor {
         if right <= left {
             return String::new();
         }
-        let mut out = String::new();
+        let clamped = self.clamp_line(line);
+        let capacity = (right - left).min(self.line_end(clamped) - self.line_starts.get(clamped));
+        let mut out = String::with_capacity(capacity);
         let mut column = 0;
         for c in self.line_text(line).chars() {
             let next = self.advance(column, c);

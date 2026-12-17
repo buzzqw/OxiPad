@@ -5024,7 +5024,6 @@ dependencies = [
 name = "oxi-remote"
 version = "1.0.0"
 dependencies = [
- "base64 0.22.1",
  "russh",
  "russh-sftp",
  "rustls",

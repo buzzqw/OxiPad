@@ -135,7 +135,7 @@ mod tests {
                 }
             }
         }
-        let main = include_str!("../main.rs");
+        let main = include_str!("../lib.rs");
         for name in arm_variants(main, "update_inner") {
             assert!(
                 !owner.contains_key(&name),

@@ -722,6 +722,40 @@ fn offset_conversions_match_text_without_materializing() {
 }
 
 #[test]
+fn owned_text_is_shared_until_the_first_edit() {
+    let mut buffer = TextBuffer::from_string("abc".to_string());
+    let shared = buffer.shared_text().expect("testo posseduto condivisibile");
+    assert_eq!(shared.as_str(), "abc");
+    assert_eq!(std::sync::Arc::strong_count(&shared), 2);
+    buffer
+        .apply(vec![Edit::insert(ByteOffset(0), "x")])
+        .unwrap();
+    assert!(buffer.shared_text().is_none());
+    assert_eq!(buffer.text(), "xabc");
+}
+
+#[test]
+fn undo_history_is_bounded_by_bytes() {
+    let mut buffer = frozen_buffer("");
+    buffer.set_undo_group_window(Duration::ZERO);
+    buffer.max_undo_bytes = 32;
+    for _ in 0..10 {
+        let len = buffer.len_bytes();
+        buffer
+            .apply(vec![Edit::insert(ByteOffset(len), "1234567890")])
+            .unwrap();
+    }
+    assert_eq!(buffer.len_bytes(), 100);
+    assert_eq!(buffer.undo.len(), 3, "tenuta solo la coda entro il budget");
+    assert_eq!(buffer.undo_bytes, 30);
+    assert!(buffer.undo());
+    assert!(buffer.undo());
+    assert!(buffer.undo());
+    assert!(!buffer.undo());
+    assert_eq!(buffer.len_bytes(), 70);
+}
+
+#[test]
 fn edit_bytes_are_compacted_after_many_edits() {
     let mut buffer = TextBuffer::from_bytes("a".repeat(4096)).unwrap();
     buffer.set_undo_group_window(Duration::ZERO);

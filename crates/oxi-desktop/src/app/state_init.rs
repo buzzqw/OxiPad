@@ -194,6 +194,7 @@ impl State {
             doc_stats: HashMap::new(),
             palette_open: false,
             palette_query: String::new(),
+            palette_cache: RefCell::new(None),
             palette_selection: 0,
             confirm_close: None,
             confirm_reload: false,

@@ -553,6 +553,13 @@ pub(crate) fn confirm_overlay(c: Chrome, dark: bool) -> Element<'static, Msg> {
 /// Voci della palette: `(percorso, azione, scorciatoia)`. Solo voci attive;
 /// il filtro richiede tutte le parole della ricerca, in qualsiasi ordine.
 pub(crate) fn filtered_actions(state: &State) -> Vec<(String, Action, String)> {
+    let registry = state.registry();
+    if let Some((query, cached_registry, entries)) = state.palette_cache.borrow().as_ref()
+        && *query == state.palette_query
+        && Arc::ptr_eq(cached_registry, &registry)
+    {
+        return entries.clone();
+    }
     let words: Vec<&str> = state.palette_query.split_whitespace().collect();
     // Un scorer riutilizzabile per parola: gli scratch del DP non vengono
     // riallocati per ogni comando della palette.
@@ -562,7 +569,6 @@ pub(crate) fn filtered_actions(state: &State) -> Vec<(String, Action, String)> {
         .collect();
     // Dal registro dei comandi (A-05): un'azione una volta sola, con la
     // prima voce di menu che la contiene, come prima.
-    let registry = state.registry();
     let mut scored: Vec<(i32, String, Action, String)> = registry
         .iter()
         .filter(|command| command.enabled)
@@ -583,11 +589,14 @@ pub(crate) fn filtered_actions(state: &State) -> Vec<(String, Action, String)> {
         .collect();
     // Stabile: a pari punteggio resta l'ordine dei menu.
     scored.sort_by_key(|(score, ..)| std::cmp::Reverse(*score));
-    scored
+    let entries: Vec<(String, Action, String)> = scored
         .into_iter()
         .take(60)
         .map(|(_, path, action, shortcut)| (path, action, shortcut))
-        .collect()
+        .collect();
+    *state.palette_cache.borrow_mut() =
+        Some((state.palette_query.clone(), registry, entries.clone()));
+    entries
 }
 
 /// Tiene la voce scelta della palette dentro le righe visibili: senza
