@@ -55,6 +55,9 @@ reference data under `fixtures/`.
    feature is added or its behaviour changes, update the user manual
    (`docs/manuali/MANUAL_EN.md`, and `MANUAL_LATEX_EN.md` when relevant)
    in the same batch so the documented behaviour matches what ships.
+9. **Commit messages in English (maintainer rule, 2026-12-17):** every
+   commit message must be in English and describe the work done (what
+   changed and why, concise).
 
 ## Commands
 
