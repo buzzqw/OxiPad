@@ -192,7 +192,9 @@ deps_ok() {
     command -v pkg-config &>/dev/null || command -v pkgconf &>/dev/null || return 1
     if [[ "$DISTRO" == "macos" ]]; then return 0; fi
     if command -v ldconfig &>/dev/null; then
-        ldconfig -p 2>/dev/null | grep -q "libxkbcommon\.so" || return 1
+        # grep senza -q: con pipefail, grep -q chiude la pipe in anticipo e
+        # ldconfig muore di SIGPIPE (141), falsando il controllo.
+        ldconfig -p 2>/dev/null | grep "libxkbcommon\.so" >/dev/null || return 1
     fi
     return 0
 }
@@ -237,7 +239,7 @@ group_state() {
     cmds="$(group_commands "$1")"
     if [[ -z "$cmds" ]]; then
         if [[ "$1" == "rust" ]] && command -v rustup &>/dev/null \
-            && rustup component list --installed 2>/dev/null | grep -q rustfmt; then
+            && rustup component list --installed 2>/dev/null | grep rustfmt >/dev/null; then
             echo "all"
         else
             echo "none"
@@ -344,7 +346,7 @@ choose_optional() {
     echo "║  [a] Tutti                                                       ║"
     echo "║  [n] Nessuno (solo applicazione)                                 ║"
     echo "╚══════════════════════════════════════════════════════════════════╝"
-    read -r -p "Scelta (es. 1 2 3, a, n) [n]: " choice
+    read -r -p "Scelta (es. 1 2 3, a, n) [n]: " choice || true
     choice="${choice:-n}"
 
     case "$choice" in
@@ -478,7 +480,7 @@ verify_install() {
         fi
     done
     if command -v rustup &>/dev/null; then
-        rustup component list --installed 2>/dev/null | grep -q rustfmt \
+        rustup component list --installed 2>/dev/null | grep rustfmt >/dev/null \
             && printf "   %-22s OK\n" "rustfmt" \
             || printf "   %-22s non installato\n" "rustfmt"
     fi
