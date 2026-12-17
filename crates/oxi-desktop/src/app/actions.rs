@@ -2291,10 +2291,12 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
         Action::LspDiagnostics => return start_lsp(state),
         Action::LspComplete => {
             state.refresh_local_completion(true);
-            // Fallback LSP solo se abilitato nelle Preferenze; il popup
-            // locale si apre comunque (Ctrl+Spazio esplicito upstream).
-            if state.settings.autocomplete_lsp() {
-                return start_lsp_completion(state);
+            // Ctrl+Spazio richiede sempre il completamento LSP quando esiste
+            // un server per il documento (anche se l'auto-completamento LSP
+            // è spento nelle Preferenze); il popup locale resta disponibile
+            // come fallback se non c'è server.
+            if lsp_context(state).is_some() {
+                return start_lsp_completion(state, true);
             }
             if state.completion_open {
                 state.status = format!(

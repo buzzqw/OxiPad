@@ -94,7 +94,7 @@ pub const LANGUAGES: &[Language] = &[
     language(
         "javascript",
         "JavaScript",
-        &[".js", ".jsm", ".mjs", ".cjs"],
+        &[".js", ".jsm", ".mjs", ".cjs", ".jsx"],
         "//",
         ("/*", "*/"),
     ),
@@ -110,7 +110,13 @@ pub const LANGUAGES: &[Language] = &[
         ("#", ""),
     ),
     language("sql", "SQL", &[".sql"], "--", ("/*", "*/")),
-    language("typescript", "TypeScript", &[".ts"], "//", ("/*", "*/")),
+    language(
+        "typescript",
+        "TypeScript",
+        &[".ts", ".tsx", ".mts", ".cts"],
+        "//",
+        ("/*", "*/"),
+    ),
     language(
         "xml",
         "XML",
@@ -173,5 +179,9 @@ mod tests {
         assert_eq!(by_alias("ruby").map(|l| l.display), Some("Ruby"));
         assert_eq!(by_extension(".YML").map(|l| l.alias), Some("yaml"));
         assert_eq!(by_extension(".rb").map(|l| l.alias), Some("ruby"));
+        assert_eq!(by_extension(".jsx").map(|l| l.alias), Some("javascript"));
+        assert_eq!(by_extension(".tsx").map(|l| l.alias), Some("typescript"));
+        assert_eq!(by_extension(".mts").map(|l| l.alias), Some("typescript"));
+        assert_eq!(by_extension(".cts").map(|l| l.alias), Some("typescript"));
     }
 }

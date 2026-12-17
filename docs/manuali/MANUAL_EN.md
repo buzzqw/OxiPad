@@ -1258,7 +1258,7 @@ Active theme name with **Choose theme…**, **Import…**, **Export…** (JSON) 
 Default encoding (UTF-8, UTF-8-BOM, Latin-1, CP1252, GB2312, UTF-16), default line ending (LF/CRLF/CR); toggles: Backup on save (`.bak`), Trim trailing spaces on save, Add newline at end of file, Autosave on focus loss, Reload files changed on disk (`file/autoreload_on_change`), Load session documents only on activation (`file/defer_session_tabs`), defer threshold MB (0 = never), maximum recent files (`file/recent_max`), Crash recovery every 30 s (`file/crash_recovery`), Periodic autobackup, Autosave into the backup folder (`file/autosave_to_backup`), autobackup interval minutes and folder (empty = next to the file); under “Session”: Restore session, Restore unsaved buffers.
 
 ### Autocomplete tab
-Enable autocomplete (`autocomplete/enabled`); source toggles Words from all tabs (`cross_tab`), Snippets, API dictionaries, LSP (`autocomplete/lsp`, off by default); activate after N characters (`autocomplete/threshold`, default 2); CWL directories for LaTeX completion (`latex/cwl_directories`, separated by `;` or `:`). Note: `Ctrl+Space` always requests LSP completion even with LSP completion items off (Build menu).
+Enable autocomplete (`autocomplete/enabled`); source toggles Words from all tabs (`cross_tab`), Snippets, API dictionaries, LSP (`autocomplete/lsp`, off by default); activate after N characters (`autocomplete/threshold`, default 2); CWL directories for LaTeX completion (`latex/cwl_directories`, separated by `;` or `:`). Note: `Ctrl+Space` always requests LSP completion when a server exists, even with `autocomplete/lsp` off; when it is on, LSP items are also requested as you type.
 
 ### Preview tab
 Preview delay ms (`preview/delay_ms`, default 500); Cursor ↔ preview sync (`preview/sync_cursor`); Click in PDF → source (reverse SyncTeX, `preview/sync_reverse`); Mermaid rendering (`preview/mermaid`); Use Poppler (`pdftoppm`) for PDF preview (`preview/renderer` = `pdftoppm` vs internal `hayro`); External PDF viewer command (`preview/external_viewer_command`, e.g. `zathura {PDF}`, empty = system default).
@@ -1658,31 +1658,33 @@ Note: `Ctrl+Alt+T` is **Text → Convert to Table → Markdown**, not the termin
 
 ## 20. LSP: Language Server Protocol
 
-The LSP client activates automatically when you open a file whose language has an installed server.
+OxiPad uses an installed LSP server for the languages below. Interactive requests share a persistent server session per workspace (root detected from `Cargo.toml`, `package.json`, `tsconfig.json`, `pyproject.toml`, `go.mod`, `CMakeLists.txt`, `compile_commands.json` or `.git`); diagnostics start a separate one-shot session.
 
 ### Supported Servers
 
-| Language | Server | Installation |
-|---|---|---|
-| Python | `pylsp` | `pip install python-lsp-server` |
-| C/C++ | `clangd` | `apt install clangd` / `pacman -S clang` |
-| Rust | `rust-analyzer` | `rustup component add rust-analyzer` |
-| Go | `gopls` | `go install golang.org/x/tools/gopls@latest` |
-| TypeScript/JS | `typescript-language-server` | `npm i -g typescript-language-server` |
-| LaTeX | `texlab` | download from github.com/latex-lsp/texlab |
+| Language | Server | Extensions | Installation |
+|---|---|---|---|
+| Python | `pylsp` | `.py` | `pip install python-lsp-server` |
+| C/C++ | `clangd` | `.c`, `.h`, `.cc`, `.cpp`, `.hpp`, … | `apt install clangd` / `pacman -S clang` |
+| Rust | `rust-analyzer` | `.rs` | `rustup component add rust-analyzer` |
+| Go | `gopls` | `.go` | `go install golang.org/x/tools/gopls@latest` |
+| TypeScript/JS | `typescript-language-server` | `.js`, `.jsx`, `.mjs`, `.cjs`, `.ts`, `.tsx`, `.mts`, `.cts` | `npm i -g typescript-language-server` |
+| LaTeX | `texlab` | `.tex`, `.latex` | download from github.com/latex-lsp/texlab |
 
 ### Features
 
 | Feature | How to use |
 |---|---|
-| **Diagnostics** (errors/warnings) | Automatic: "⚡ Diagnostics" tab in the bottom panel |
-| **Hover** (documentation) | Keep mouse still over a symbol for 400ms |
-| **Go to definition** | `Ctrl+F12` or Tools → LSP |
+| **Diagnostics** (errors/warnings) | **Build&Run → Show Diagnostics** (on demand, not live while typing); the "⚡ Diagnostics" tab in the bottom panel lists the result |
+| **Hover** (documentation) | **Build&Run → LSP Hover Info** (menu action; no automatic hover) |
+| **Go to definition** | `Ctrl+F12` or Build&Run → Go to Definition |
 | **Show references** | `Shift+F12` |
 | **Rename symbol** | `Shift+F6` → enter new name |
 | **Format document (LSP)** | `Ctrl+Alt+Shift+F` (Build menu) — distinct from internal **Text → Format Document** (`Alt+Shift+F`) and external format (`Ctrl+Alt+Shift+D`) |
-| **Code actions** | `Ctrl+.` |
-| **Completion on demand** | `Ctrl+Space` (also in the Build menu) |
+| **Code actions** | `Ctrl+.` — actions with text edits are applied; actions that only carry a server command are not executed |
+| **Completion on demand** | `Ctrl+Space` always requests LSP completion when a server exists; with **Autocomplete → LSP** enabled, LSP items are also requested while typing |
+
+Current LSP limits: no signature help (parameter hints), no auto-import from completion (`additionalTextEdits` are ignored), no type definition/implementation, no call hierarchy, no inlay hints or semantic highlighting, no document symbols from the server (the Function List uses built-in regex presets), and `workspace/symbol` results are capped at 200.
 
 ---
 
@@ -2999,6 +3001,7 @@ Highlights:
 - **Catalog:** no signed catalog is published in `catalog/` yet (only an unsigned, empty placeholder `index.json`); the default URL is reachable because the repository is public, but catalog installs still require a signed index and a build with the official signing key.
 - **Huge files (≥ 64 MB, piece mode):** no syntax colours, folding or local completion; a match longer than 64 KB across two search windows can be missed; no save-format/local-history snapshot; non-UTF-8/BOM huge files, Replace All and a few rare commands (Vim registers, sorting) still build one full copy; crash recovery does not cover piece-mode documents.
 - **Panels:** floating (in-window) and detached (OS window) panels are implemented (section 11). Markdown books over 600 lines are handled in rendered parts.
+- **LSP client:** diagnostics are on demand (not live), hover is a menu action, and signature help, auto-import edits, inlay hints, semantic highlighting and server commands from code actions are not implemented; see section 20.
 - **PDF viewer:** `/PageLabels` still missing.
 - **Git panel:** no SVN (out of scope) by design.
 - **Update check:** queries GitHub's public `releases/latest` endpoint for this repository and maps 404 to a dedicated “no release available” message.

@@ -23,8 +23,8 @@ pub(crate) fn lsp_context(state: &State) -> Option<(LspServer, PathBuf, String, 
     Some((server, path, editor.text().to_string(), line, column))
 }
 
-pub(crate) fn start_lsp_completion(state: &mut State) -> Task<Msg> {
-    if !state.settings.autocomplete_enabled() || !state.settings.autocomplete_lsp() {
+pub(crate) fn start_lsp_completion(state: &mut State, explicit: bool) -> Task<Msg> {
+    if !explicit && (!state.settings.autocomplete_enabled() || !state.settings.autocomplete_lsp()) {
         state.status =
             "Completamento LSP disattivato nelle Preferenze (Autocompletamento)".to_string();
         return Task::none();
@@ -36,11 +36,15 @@ pub(crate) fn start_lsp_completion(state: &mut State) -> Task<Msg> {
         return Task::none();
     }
     let Some((server, path, text, line, column)) = lsp_context(state) else {
-        state.status = "Nessun server LSP per il documento".to_string();
+        if explicit {
+            state.status = "Nessun server LSP per il documento".to_string();
+        }
         return Task::none();
     };
     state.lsp_running = true;
-    state.status = format!("LSP: completion con {}", server.program);
+    if explicit {
+        state.status = format!("LSP: completion con {}", server.program);
+    }
     Task::perform(
         async move {
             lsp_blocking(move || {

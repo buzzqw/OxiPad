@@ -1,8 +1,9 @@
-//! Client LSP minimale per OxiPad.
+//! Client LSP per OxiPad.
 //!
-//! La sessione è **one-shot**: avvia il server, esegue `initialize`, apre il
-//! documento, attende `textDocument/publishDiagnostics`, chiude. È sufficiente
-//! per le diagnostiche on-demand senza tenere un processo vivo per ogni tab.
+//! Le richieste interattive usano una sessione persistente per workspace
+//! (avvio unico, `initialize`, `didChange` con il testo corrente). I
+//! diagnostici usano invece una sessione one-shot: avvia il server, apre il
+//! documento, attende `textDocument/publishDiagnostics` e chiude.
 //!
 //! Trasporto: JSON-RPC 2.0 su stdio con framing `Content-Length`.
 
@@ -82,8 +83,10 @@ impl LspServer {
             "rs" => ("rust-analyzer", &[]),
             "py" => ("pylsp", &[]),
             "go" => ("gopls", &[]),
-            "js" | "mjs" | "cjs" => ("typescript-language-server", &["--stdio"]),
-            "ts" | "tsx" => ("typescript-language-server", &["--stdio"]),
+            "c" | "cc" | "cp" | "cpp" | "cxx" | "c++" | "h" | "hh" | "hpp" | "hxx" | "h++"
+            | "inl" | "ipp" | "tpp" | "cppm" | "ixx" | "mxx" => ("clangd", &[]),
+            "js" | "mjs" | "cjs" | "jsx" => ("typescript-language-server", &["--stdio"]),
+            "ts" | "tsx" | "mts" | "cts" => ("typescript-language-server", &["--stdio"]),
             _ => return None,
         };
         Some(Self {
@@ -106,8 +109,13 @@ fn language_id(path: &Path) -> &'static str {
         "rs" => "rust",
         "py" => "python",
         "go" => "go",
-        "ts" | "tsx" => "typescript",
+        "c" => "c",
+        "cc" | "cp" | "cpp" | "cxx" | "c++" | "h" | "hh" | "hpp" | "hxx" | "h++" | "inl"
+        | "ipp" | "tpp" | "cppm" | "ixx" | "mxx" => "cpp",
+        "ts" | "mts" | "cts" => "typescript",
+        "tsx" => "typescriptreact",
         "js" | "mjs" | "cjs" => "javascript",
+        "jsx" => "javascriptreact",
         _ => "plaintext",
     }
 }
@@ -544,6 +552,9 @@ fn workspace_root(path: &Path) -> PathBuf {
             "pyproject.toml",
             "go.mod",
             "package.json",
+            "tsconfig.json",
+            "CMakeLists.txt",
+            "compile_commands.json",
         ]
         .iter()
         .any(|marker| ancestor.join(marker).exists())
@@ -1391,6 +1402,23 @@ mod tests {
             LspServer::for_path(Path::new("a.rs")).unwrap().program,
             "rust-analyzer"
         );
+        for path in ["a.c", "a.h", "a.cpp", "a.hpp", "a.cc"] {
+            let server = LspServer::for_path(Path::new(path)).unwrap();
+            assert_eq!(server.program, "clangd", "{path}");
+            let expected = if path.ends_with(".c") { "c" } else { "cpp" };
+            assert_eq!(server.language_id, expected, "{path}");
+        }
+        for (path, id) in [
+            ("a.jsx", "javascriptreact"),
+            ("a.tsx", "typescriptreact"),
+            ("a.mts", "typescript"),
+            ("a.cts", "typescript"),
+            ("a.js", "javascript"),
+        ] {
+            let server = LspServer::for_path(Path::new(path)).unwrap();
+            assert_eq!(server.program, "typescript-language-server", "{path}");
+            assert_eq!(server.language_id, id, "{path}");
+        }
         assert!(LspServer::for_path(Path::new("a.txt")).is_none());
     }
 

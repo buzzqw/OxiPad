@@ -399,6 +399,13 @@ pub(crate) fn update_editor(state: &mut State, msg: Msg) -> Task<Msg> {
             }
             if completion_key && follow_sync {
                 state.refresh_local_completion(false);
+                if state.completion_open
+                    && state.settings.autocomplete_enabled()
+                    && state.settings.autocomplete_lsp()
+                    && !state.lsp_running
+                {
+                    refresh_task = Task::batch([refresh_task, start_lsp_completion(state, false)]);
+                }
             }
             if follow_sync {
                 state.update_calltip();
