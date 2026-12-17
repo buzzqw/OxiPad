@@ -628,7 +628,7 @@ pub const MAPPED_SNAPSHOT_MIN_BYTES: usize = 64 * 1024 * 1024;
 /// già applicato l'edit: la copia è lo stato post-edit).
 #[derive(Clone)]
 enum TextSnapshot {
-    Owned(String),
+    Owned(std::sync::Arc<String>),
     Mapped(Arc<memmap2::Mmap>),
     /// Documento enorme in modifica: il testo è il piece table del buffer,
     /// letto pezzo per pezzo (niente copia intera alla prima modifica).
@@ -668,7 +668,7 @@ impl TextSnapshot {
 
     fn replace_range(&mut self, range: std::ops::Range<usize>, replacement: &str) {
         match self {
-            Self::Owned(text) => text.replace_range(range, replacement),
+            Self::Owned(text) => std::sync::Arc::make_mut(text).replace_range(range, replacement),
             // Chi chiama deve materializzare prima (refresh_from_inner).
             Self::Mapped(_) | Self::Pieces => {
                 debug_assert!(false, "replace_range su snapshot mappato o a pezzi");
@@ -753,6 +753,10 @@ pub struct Editor {
     match_highlights: Vec<(u64, u64)>,
     /// Occorrenze della parola sotto il cursore.
     word_highlights: Vec<(u64, u64)>,
+    /// `(revisione, inizio, fine)` della parola per cui `word_highlights`
+    /// è stato calcolato: muoversi dentro la stessa parola non riscansiona
+    /// il documento.
+    word_highlight_key: Option<(u64, usize, usize)>,
     /// Risultati della ricerca incrementale.
     find_highlights: Vec<(u64, u64)>,
     /// Riga guida verticale visiva (`editor/edge_column`); 0 = spenta.
@@ -903,7 +907,7 @@ impl Editor {
     pub(crate) fn with_mapped_snapshot_min(buffer: TextBuffer, mapped_snapshot_min: usize) -> Self {
         let mut editor = Self {
             buffer,
-            text: TextSnapshot::Owned(String::new()),
+            text: TextSnapshot::Owned(std::sync::Arc::new(String::new())),
             line_starts: LineIndex::default(),
             materialized: std::cell::OnceCell::new(),
             slices: elsa::FrozenMap::new(),
@@ -943,6 +947,7 @@ impl Editor {
             diagnostics: Vec::new(),
             match_highlights: Vec::new(),
             word_highlights: Vec::new(),
+            word_highlight_key: None,
             find_highlights: Vec::new(),
             edge_column: 0,
             typewriter_deadzone: 0,
@@ -981,15 +986,28 @@ impl Editor {
 
     /// Editor su un testo in memoria.
     pub fn from_text(text: &str) -> Self {
-        // `&str` è UTF-8 valido per costruzione.
-        Self::new(TextBuffer::from_bytes(text.as_bytes()).expect("UTF-8 valido"))
+        Self::from_string(text.to_owned())
     }
 
-    /// Apre un file UTF-8 (mmap via `oxi-text`). Rifiuta UTF-8 non valido.
+    /// Editor su una stringa già posseduta (nessuna copia del testo).
+    pub fn from_string(text: String) -> Self {
+        Self::new(TextBuffer::from_string(text))
+    }
+
+    /// Apre un file UTF-8. Sotto la soglia dello snapshot mappato legge il
+    /// file in una stringa posseduta condivisa con lo snapshot (una sola
+    /// copia); sopra la soglia usa la mappa senza copia. Rifiuta UTF-8 non
+    /// valido.
     pub fn open(path: impl AsRef<Path>) -> Result<Self, BufferError> {
         let path = path.as_ref();
+        let buffer = match std::fs::metadata(path) {
+            Ok(metadata) if metadata.len() < MAPPED_SNAPSHOT_MIN_BYTES as u64 => {
+                TextBuffer::from_path_owned(path)?
+            }
+            _ => TextBuffer::from_path(path)?,
+        };
         #[allow(unused_mut)]
-        let mut editor = Self::new(TextBuffer::from_path(path)?);
+        let mut editor = Self::new(buffer);
         #[cfg(feature = "highlight")]
         editor.set_highlight_mode(HighlightMode::for_path(path));
         Ok(editor)
@@ -1599,35 +1617,55 @@ impl Editor {
     /// parola in cui si trova il cursore. Niente con una selezione, con il
     /// cursore sul bordo della parola o su file oltre 200 kB (come upstream).
     pub fn update_word_highlights(&mut self, enabled: bool) {
-        self.word_highlights.clear();
         let selection = self.selection;
         if !enabled || selection.anchor != selection.head || self.doc_len() > 200_000 {
+            self.word_highlights.clear();
+            self.word_highlight_key = None;
             return;
         }
-        let text = self.text();
-        let caret = (selection.head.0 as usize).min(text.len());
-        let word = |c: char| c.is_alphanumeric() || c == '_';
-        let (before, after) = text.split_at(caret);
-        if !before.chars().next_back().is_some_and(word) || !after.chars().next().is_some_and(word)
-        {
-            return;
+        let revision = self.revision;
+        let caret = (selection.head.0 as usize).min(self.doc_len());
+        let computed = {
+            let text = self.whole();
+            let word = |c: char| c.is_alphanumeric() || c == '_';
+            let (before, after) = text.split_at(caret);
+            if !before.chars().next_back().is_some_and(word)
+                || !after.chars().next().is_some_and(word)
+            {
+                None
+            } else {
+                let start = caret - (before.len() - before.trim_end_matches(word).len());
+                let end = caret + (after.len() - after.trim_start_matches(word).len());
+                if self.word_highlight_key == Some((revision, start, end)) {
+                    return;
+                }
+                let needle = &text[start..end];
+                if needle.chars().count() < 2 {
+                    None
+                } else {
+                    let found = text
+                        .match_indices(needle)
+                        .filter(|(at, hit)| {
+                            !text[..*at].chars().next_back().is_some_and(word)
+                                && !text[at + hit.len()..].chars().next().is_some_and(word)
+                        })
+                        .map(|(at, hit)| (at as u64, (at + hit.len()) as u64))
+                        .take(5000)
+                        .collect();
+                    Some((start, end, found))
+                }
+            }
+        };
+        match computed {
+            Some((start, end, found)) => {
+                self.word_highlights = found;
+                self.word_highlight_key = Some((revision, start, end));
+            }
+            None => {
+                self.word_highlights.clear();
+                self.word_highlight_key = None;
+            }
         }
-        let start = caret - (before.len() - before.trim_end_matches(word).len());
-        let end = caret + (after.len() - after.trim_start_matches(word).len());
-        let needle = &text[start..end];
-        if needle.chars().count() < 2 {
-            return;
-        }
-        let found = text
-            .match_indices(needle)
-            .filter(|(at, hit)| {
-                !text[..*at].chars().next_back().is_some_and(word)
-                    && !text[at + hit.len()..].chars().next().is_some_and(word)
-            })
-            .map(|(at, hit)| (at as u64, (at + hit.len()) as u64))
-            .take(5000)
-            .collect();
-        self.word_highlights = found;
     }
 
     #[must_use]
@@ -4823,7 +4861,10 @@ impl Editor {
             // normali sono incrementali): resta a pezzi.
             self.line_starts = LineIndex::Flat(self.buffer_line_starts()).into_blocks();
         } else {
-            let text = self.buffer.text();
+            let text = self
+                .buffer
+                .shared_text()
+                .unwrap_or_else(|| std::sync::Arc::new(self.buffer.text()));
             let starts: Vec<usize> = std::iter::once(0)
                 .chain(memchr::memchr_iter(b'\n', text.as_bytes()).map(|index| index + 1))
                 .collect();
@@ -4838,11 +4879,23 @@ impl Editor {
             // multibyte sovrastima la larghezza, innocuo per lo scroll.
             self.line_starts.longest_span(self.doc_len()).max(1)
         } else {
-            let mut max_columns = 1;
-            for line in 0..self.line_starts.len() {
-                max_columns = max_columns.max(self.line_text(line as u64).chars().count());
+            // Un solo passaggio sul testo: per l'ASCII la colonna è il numero
+            // di byte, altrimenti si contano i caratteri (stessa regola di
+            // `line_text` che esclude `\r` finale).
+            let text = self.whole();
+            if text.is_ascii() {
+                text.split('\n')
+                    .map(|line| line.strip_suffix('\r').unwrap_or(line).len())
+                    .max()
+                    .unwrap_or(0)
+                    .max(1)
+            } else {
+                text.split('\n')
+                    .map(|line| line.strip_suffix('\r').unwrap_or(line).chars().count())
+                    .max()
+                    .unwrap_or(0)
+                    .max(1)
             }
-            max_columns
         };
         self.max_columns_value.set(max_columns);
         // Gli intervalli piegati sono validi finché il testo non cambia.
@@ -5080,7 +5133,7 @@ impl Editor {
     /// non devono passare di qui.
     fn whole(&self) -> &str {
         match &self.text {
-            TextSnapshot::Owned(text) => text,
+            TextSnapshot::Owned(text) => text.as_str(),
             TextSnapshot::Mapped(map) => mapped_str(map),
             TextSnapshot::Pieces => self.materialized.get_or_init(|| {
                 MATERIALIZATIONS.with(|count| count.set(count.get() + 1));

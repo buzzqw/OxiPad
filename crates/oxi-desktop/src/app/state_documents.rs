@@ -38,7 +38,7 @@ pub(crate) fn open_file_editor(
         Err(error) => match std::fs::read(path) {
             Ok(bytes) => {
                 let decoded = oxi_encoding::decode_bytes(&bytes);
-                let mut editor = Editor::from_text(&decoded.text);
+                let mut editor = Editor::from_string(decoded.text);
                 editor.set_highlight_mode(HighlightMode::for_path(path));
                 let read_only = decoded.detection.read_only();
                 editor.set_read_only(read_only);

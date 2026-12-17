@@ -68,6 +68,23 @@ fn to_char(boundaries: &[usize], byte: usize) -> usize {
     }
 }
 
+/// Byte offset of a character index, without materialising all boundaries.
+fn char_to_byte(text: &str, char_index: usize) -> Option<usize> {
+    let mut count = 0usize;
+    for (byte, _) in text.char_indices() {
+        if count == char_index {
+            return Some(byte);
+        }
+        count += 1;
+    }
+    (count == char_index).then_some(text.len())
+}
+
+/// Character index of a byte offset on a char boundary.
+fn byte_to_char(text: &str, byte: usize) -> usize {
+    text[..byte.min(text.len())].chars().count()
+}
+
 /// Character positions of the newlines.
 fn newline_chars(text: &str) -> Vec<usize> {
     text.char_indices()
@@ -135,45 +152,56 @@ pub fn toggle_math_delimiters(
     };
     let offset = line_start + column;
     let masked = mask_latex_comments(text);
-    let boundaries = char_boundaries(&masked);
-    let chars: Vec<char> = text.chars().collect();
+    let cursor_byte = char_to_byte(&masked, offset)?;
 
-    let mut best: Option<(usize, usize, &'static str, fancy_regex::Captures<'_>)> = None;
+    struct Best {
+        kind: &'static str,
+        whole_start: usize,
+        whole_end: usize,
+        /// Byte spans in `masked` of capture groups 1..=3.
+        groups: [Option<(usize, usize)>; 3],
+        chars: usize,
+    }
+    let mut best: Option<Best> = None;
     for pattern in math_patterns() {
-        let Ok(mut matches) = pattern
-            .regex
-            .captures_iter(&masked)
-            .collect::<Result<Vec<_>, _>>()
-        else {
-            continue;
-        };
-        for captures in matches.drain(..) {
+        for result in pattern.regex.captures_iter(&masked) {
+            let Ok(captures) = result else {
+                continue;
+            };
             let Some(whole) = captures.get(0) else {
                 continue;
             };
-            let start = to_char(&boundaries, whole.start());
-            let end = to_char(&boundaries, whole.end());
-            if !(start <= offset && offset <= end) {
+            if !(whole.start() <= cursor_byte && cursor_byte <= whole.end()) {
                 continue;
             }
-            if best
-                .as_ref()
-                .is_none_or(|(best_start, best_end, _, _)| (end - start) < (best_end - best_start))
-            {
-                best = Some((start, end, pattern.kind, captures));
+            let span_chars = masked[whole.start()..whole.end()].chars().count();
+            if best.as_ref().is_some_and(|best| span_chars >= best.chars) {
+                continue;
             }
+            best = Some(Best {
+                kind: pattern.kind,
+                whole_start: whole.start(),
+                whole_end: whole.end(),
+                groups: [
+                    captures.get(1).map(|m| (m.start(), m.end())),
+                    captures.get(2).map(|m| (m.start(), m.end())),
+                    captures.get(3).map(|m| (m.start(), m.end())),
+                ],
+                chars: span_chars,
+            });
         }
     }
-    let (_start, _end, kind, captures) = best?;
-
+    let best = best?;
     let group = |index: usize| -> Option<String> {
-        let m = captures.get(index)?;
-        let start = to_char(&boundaries, m.start());
-        let end = to_char(&boundaries, m.end());
-        Some(chars[start..end].iter().collect())
+        let (start_byte, end_byte) = best.groups[index - 1]?;
+        let start_char = byte_to_char(&masked, start_byte);
+        let end_char = byte_to_char(&masked, end_byte);
+        let start = char_to_byte(text, start_char)?;
+        let end = char_to_byte(text, end_char)?;
+        Some(text[start..end].to_string())
     };
 
-    let replacement: String = match kind {
+    let replacement: String = match best.kind {
         "inline" => format!("\\({}\\)", group(1)?),
         "paren" => format!("${}$", group(1)?),
         "dollar2" => format!("\\[{}\\]", group(1)?),
@@ -196,9 +224,8 @@ pub fn toggle_math_delimiters(
         _ => return None,
     };
 
-    let whole = captures.get(0)?;
-    let start = to_char(&boundaries, whole.start());
-    let end = to_char(&boundaries, whole.end());
+    let start = byte_to_char(&masked, best.whole_start);
+    let end = byte_to_char(&masked, best.whole_end);
     let (start_line, start_column) = line_and_column(&newlines, start);
     let (end_line, end_column) = line_and_column(&newlines, end);
     Some(SelectionEdit {
@@ -218,53 +245,65 @@ pub fn extract_math_at(text: &str, char_offset: usize) -> Option<String> {
         return None;
     }
     let masked = mask_latex_comments(text);
-    let boundaries = char_boundaries(&masked);
-    let chars: Vec<char> = text.chars().collect();
-    let mut best: Option<(usize, usize, String)> = None;
+    let cursor_byte = char_to_byte(&masked, char_offset)?;
+    struct Best {
+        kind: &'static str,
+        body: (usize, usize),
+        env: Option<(usize, usize)>,
+        chars: usize,
+    }
+    let mut best: Option<Best> = None;
     for pattern in math_patterns() {
-        let Ok(mut matches) = pattern
-            .regex
-            .captures_iter(&masked)
-            .collect::<Result<Vec<_>, _>>()
-        else {
-            continue;
-        };
-        for captures in matches.drain(..) {
+        for result in pattern.regex.captures_iter(&masked) {
+            let Ok(captures) = result else {
+                continue;
+            };
             let Some(whole) = captures.get(0) else {
                 continue;
             };
-            let start = to_char(&boundaries, whole.start());
-            let end = to_char(&boundaries, whole.end());
-            if !(start <= char_offset && char_offset <= end) {
+            if !(whole.start() <= cursor_byte && cursor_byte <= whole.end()) {
                 continue;
             }
-            if best
-                .as_ref()
-                .is_none_or(|(best_start, best_end, _)| (end - start) < (best_end - best_start))
-            {
-                let body_group = if pattern.kind == "env" { 3 } else { 1 };
-                let Some(m) = captures.get(body_group) else {
-                    continue;
-                };
-                let g_start = to_char(&boundaries, m.start());
-                let g_end = to_char(&boundaries, m.end());
-                let mut body: String = chars[g_start..g_end].iter().collect();
-                if pattern.kind == "env"
-                    && captures.get(1).is_some_and(|env| env.as_str() == "alignat")
-                {
-                    // `\begin{alignat}{2}`: il conteggio colonne non è formula.
-                    let trimmed = body.trim_start();
-                    if let Some(rest) = trimmed.strip_prefix('{')
-                        && let Some(close) = rest.find('}')
-                    {
-                        body = rest[close + 1..].to_string();
-                    }
-                }
-                best = Some((start, end, body));
+            let span_chars = masked[whole.start()..whole.end()].chars().count();
+            if best.as_ref().is_some_and(|best| span_chars >= best.chars) {
+                continue;
             }
+            let body_group = if pattern.kind == "env" { 3 } else { 1 };
+            let Some(body) = captures.get(body_group) else {
+                continue;
+            };
+            best = Some(Best {
+                kind: pattern.kind,
+                body: (body.start(), body.end()),
+                env: (pattern.kind == "env")
+                    .then(|| captures.get(1).map(|m| (m.start(), m.end())))
+                    .flatten(),
+                chars: span_chars,
+            });
         }
     }
-    best.map(|(_, _, body)| body)
+    let best = best?;
+    let slice_chars = |range: (usize, usize)| -> Option<String> {
+        let start_char = byte_to_char(&masked, range.0);
+        let end_char = byte_to_char(&masked, range.1);
+        let start = char_to_byte(text, start_char)?;
+        let end = char_to_byte(text, end_char)?;
+        Some(text[start..end].to_string())
+    };
+    let mut body = slice_chars(best.body)?;
+    let alignat = best
+        .env
+        .is_some_and(|range| &masked[range.0..range.1] == "alignat");
+    if best.kind == "env" && alignat {
+        // `\begin{alignat}{2}`: il conteggio colonne non è formula.
+        let trimmed = body.trim_start();
+        if let Some(rest) = trimmed.strip_prefix('{')
+            && let Some(close) = rest.find('}')
+        {
+            body = rest[close + 1..].to_string();
+        }
+    }
+    Some(body)
 }
 
 /// Rimuove `\name{...}` (argomento bilanciato) dal testo.

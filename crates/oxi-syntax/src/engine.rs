@@ -22,12 +22,95 @@ pub const TABLES_JSON: &str = include_str!("../../../fixtures/syntax/lexers.json
 /// Post-filter tables written by the same generator (Swift Cocoa names, ...).
 pub const POST_FILTERS_JSON: &str = include_str!("../../../fixtures/syntax/post_filters.json");
 
+/// Interned Pygments token type (e.g. `Token.Name.Builtin`).
+///
+/// Token types come from a small closed set (the lexer tables and a few
+/// literals); storing a shared `&'static str` avoids one heap `String`
+/// allocation per emitted token, both in CPU and memory.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub struct TokenType(&'static str);
+
+impl TokenType {
+    /// Wrap a literal token type without touching the interner.
+    pub const fn from_static(text: &'static str) -> Self {
+        Self(text)
+    }
+
+    /// Intern a token type coming from the JSON tables (or user lexers).
+    pub fn new(text: &str) -> Self {
+        if text.is_empty() {
+            return Self("");
+        }
+        static INTERNED: LazyLock<Mutex<HashSet<&'static str>>> =
+            LazyLock::new(|| Mutex::new(HashSet::new()));
+        let mut cache = INTERNED
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(&found) = cache.get(text) {
+            return Self(found);
+        }
+        let leaked: &'static str = Box::leak(text.to_owned().into_boxed_str());
+        cache.insert(leaked);
+        Self(leaked)
+    }
+
+    pub fn as_str(self) -> &'static str {
+        self.0
+    }
+
+    pub fn as_bytes(self) -> &'static [u8] {
+        self.0.as_bytes()
+    }
+}
+
+impl std::ops::Deref for TokenType {
+    type Target = str;
+    fn deref(&self) -> &str {
+        self.0
+    }
+}
+
+impl AsRef<str> for TokenType {
+    fn as_ref(&self) -> &str {
+        self.0
+    }
+}
+
+impl PartialEq<&str> for TokenType {
+    fn eq(&self, other: &&str) -> bool {
+        self.0 == *other
+    }
+}
+
+impl PartialEq<str> for TokenType {
+    fn eq(&self, other: &str) -> bool {
+        self.0 == other
+    }
+}
+
+impl std::fmt::Debug for TokenType {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl std::fmt::Display for TokenType {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+/// Shorthand for a static token type literal.
+fn tt(text: &'static str) -> TokenType {
+    TokenType::from_static(text)
+}
+
 /// One emitted token.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Token {
     pub start: usize,
     pub end: usize,
-    pub token_type: String,
+    pub token_type: TokenType,
 }
 
 /// A state transition attached to a rule.
@@ -45,32 +128,32 @@ enum StateOp {
 enum Callback {
     RubyHeredoc,
     RubyInterpolated {
-        begin: String,
-        end: String,
+        begin: TokenType,
+        end: TokenType,
         state: String,
     },
-    YamlSomething(String),
-    YamlResetIndent(String),
+    YamlSomething(TokenType),
+    YamlResetIndent(TokenType),
     YamlSaveIndent {
-        token: String,
+        token: TokenType,
         start: bool,
     },
     YamlSetIndent {
-        token: String,
+        token: TokenType,
         implicit: bool,
     },
-    YamlSetBlockScalarIndent(String),
+    YamlSetBlockScalarIndent(TokenType),
     YamlBlockScalarEmptyLine {
-        indent_token: String,
-        content_token: String,
+        indent_token: TokenType,
+        content_token: TokenType,
     },
-    YamlBlockScalarIndent(String),
-    YamlPlainScalarIndent(String),
+    YamlBlockScalarIndent(TokenType),
+    YamlPlainScalarIndent(TokenType),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum GroupAction {
-    Token(String),
+    Token(TokenType),
     /// `using(this)`: re-lex the captured span with the same lexer.
     UsingSelf(Vec<String>),
     /// `using(OtherLexer)`: re-lex the captured span with another alias.
@@ -81,7 +164,7 @@ enum GroupAction {
 
 enum Action {
     None,
-    Token(String),
+    Token(TokenType),
     UsingSelf(Vec<String>),
     UsingOther(String, Vec<String>),
     ByGroups(Vec<GroupAction>),
@@ -245,7 +328,7 @@ pub struct Lexer {
     /// Swift's `get_tokens_unprocessed` post-filter.
     cocoa: Option<HashSet<String>>,
     /// Elixir's value-based token relabeling (`KEYWORD`, `BUILTIN`, ...).
-    elixir: Option<HashMap<String, String>>,
+    elixir: Option<HashMap<String, TokenType>>,
     /// PHP builtin function names.
     php_functions: Option<HashSet<String>>,
     /// Lua builtin function names.
@@ -393,12 +476,12 @@ struct CallbackFields<'a> {
 }
 
 fn callback_from(fields: CallbackFields<'_>) -> Option<Callback> {
-    let token = || fields.token.unwrap_or_default().to_string();
+    let token = || TokenType::new(fields.token.unwrap_or_default());
     Some(match fields.kind {
         "ruby_heredoc" => Callback::RubyHeredoc,
         "ruby_interpolated" => Callback::RubyInterpolated {
-            begin: fields.begin.unwrap_or_default().to_string(),
-            end: fields.end.unwrap_or_default().to_string(),
+            begin: TokenType::new(fields.begin.unwrap_or_default()),
+            end: TokenType::new(fields.end.unwrap_or_default()),
             state: fields.state.unwrap_or("root").to_string(),
         },
         "yaml_something" => Callback::YamlSomething(token()),
@@ -413,8 +496,8 @@ fn callback_from(fields: CallbackFields<'_>) -> Option<Callback> {
         },
         "yaml_set_block_scalar_indent" => Callback::YamlSetBlockScalarIndent(token()),
         "yaml_block_scalar_empty_line" => Callback::YamlBlockScalarEmptyLine {
-            indent_token: fields.indent_token.unwrap_or_default().to_string(),
-            content_token: fields.content_token.unwrap_or_default().to_string(),
+            indent_token: TokenType::new(fields.indent_token.unwrap_or_default()),
+            content_token: TokenType::new(fields.content_token.unwrap_or_default()),
         },
         "yaml_block_scalar_indent" => Callback::YamlBlockScalarIndent(token()),
         "yaml_plain_scalar_indent" => Callback::YamlPlainScalarIndent(token()),
@@ -427,7 +510,7 @@ fn group_action_from(group: Option<&GroupJson>) -> GroupAction {
         return GroupAction::Skip;
     };
     match group.kind.as_str() {
-        "token" => GroupAction::Token(group.token.clone()),
+        "token" => GroupAction::Token(TokenType::new(&group.token)),
         "using" => match group.lexer.as_deref() {
             None | Some("this") => GroupAction::UsingSelf(group.stack.clone()),
             Some(alias) => GroupAction::UsingOther(alias.to_string(), group.stack.clone()),
@@ -454,7 +537,7 @@ fn action_from(json: Option<&ActionJson>) -> Action {
         return Action::None;
     };
     match json.kind.as_str() {
-        "token" => Action::Token(json.token.clone().unwrap_or_default()),
+        "token" => Action::Token(TokenType::new(json.token.as_deref().unwrap_or_default())),
         "using" => match json.lexer.as_deref() {
             None | Some("this") => Action::UsingSelf(json.stack.clone()),
             Some(alias) => Action::UsingOther(alias.to_string(), json.stack.clone()),
@@ -1071,7 +1154,7 @@ fn cocoa_names(filters_json: &str, alias: &str) -> Option<HashSet<String>> {
 
 /// Elixir relabels plain `Name` tokens by value.  The order mirrors
 /// `ElixirLexer.get_tokens_unprocessed`; the first matching table wins.
-fn elixir_relabels(filters_json: &str, alias: &str) -> Option<HashMap<String, String>> {
+fn elixir_relabels(filters_json: &str, alias: &str) -> Option<HashMap<String, TokenType>> {
     if alias != "elixir" {
         return None;
     }
@@ -1094,7 +1177,7 @@ fn elixir_relabels(filters_json: &str, alias: &str) -> Option<HashMap<String, St
         for name in values.iter().filter_map(|value| value.as_str()) {
             relabels
                 .entry(name.to_string())
-                .or_insert_with(|| token_type.to_string());
+                .or_insert_with(|| TokenType::from_static(token_type));
         }
     }
     Some(relabels)
@@ -1311,7 +1394,7 @@ impl Lexer {
                 if (token.token_type == "Token.Name" || token.token_type == "Token.Name.Class")
                     && cocoa.contains(value(token))
                 {
-                    token.token_type = "Token.Name.Builtin.Pseudo".to_string();
+                    token.token_type = tt("Token.Name.Builtin.Pseudo");
                 }
             }
         }
@@ -1320,14 +1403,14 @@ impl Lexer {
                 if token.token_type == "Token.Name"
                     && let Some(token_type) = relabels.get(value(token))
                 {
-                    token.token_type = token_type.clone();
+                    token.token_type = *token_type;
                 }
             }
         }
         if let Some(functions) = &self.php_functions {
             for token in &mut tokens {
                 if token.token_type == "Token.Name.Other" && functions.contains(value(token)) {
-                    token.token_type = "Token.Name.Builtin".to_string();
+                    token.token_type = tt("Token.Name.Builtin");
                 }
             }
         }
@@ -1344,21 +1427,21 @@ impl Lexer {
                     out.push(Token {
                         start: token.start,
                         end: dot,
-                        token_type: "Token.Name".to_string(),
+                        token_type: tt("Token.Name"),
                     });
                     out.push(Token {
                         start: dot,
                         end: dot + 1,
-                        token_type: "Token.Punctuation".to_string(),
+                        token_type: tt("Token.Punctuation"),
                     });
                     out.push(Token {
                         start: dot + 1,
                         end: token.end,
-                        token_type: "Token.Name".to_string(),
+                        token_type: tt("Token.Name"),
                     });
                 } else {
                     out.push(Token {
-                        token_type: "Token.Name".to_string(),
+                        token_type: tt("Token.Name"),
                         ..token
                     });
                 }
@@ -1428,13 +1511,13 @@ impl Lexer {
                     tokens.push(Token {
                         start: base + pos,
                         end: base + pos + width,
-                        token_type: "Token.Text.Whitespace".to_string(),
+                        token_type: tt("Token.Text.Whitespace"),
                     });
                 } else {
                     tokens.push(Token {
                         start: base + pos,
                         end: base + pos + width,
-                        token_type: "Token.Error".to_string(),
+                        token_type: tt("Token.Error"),
                     });
                 }
                 pos += width;
@@ -1445,7 +1528,7 @@ impl Lexer {
                 Action::Token(token_type) => tokens.push(Token {
                     start: base + pos,
                     end: base + pos + end,
-                    token_type: token_type.clone(),
+                    token_type: *token_type,
                 }),
                 Action::UsingSelf(override_stack) => {
                     let stack = if override_stack.is_empty() {
@@ -1487,7 +1570,7 @@ impl Lexer {
                                 GroupAction::Token(token_type) => tokens.push(Token {
                                     start: base + start,
                                     end: base + stop,
-                                    token_type: token_type.clone(),
+                                    token_type: *token_type,
                                 }),
                                 GroupAction::UsingSelf(override_stack) => {
                                     let stack = if override_stack.is_empty() {
@@ -1596,13 +1679,13 @@ impl Lexer {
                     tokens.push(Token {
                         start: base + context.pos,
                         end: base + context.pos + width,
-                        token_type: "Token.Text".to_string(),
+                        token_type: tt("Token.Text"),
                     });
                 } else {
                     tokens.push(Token {
                         start: base + context.pos,
                         end: base + context.pos + width,
-                        token_type: "Token.Error".to_string(),
+                        token_type: tt("Token.Error"),
                     });
                 }
                 context.pos += width;
@@ -1622,7 +1705,7 @@ impl Lexer {
                     tokens.push(Token {
                         start: base + start,
                         end: base + end,
-                        token_type: token_type.clone(),
+                        token_type: *token_type,
                     });
                     context.pos = end;
                 }
@@ -1665,7 +1748,7 @@ impl Lexer {
                                 GroupAction::Token(token_type) => tokens.push(Token {
                                     start: base + group_start,
                                     end: base + group_end,
-                                    token_type: token_type.clone(),
+                                    token_type: *token_type,
                                 }),
                                 GroupAction::Callback(callback) => self.run_callback(
                                     callback,
@@ -1752,11 +1835,11 @@ impl Lexer {
             Callback::RubyHeredoc => {
                 // match: 1 = <<[-~]?, 2 = quote? 3 = name 4 = quote? 5 = rest of line
                 let (start1, end1) = span(1).unwrap_or((match_start, match_start));
-                push_token(tokens, base, start1, end1, "Token.Operator");
+                push_token(tokens, base, start1, end1, tt("Token.Operator"));
                 for (index, token_type) in [
-                    (2, "Token.Literal.String.Heredoc"),
-                    (3, "Token.Literal.String.Delimiter"),
-                    (4, "Token.Literal.String.Heredoc"),
+                    (2, tt("Token.Literal.String.Heredoc")),
+                    (3, tt("Token.Literal.String.Delimiter")),
+                    (4, tt("Token.Literal.String.Heredoc")),
                 ] {
                     if let Some((start, end)) = span(index) {
                         push_token(tokens, base, start, end, token_type);
@@ -1774,7 +1857,7 @@ impl Lexer {
                 if context.heredoc.len() < 100 {
                     self.run_extended(text, base, context, tokens);
                 } else if let Some((start, end)) = span(5) {
-                    push_token(tokens, base, start, end, "Token.Literal.String.Heredoc");
+                    push_token(tokens, base, start, end, tt("Token.Literal.String.Heredoc"));
                 }
                 context.pos = match_end;
                 if outermost {
@@ -1798,7 +1881,7 @@ impl Lexer {
                                         base,
                                         start,
                                         end,
-                                        "Token.Literal.String.Heredoc",
+                                        tt("Token.Literal.String.Heredoc"),
                                     );
                                 }
                                 push_token(
@@ -1806,7 +1889,7 @@ impl Lexer {
                                     base,
                                     position,
                                     line_end,
-                                    "Token.Literal.String.Delimiter",
+                                    tt("Token.Literal.String.Delimiter"),
                                 );
                                 context.pos = line_end;
                                 found = true;
@@ -1818,7 +1901,7 @@ impl Lexer {
                         if !found {
                             let last_end = lines.last().map(|(_, end)| *end);
                             for (start, end) in lines.drain(..) {
-                                push_token(tokens, base, start, end, "Token.Error");
+                                push_token(tokens, base, start, end, tt("Token.Error"));
                             }
                             if let Some(last_end) = last_end {
                                 context.pos = last_end;
@@ -1830,26 +1913,26 @@ impl Lexer {
             }
             Callback::RubyInterpolated { begin, end, state } => {
                 if let Some((start, stop)) = span(1) {
-                    push_token(tokens, base, start, stop, begin);
+                    push_token(tokens, base, start, stop, *begin);
                 }
                 if let Some((start, stop)) = span(3) {
                     let mut nested = ContextState::new(vec![state.clone()], stop - start);
                     self.run_extended(&text[start..stop], base + start, &mut nested, tokens);
                 }
                 if let Some((start, stop)) = span(4) {
-                    push_token(tokens, base, start, stop, end);
+                    push_token(tokens, base, start, stop, *end);
                 }
                 context.pos = match_end;
             }
             Callback::YamlSomething(token_type) => {
                 if !matched.is_empty() {
-                    push_token(tokens, base, match_start, match_end, token_type);
+                    push_token(tokens, base, match_start, match_end, *token_type);
                     context.pos = match_end;
                 }
             }
             Callback::YamlResetIndent(token_type) => {
                 context.yaml = YamlState::new();
-                push_token(tokens, base, match_start, match_end, token_type);
+                push_token(tokens, base, match_start, match_end, *token_type);
                 context.pos = match_end;
             }
             Callback::YamlSaveIndent { token, start } => {
@@ -1878,10 +1961,10 @@ impl Lexer {
                 }
                 let text_end = match_start + value_len as usize;
                 if text_end > match_start {
-                    push_token(tokens, base, match_start, text_end, token);
+                    push_token(tokens, base, match_start, text_end, *token);
                 }
                 if let Some(extra_start) = extra_start {
-                    push_token(tokens, base, extra_start, match_end, "Token.Error");
+                    push_token(tokens, base, extra_start, match_end, tt("Token.Error"));
                 }
                 context.pos = match_end;
             }
@@ -1893,7 +1976,7 @@ impl Lexer {
                 if !implicit {
                     context.yaml.next_indent += matched.chars().count() as i64;
                 }
-                push_token(tokens, base, match_start, match_end, token);
+                push_token(tokens, base, match_start, match_end, *token);
                 context.pos = match_end;
             }
             Callback::YamlSetBlockScalarIndent(token_type) => {
@@ -1908,7 +1991,7 @@ impl Lexer {
                     let current = context.yaml.indent.max(0);
                     context.yaml.block_scalar_indent = Some(current + increment);
                 }
-                push_token(tokens, base, match_start, match_end, token_type);
+                push_token(tokens, base, match_start, match_end, *token_type);
                 context.pos = match_end;
             }
             Callback::YamlBlockScalarEmptyLine {
@@ -1922,7 +2005,7 @@ impl Lexer {
                     .is_none_or(|indent| length <= indent)
                 {
                     if !matched.is_empty() {
-                        push_token(tokens, base, match_start, match_end, indent_token);
+                        push_token(tokens, base, match_start, match_end, *indent_token);
                     }
                 } else {
                     let indent = context.yaml.block_scalar_indent.unwrap_or(0) as usize;
@@ -1931,9 +2014,15 @@ impl Lexer {
                         base,
                         match_start,
                         match_start + indent,
-                        indent_token,
+                        *indent_token,
                     );
-                    push_token(tokens, base, match_start + indent, match_end, content_token);
+                    push_token(
+                        tokens,
+                        base,
+                        match_start + indent,
+                        match_end,
+                        *content_token,
+                    );
                 }
                 context.pos = match_end;
             }
@@ -1955,7 +2044,7 @@ impl Lexer {
                     }
                 }
                 if !matched.is_empty() {
-                    push_token(tokens, base, match_start, match_end, token_type);
+                    push_token(tokens, base, match_start, match_end, *token_type);
                     context.pos = match_end;
                 }
             }
@@ -1966,7 +2055,7 @@ impl Lexer {
                     return;
                 }
                 if !matched.is_empty() {
-                    push_token(tokens, base, match_start, match_end, token_type);
+                    push_token(tokens, base, match_start, match_end, *token_type);
                     context.pos = match_end;
                 }
             }
@@ -1974,11 +2063,17 @@ impl Lexer {
     }
 }
 
-fn push_token(tokens: &mut Vec<Token>, base: usize, start: usize, end: usize, token_type: &str) {
+fn push_token(
+    tokens: &mut Vec<Token>,
+    base: usize,
+    start: usize,
+    end: usize,
+    token_type: TokenType,
+) {
     tokens.push(Token {
         start: base + start,
         end: base + end,
-        token_type: token_type.to_string(),
+        token_type,
     });
 }
 
@@ -2022,7 +2117,7 @@ fn tokenize_json(text: &str) -> Vec<Token> {
             tokens.push(Token {
                 start,
                 end,
-                token_type: token_type.to_string(),
+                token_type: tt(token_type),
             });
         }
     }
@@ -2085,7 +2180,7 @@ fn tokenize_json(text: &str) -> Vec<Token> {
                 tokens.push(Token {
                     start,
                     end: byte,
-                    token_type: "Token.Text.Whitespace".to_string(),
+                    token_type: tt("Token.Text.Whitespace"),
                 });
             }
             in_whitespace = false;
@@ -2096,7 +2191,7 @@ fn tokenize_json(text: &str) -> Vec<Token> {
             tokens.push(Token {
                 start,
                 end: byte,
-                token_type: "Token.Keyword.Constant".to_string(),
+                token_type: tt("Token.Keyword.Constant"),
             });
             in_constant = false;
         } else if in_number {
@@ -2111,11 +2206,10 @@ fn tokenize_json(text: &str) -> Vec<Token> {
                 start,
                 end: byte,
                 token_type: if in_float {
-                    "Token.Literal.Number.Float"
+                    tt("Token.Literal.Number.Float")
                 } else {
-                    "Token.Literal.Number.Integer"
-                }
-                .to_string(),
+                    tt("Token.Literal.Number.Integer")
+                },
             });
             in_number = false;
             in_float = false;
@@ -2126,7 +2220,7 @@ fn tokenize_json(text: &str) -> Vec<Token> {
             tokens.push(Token {
                 start,
                 end: byte,
-                token_type: "Token.Punctuation".to_string(),
+                token_type: tt("Token.Punctuation"),
             });
             in_punctuation = false;
         } else if in_comment_single {
@@ -2139,7 +2233,7 @@ fn tokenize_json(text: &str) -> Vec<Token> {
                 tokens.push(Token {
                     start,
                     end: byte,
-                    token_type: "Token.Comment.Single".to_string(),
+                    token_type: tt("Token.Comment.Single"),
                 });
             }
             in_comment_single = false;
@@ -2155,7 +2249,7 @@ fn tokenize_json(text: &str) -> Vec<Token> {
                         tokens.push(Token {
                             start,
                             end: byte + width,
-                            token_type: "Token.Comment.Multiline".to_string(),
+                            token_type: tt("Token.Comment.Multiline"),
                         });
                     }
                     in_comment_multiline = false;
@@ -2176,7 +2270,7 @@ fn tokenize_json(text: &str) -> Vec<Token> {
             tokens.push(Token {
                 start,
                 end: byte,
-                token_type: "Token.Error".to_string(),
+                token_type: tt("Token.Error"),
             });
         }
 
@@ -2197,11 +2291,10 @@ fn tokenize_json(text: &str) -> Vec<Token> {
                     start: token_start,
                     end: token_end,
                     token_type: if token_type == "Token.Literal.String.Double" {
-                        "Token.Name.Tag"
+                        tt("Token.Name.Tag")
                     } else {
-                        token_type
-                    }
-                    .to_string(),
+                        tt(token_type)
+                    },
                 });
             }
             in_punctuation = true;
@@ -2215,7 +2308,7 @@ fn tokenize_json(text: &str) -> Vec<Token> {
             tokens.push(Token {
                 start: byte,
                 end: byte + width,
-                token_type: "Token.Error".to_string(),
+                token_type: tt("Token.Error"),
             });
         }
     }
@@ -2224,7 +2317,7 @@ fn tokenize_json(text: &str) -> Vec<Token> {
     let tail = |token_type: &'static str| Token {
         start,
         end: text.len(),
-        token_type: token_type.to_string(),
+        token_type: tt(token_type),
     };
     if in_string {
         tokens.push(tail("Token.Error"));
@@ -2292,16 +2385,16 @@ fn split_lines_keepends(text: &str) -> Vec<&str> {
 
 /// Translation of `pygments.lexers.make.MakefileLexer.get_tokens_unprocessed`.
 fn tokenize_makefile(lexer: &Lexer, text: &str) -> Vec<Token> {
-    let mut insertions: Vec<(usize, &'static str, String)> = Vec::new();
+    let mut insertions: Vec<(usize, TokenType, String)> = Vec::new();
     let mut done = String::new();
     let mut backslash = false;
     for line in split_lines_keepends(text) {
         let special = MAKEFILE_SPECIAL.is_match(line).unwrap_or(false);
         if special || backslash {
-            insertions.push((done.len(), "Token.Comment.Preproc", line.to_string()));
+            insertions.push((done.len(), tt("Token.Comment.Preproc"), line.to_string()));
             backslash = line.trim().ends_with('\\');
         } else if MAKEFILE_COMMENT.is_match(line).unwrap_or(false) {
-            insertions.push((done.len(), "Token.Comment", line.to_string()));
+            insertions.push((done.len(), tt("Token.Comment"), line.to_string()));
         } else {
             done.push_str(line);
         }
@@ -2322,13 +2415,13 @@ fn rst_sourcecode(
     captures: &CaptureSpans,
 ) {
     for (index, token_type) in [
-        (1, "Token.Punctuation"),
-        (2, "Token.Text"),
-        (3, "Token.Operator.Word"),
-        (4, "Token.Punctuation"),
-        (5, "Token.Text"),
-        (6, "Token.Keyword"),
-        (7, "Token.Text"),
+        (1, tt("Token.Punctuation")),
+        (2, tt("Token.Text")),
+        (3, tt("Token.Operator.Word")),
+        (4, tt("Token.Punctuation")),
+        (5, tt("Token.Text")),
+        (6, tt("Token.Keyword")),
+        (7, tt("Token.Text")),
     ] {
         if let Some((start, end)) = capture(captures, index)
             && end > start
@@ -2336,7 +2429,7 @@ fn rst_sourcecode(
             tokens.push(Token {
                 start: base + start,
                 end: base + end,
-                token_type: token_type.to_string(),
+                token_type,
             });
         }
     }
@@ -2365,7 +2458,7 @@ fn rst_sourcecode(
     tokens.push(Token {
         start: base + code_start,
         end: base + code_end,
-        token_type: "Token.Literal.String".to_string(),
+        token_type: tt("Token.Literal.String"),
     });
 }
 
@@ -2377,12 +2470,12 @@ fn emit_rst_code(
     code_start: usize,
 ) {
     let mut dedented = String::with_capacity(code.len());
-    let mut insertions: Vec<(usize, &'static str, String)> = Vec::new();
+    let mut insertions: Vec<(usize, TokenType, String)> = Vec::new();
     for line in split_lines_keepends(code) {
         if line.len() > indent_size {
             insertions.push((
                 dedented.len(),
-                "Token.Text",
+                tt("Token.Text"),
                 line[..indent_size].to_string(),
             ));
             dedented.push_str(&line[indent_size..]);
@@ -2399,7 +2492,7 @@ fn emit_rst_code(
 }
 
 /// `pygments.lexer.do_insertions`, with byte offsets.
-fn do_insertions(insertions: Vec<(usize, &'static str, String)>, tokens: Vec<Token>) -> Vec<Token> {
+fn do_insertions(insertions: Vec<(usize, TokenType, String)>, tokens: Vec<Token>) -> Vec<Token> {
     if insertions.is_empty() {
         return tokens;
     }
@@ -2419,7 +2512,7 @@ fn do_insertions(insertions: Vec<(usize, &'static str, String)>, tokens: Vec<Tok
                 out.push(Token {
                     start: realpos,
                     end: realpos + (cut - oldi),
-                    token_type: token.token_type.clone(),
+                    token_type: token.token_type,
                 });
                 realpos += cut - oldi;
             }
@@ -2427,7 +2520,7 @@ fn do_insertions(insertions: Vec<(usize, &'static str, String)>, tokens: Vec<Tok
             out.push(Token {
                 start: realpos,
                 end: realpos + inserted_len,
-                token_type: (*token_type).to_string(),
+                token_type: *token_type,
             });
             realpos += inserted_len;
             oldi = cut.max(oldi);
@@ -2437,7 +2530,7 @@ fn do_insertions(insertions: Vec<(usize, &'static str, String)>, tokens: Vec<Tok
             out.push(Token {
                 start: realpos,
                 end: realpos + (length - oldi),
-                token_type: token.token_type.clone(),
+                token_type: token.token_type,
             });
             realpos += length - oldi;
         }
@@ -2447,7 +2540,7 @@ fn do_insertions(insertions: Vec<(usize, &'static str, String)>, tokens: Vec<Tok
         out.push(Token {
             start: realpos,
             end: realpos + inserted_len,
-            token_type: token_type.to_string(),
+            token_type,
         });
         realpos += inserted_len;
         current = iter.next();

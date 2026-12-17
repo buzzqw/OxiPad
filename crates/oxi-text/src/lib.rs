@@ -135,14 +135,16 @@ impl Transaction {
 
 #[derive(Debug)]
 enum Original {
-    Owned(Vec<u8>),
+    /// Owned text shared with the editor snapshot (`Arc<String>`): opening
+    /// a document does not keep two full copies of the same bytes.
+    Owned(std::sync::Arc<String>),
     Mapped(std::sync::Arc<Mmap>),
 }
 
 impl Original {
     fn as_slice(&self) -> &[u8] {
         match self {
-            Self::Owned(bytes) => bytes,
+            Self::Owned(text) => text.as_bytes(),
             Self::Mapped(map) => map.as_ref(),
         }
     }
@@ -164,6 +166,21 @@ struct Piece {
 /// Default gap between successive [`TextBuffer::apply`] calls within which
 /// consecutive edits may merge into a single undo step (300 ms, as in Zed).
 pub const DEFAULT_UNDO_GROUP_WINDOW: Duration = Duration::from_millis(300);
+
+/// Budget (bytes of edit/inverse text) kept on the undo stack before the
+/// oldest transactions are dropped.  The stack is also limited to 256 steps;
+/// a count cap alone allowed a sequence of large pastes to retain hundreds
+/// of megabytes.
+const DEFAULT_MAX_UNDO_BYTES: usize = 64 * 1024 * 1024;
+
+fn transaction_bytes(transaction: &Transaction) -> usize {
+    transaction
+        .edits
+        .iter()
+        .chain(transaction.inverse.iter())
+        .map(|edit| edit.text.len())
+        .sum()
+}
 
 /// Direction of a run of single-edit deletions that may keep merging.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -253,6 +270,9 @@ pub struct TextBuffer {
     undo: Vec<Transaction>,
     redo: Vec<Transaction>,
     max_undo: usize,
+    max_undo_bytes: usize,
+    /// Bytes of edit/inverse text currently on the undo stack.
+    undo_bytes: usize,
     undo_group_window: Duration,
     last_group: Option<LastGroup>,
     last_edit_at: Option<Instant>,
@@ -273,7 +293,7 @@ pub struct TextBuffer {
 impl Clone for Original {
     fn clone(&self) -> Self {
         match self {
-            Self::Owned(bytes) => Self::Owned(bytes.clone()),
+            Self::Owned(text) => Self::Owned(std::sync::Arc::clone(text)),
             Self::Mapped(map) => Self::Mapped(std::sync::Arc::clone(map)),
         }
     }
@@ -282,13 +302,16 @@ impl Clone for Original {
 impl TextBuffer {
     /// Buffer from owned bytes.  Rejects invalid UTF-8.
     pub fn from_bytes(bytes: impl Into<Vec<u8>>) -> Result<Self, BufferError> {
-        let original = bytes.into();
-        if std::str::from_utf8(&original).is_err() {
-            return Err(BufferError::InvalidUtf8);
-        }
-        let len = original.len() as u64;
-        Ok(Self {
-            original: Original::Owned(original),
+        let bytes = bytes.into();
+        let text = String::from_utf8(bytes).map_err(|_| BufferError::InvalidUtf8)?;
+        Ok(Self::from_string(text))
+    }
+
+    /// Buffer from an owned UTF-8 string, without copying it.
+    pub fn from_string(text: String) -> Self {
+        let len = text.len() as u64;
+        Self {
+            original: Original::Owned(std::sync::Arc::new(text)),
             edit_bytes: Vec::new(),
             pieces: vec![Piece {
                 source: Source::Original,
@@ -301,13 +324,26 @@ impl TextBuffer {
             undo: Vec::new(),
             redo: Vec::new(),
             max_undo: 256,
+            max_undo_bytes: DEFAULT_MAX_UNDO_BYTES,
+            undo_bytes: 0,
             undo_group_window: DEFAULT_UNDO_GROUP_WINDOW,
             last_group: None,
             last_edit_at: None,
             delete_pending: String::new(),
             compact_check_at: 0,
             now_override: None,
-        })
+        }
+    }
+
+    /// Buffer from a small file read into an owned shared string (same
+    /// BOM handling and UTF-8 validation as [`Self::from_path`]).
+    pub fn from_path_owned(path: impl AsRef<Path>) -> Result<Self, BufferError> {
+        let bytes = std::fs::read(path)?;
+        let mut text = String::from_utf8(bytes).map_err(|_| BufferError::InvalidUtf8)?;
+        if text.starts_with('\u{feff}') {
+            text.drain(..'\u{feff}'.len_utf8());
+        }
+        Ok(Self::from_string(text))
     }
 
     /// Buffer from a file: mmap, no copy.
@@ -356,6 +392,8 @@ impl TextBuffer {
             undo: Vec::new(),
             redo: Vec::new(),
             max_undo: 256,
+            max_undo_bytes: DEFAULT_MAX_UNDO_BYTES,
+            undo_bytes: 0,
             undo_group_window: DEFAULT_UNDO_GROUP_WINDOW,
             last_group: None,
             last_edit_at: None,
@@ -510,6 +548,13 @@ impl TextBuffer {
                 }
             }
             GroupKind::DeleteFresh => unreachable!("fresh deletions resolve to a direction"),
+        }
+    }
+
+    fn trim_undo_bytes(&mut self) {
+        while self.undo.len() > 1 && self.undo_bytes > self.max_undo_bytes {
+            let dropped = self.undo.remove(0);
+            self.undo_bytes = self.undo_bytes.saturating_sub(transaction_bytes(&dropped));
         }
     }
 
@@ -683,6 +728,24 @@ impl TextBuffer {
         self.line_starts.as_deref().unwrap_or(&[0])
     }
 
+    /// The shared owned text when the buffer is still the untouched
+    /// original string: lets the editor snapshot share it instead of
+    /// copying the whole document.
+    pub fn shared_text(&self) -> Option<std::sync::Arc<String>> {
+        let piece = self.pieces.first()?;
+        if self.pieces.len() != 1
+            || piece.source != Source::Original
+            || piece.start != 0
+            || piece.len != self.byte_len
+        {
+            return None;
+        }
+        match &self.original {
+            Original::Owned(text) => Some(std::sync::Arc::clone(text)),
+            Original::Mapped(_) => None,
+        }
+    }
+
     /// The shared mapping when the buffer is exactly one original piece
     /// over a file mapping — lets callers borrow the mapped text
     /// instead of copying the whole buffer.
@@ -814,6 +877,8 @@ impl TextBuffer {
         self.redo.clear();
         let result = if let Some(kind) = merge_kind {
             self.last_group = Some(self.merge_into_top(kind, &transaction));
+            self.undo_bytes += transaction_bytes(&transaction);
+            self.trim_undo_bytes();
             if want_transaction {
                 self.flush_delete_pending();
                 Some(
@@ -832,10 +897,13 @@ impl TextBuffer {
                 None
             };
             self.last_group = classify_group(&transaction);
+            self.undo_bytes += transaction_bytes(&transaction);
             self.undo.push(transaction);
             if self.undo.len() > self.max_undo {
-                self.undo.remove(0);
+                let dropped = self.undo.remove(0);
+                self.undo_bytes = self.undo_bytes.saturating_sub(transaction_bytes(&dropped));
             }
+            self.trim_undo_bytes();
             returned
         };
         self.last_edit_at = Some(now);
@@ -1083,6 +1151,9 @@ impl TextBuffer {
         let Some(transaction) = self.undo.pop() else {
             return false;
         };
+        self.undo_bytes = self
+            .undo_bytes
+            .saturating_sub(transaction_bytes(&transaction));
         if self.apply_raw(&transaction.inverse).is_ok() {
             self.redo.push(transaction);
             true
@@ -1097,6 +1168,7 @@ impl TextBuffer {
             return false;
         };
         if self.apply_raw(&transaction.edits).is_ok() {
+            self.undo_bytes += transaction_bytes(&transaction);
             self.undo.push(transaction);
             true
         } else {
