@@ -8076,13 +8076,35 @@ fn table_separator(text: &str) -> bool {
             .all(|ch| matches!(ch, '|' | '-' | ':' | ' ' | '\t'))
 }
 
+/// Punteggio di una voce per la ricerca: match esatto, prefisso,
+/// inizio di parola e sottostringa, con un bonus per titoli e grassetti
+/// così i risultati pertinenti precedono le righe di tabella casuali.
+fn help_match_score(label: &str, needle: &str, bonus: i32) -> Option<i32> {
+    let lower = label.to_lowercase();
+    let base = if lower == needle {
+        120
+    } else if lower.starts_with(needle) {
+        90
+    } else if lower
+        .split(|ch: char| !ch.is_alphanumeric())
+        .any(|word| !word.is_empty() && word.starts_with(needle))
+    {
+        70
+    } else if lower.contains(needle) {
+        40
+    } else {
+        return None;
+    };
+    Some(base + bonus)
+}
+
 /// Indice del manuale: titoli di sezione, testo in grassetto e prima
 /// colonna delle tabelle (le voci di menu dell'Appendice A e delle
-/// tabelle funzionali), per una ricerca non vuota.
+/// tabelle funzionali), ordinato per pertinenza.
 fn help_index(query: &str) -> Vec<HelpEntry> {
     let needle = query.trim().to_lowercase().replace('`', "");
     let lines: Vec<&str> = MANUAL_TEXT.lines().collect();
-    let mut entries = Vec::new();
+    let mut scored: Vec<(i32, HelpEntry)> = Vec::new();
     let mut section = String::new();
     let mut seen_bold: HashSet<String> = HashSet::new();
     let mut seen_rows: HashSet<String> = HashSet::new();
@@ -8096,11 +8118,19 @@ fn help_index(query: &str) -> Vec<HelpEntry> {
                 continue;
             }
             section = title.to_string();
-            if needle.is_empty() || title.to_lowercase().contains(&needle) {
-                entries.push(HelpEntry {
-                    label: format!("{}{}", "  ".repeat(hashes - 1), title),
-                    line,
-                });
+            let score = if needle.is_empty() {
+                Some(0)
+            } else {
+                help_match_score(title, &needle, 20)
+            };
+            if let Some(score) = score {
+                scored.push((
+                    score,
+                    HelpEntry {
+                        label: format!("{}{}", "  ".repeat(hashes - 1), title),
+                        line,
+                    },
+                ));
             }
             continue;
         }
@@ -8117,15 +8147,18 @@ fn help_index(query: &str) -> Vec<HelpEntry> {
                 continue;
             }
             let key = bold.to_lowercase();
-            if !seen_bold.insert(key.clone()) || !key.contains(&needle) {
+            if !seen_bold.insert(key) {
                 continue;
             }
+            let Some(score) = help_match_score(bold, &needle, 10) else {
+                continue;
+            };
             let label = if section.is_empty() {
                 bold.to_string()
             } else {
                 format!("{bold}  —  {section}")
             };
-            entries.push(HelpEntry { label, line });
+            scored.push((score, HelpEntry { label, line }));
         }
         let Some(cell) = table_first_cell(text) else {
             continue;
@@ -8139,18 +8172,41 @@ fn help_index(query: &str) -> Vec<HelpEntry> {
         let plain = cell.replace("**", "").replace('`', "");
         let plain = plain.trim().trim_start_matches("Rust extra: ");
         let key = plain.to_lowercase();
-        if plain.len() < 2 || !key.contains(&needle) || !seen_rows.insert(key) {
+        if plain.len() < 2 || !plain.chars().any(char::is_alphabetic) || !seen_rows.insert(key) {
             continue;
         }
+        let Some(score) = help_match_score(plain, &needle, 0) else {
+            continue;
+        };
         let label = if section.is_empty() {
             plain.to_string()
         } else {
             format!("{plain}  —  {section}")
         };
-        entries.push(HelpEntry { label, line });
+        scored.push((score, HelpEntry { label, line }));
     }
-    entries.truncate(60);
-    entries
+    scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.line.cmp(&b.1.line)));
+    scored
+        .into_iter()
+        .map(|(_, entry)| entry)
+        .take(60)
+        .collect()
+}
+
+/// Normalizza la parola cercata con F1: senza punteggiatura ai bordi
+/// (backtick, virgolette, barra inversa, `$`…) e senza frase: vale il
+/// primo token. Con la sola parola sotto il cursore scarta numeri e
+/// singole lettere, che riempirebbero l'elenco di voci casuali.
+fn clean_help_query(raw: &str, selection: bool) -> String {
+    let token = raw.split_whitespace().next().unwrap_or("");
+    let cleaned = token.trim_matches(|ch: char| !ch.is_alphanumeric() && !matches!(ch, '_' | '-'));
+    if cleaned.is_empty() {
+        return String::new();
+    }
+    if !selection && cleaned.chars().filter(|ch| ch.is_alphabetic()).count() < 2 {
+        return String::new();
+    }
+    cleaned.to_string()
 }
 
 /// Parola da cercare con F1: selezione, altrimenti parola sotto il cursore.
@@ -8158,13 +8214,9 @@ fn help_query_from_cursor(state: &State) -> String {
     let Some(editor) = state.active_editor() else {
         return String::new();
     };
-    let selected = editor.selected_text().trim();
-    if !selected.is_empty() {
-        return selected
-            .split_whitespace()
-            .next()
-            .unwrap_or_default()
-            .to_string();
+    let selected = editor.selected_text();
+    if !selected.trim().is_empty() {
+        return clean_help_query(selected, true);
     }
     let (line, column) = editor.cursor_position();
     let text = editor.line_text(line);
@@ -8178,11 +8230,8 @@ fn help_query_from_cursor(state: &State) -> String {
     while end < chars.len() && is_word(chars[end]) {
         end += 1;
     }
-    chars[start..end]
-        .iter()
-        .collect::<String>()
-        .trim()
-        .to_string()
+    let word: String = chars[start..end].iter().collect();
+    clean_help_query(&word, false)
 }
 
 /// Query di ricerca nel manuale per un'etichetta di menu: inglese (la
@@ -9720,6 +9769,70 @@ mod tests {
             "manuale non aperto"
         );
         assert!(text(&state).contains("OxiPad"));
+    }
+
+    #[test]
+    fn context_help_skips_noise_tokens_and_ranks_matches() {
+        use crate::menu_audit::{Doc, Env, fresh, select, set_text};
+        let env = Env::new("context-help-noise");
+        let (mut state, _) = fresh(&env, 1, Doc::Tex);
+        set_text(&mut state, "a 1 x2 export\n");
+        for offset in [0, 2, 4] {
+            select(&mut state, offset, offset);
+            assert_eq!(
+                help_query_from_cursor(&state),
+                "",
+                "token rumoroso a offset {offset}"
+            );
+        }
+        select(&mut state, 7, 7);
+        assert_eq!(help_query_from_cursor(&state), "export");
+        // La voce esatta (grassetto o titolo) precede le righe che la
+        // contengono solo come sottostringa.
+        let save = help_index("save");
+        assert!(
+            save.first()
+                .is_some_and(|entry| entry.label.to_lowercase().starts_with("save")),
+            "prima voce per save: {:?}",
+            save.first().map(|entry| &entry.label)
+        );
+        // Le righe di tabella senza lettere (solo simboli/segni) restano fuori.
+        let ctrl0 = help_index("Ctrl+0");
+        assert!(!ctrl0.is_empty());
+        assert!(
+            ctrl0
+                .iter()
+                .all(|entry| entry.label.to_lowercase().contains("ctrl+0"))
+        );
+    }
+
+    #[test]
+    fn context_help_enter_opens_the_first_entry() {
+        use crate::menu_audit::{Doc, Env, fresh, select, set_text};
+        let env = Env::new("context-help-enter");
+        let (mut state, _) = fresh(&env, 1, Doc::Tex);
+        set_text(&mut state, "export the document\n");
+        select(&mut state, 0, 0);
+        let _ = update(&mut state, Msg::HelpOpen);
+        assert!(state.help.is_some());
+        let key = keyboard::Key::Named(Named::Enter);
+        let event = keyboard::Event::KeyPressed {
+            key: key.clone(),
+            modified_key: key,
+            physical_key: keyboard::key::Physical::Unidentified(
+                keyboard::key::NativeCode::Unidentified,
+            ),
+            location: keyboard::Location::Standard,
+            modifiers: keyboard::Modifiers::empty(),
+            text: Some("\r".into()),
+            repeat: false,
+        };
+        let _ = update(&mut state, Msg::Key(event));
+        assert!(state.help.is_none(), "Invio deve chiudere il dialogo");
+        assert!(
+            active_path(&state).is_some_and(|path| path.ends_with("MANUAL_EN.md")),
+            "Invio non ha aperto il manuale"
+        );
     }
 
     #[test]

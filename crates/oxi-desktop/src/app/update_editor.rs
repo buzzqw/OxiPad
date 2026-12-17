@@ -757,7 +757,10 @@ pub(crate) fn update_editor(state: &mut State, msg: Msg) -> Task<Msg> {
                 if matches!(key, keyboard::Key::Named(Named::Enter)) {
                     match state.top_modal() {
                         Some(Modal::Recovery) => return update(state, Msg::RecoveryAccept),
-                        Some(top @ (Modal::Info | Modal::Help)) => return state.close_modal(top),
+                        Some(Modal::Info) => return state.close_modal(Modal::Info),
+                        // Nel dialogo F1 Invio apre la prima voce; solo Esc
+                        // (o la X) lo chiude senza aprire il manuale.
+                        Some(Modal::Help) => return update(state, Msg::HelpPick(0)),
                         // Il prompt di aggiornamento non ha campo: Invio
                         // vale come il pulsante «Aggiorna».
                         Some(Modal::Prompt)

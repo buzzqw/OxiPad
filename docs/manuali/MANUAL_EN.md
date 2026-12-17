@@ -86,7 +86,7 @@ A directory argument opens as the file-browser root rather than a tab. A plain `
 
 The interface consists of:
 
-- **Menubar**: File / Edit / Text / Lines / Search / View / Document / Tools / Build&Run / Plugins / Window, plus a conditional **LaTeX** menu (LaTeX documents only) or **Markdown** menu (Markdown documents only), and Help. The **Help → Manual** entry opens this manual in the editor as a normal tab; **F1** (Context Help) opens context-sensitive help for the word under the cursor, or for the hovered entry when a menu or toolbar popup is open. The Help menu also holds **Context Help** (`F1`), **About OxiPad…**, **Check for Updates…**, **Support the Project (PayPal)…**, **Keyboard Shortcuts** and **Command Palette…**. Every leaf is listed in [Appendix A](#27-complete-menu-index-appendix-a).
+- **Menubar**: File / Edit / Text / Lines / Search / View / Document / Tools / Build&Run / Plugins / Window, plus a conditional **LaTeX** menu (LaTeX documents only) or **Markdown** menu (Markdown documents only), and Help. The **Help → Manual** entry opens this manual in the editor as a normal tab; **F1** (Context Help) opens context-sensitive help for the word under the cursor, or for the hovered entry when a menu or toolbar popup is open. Single letters and numbers under the cursor are ignored (the full section index is shown instead), and exact or word-start matches are listed before substring matches. In the help dialog, typing filters the index and `Enter` opens the first match; `Esc` or the close button dismisses it. The Help menu also holds **Context Help** (`F1`), **About OxiPad…**, **Check for Updates…**, **Support the Project (PayPal)…**, **Keyboard Shortcuts** and **Command Palette…**. Every leaf is listed in [Appendix A](#27-complete-menu-index-appendix-a).
 - **Toolbar**: common actions with icons (Lucide icons are bundled under `assets/icons/lucide/`; the toolbar content is customizable via **View → Customize Toolbar…**, persisted in the `toolbar/items` key)
 - **Tab bar**: one tab per open file; modified files show `*` in the title; `Ctrl+Tab` shows the MRU popup
 - **Editor**: main text area with syntax highlighting, line numbers, fold margin, symbol margin (bookmarks), optional breadcrumbs bar, optional minimap strip drawn on the editor canvas (it is **not** a dock panel)
@@ -1676,7 +1676,7 @@ Note: `Ctrl+Alt+T` is **Text → Convert to Table → Markdown**, not the termin
 | `Alt+Shift+F` | Text: Format Document (internal) |
 | `Ctrl+Alt+Shift+F` | LSP: Format Document |
 | `Ctrl+Alt+A` | Open/close AI Assistant panel |
-| `F1` | Context help (opens manual at the word under the cursor, or the hovered menu entry) |
+| `F1` | Context help (searches the manual for the word under the cursor or the hovered menu entry; Enter opens the first match in the help dialog) |
 
 ---
 
