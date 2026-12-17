@@ -58,6 +58,7 @@ mod clip_history;
 mod column_dialog;
 mod compare_view;
 mod completion;
+mod completion_code;
 mod completion_data;
 mod completion_match;
 mod context_menu;
@@ -1139,6 +1140,7 @@ enum Msg {
     LspDone(Result<Vec<LspDiagnostic>, String>),
     LspCompletionDone(Result<Vec<CompletionItem>, String>),
     LspHoverDone(Result<Option<String>, String>),
+    LspSignatureDone(Result<Option<oxi_lsp::SignatureHelp>, String>),
     LspDefinitionDone(Result<Vec<oxi_lsp::LspLocation>, String>),
     /// Apre una location LSP scelta dal popup (definizione/riferimenti).
     OpenLocation(PathBuf, u64, u64),
@@ -1638,7 +1640,10 @@ struct EditorContextMenu;
 struct PreparedBuild {
     profile: BuildProfile,
     profile_name: String,
+    /// Cartella del file (o della radice LaTeX): base di `${DIR}` e aux.
     dir: PathBuf,
+    /// Cartella di lavoro del processo: radice del progetto per il codice.
+    work_dir: PathBuf,
     base: PathBuf,
     plan: LaunchCommand,
     /// Passi di pipeline già espansi `(comando, stop_on_error)`; vuota
@@ -2101,6 +2106,9 @@ struct State {
     /// Ultima modifica vista dei file di progetto (compila al cambio file).
     project_watch: HashMap<PathBuf, Option<std::time::SystemTime>>,
     lsp_running: bool,
+    /// La diagnostica LSP in corso viene da un salvataggio: niente pannello
+    /// o toast automatici, solo l'aggiornamento dell'elenco errori.
+    lsp_quiet_diagnostics: bool,
     lsp_completions: Vec<CompletionItem>,
     completion_open: bool,
     /// Voci del popup locale (motore `completion.rs`); vuote se il popup
@@ -2492,6 +2500,50 @@ fn active_profile_name(state: &State) -> Option<String> {
     name
 }
 
+/// Cartella di progetto per un file: risale fino al primo manifest noto
+/// (`Cargo.toml`, `go.mod`, `package.json`, `tsconfig.json`,
+/// `CMakeLists.txt`, `Makefile`, `pyproject.toml`, `.git`); altrimenti la
+/// cartella del file.
+fn project_directory(path: &Path) -> PathBuf {
+    const MARKERS: &[&str] = &[
+        "Cargo.toml",
+        "go.mod",
+        "package.json",
+        "tsconfig.json",
+        "CMakeLists.txt",
+        "Makefile",
+        "pyproject.toml",
+        ".git",
+    ];
+    let start = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    for ancestor in start.ancestors() {
+        if MARKERS.iter().any(|marker| ancestor.join(marker).exists()) {
+            return ancestor.to_path_buf();
+        }
+    }
+    start.to_path_buf()
+}
+
+/// Directory di lavoro della build: per LaTeX la cartella della radice,
+/// per il codice la radice del progetto (manifest, `tsc`, `npm`, `cargo`
+/// vanno cercati lì), mentre `${DIR}` resta la cartella del file.
+fn build_working_dir(path: &Path, latex: bool, root: &Path) -> PathBuf {
+    if latex {
+        root.parent().map_or_else(
+            || {
+                path.parent()
+                    .map_or_else(|| PathBuf::from("."), Path::to_path_buf)
+            },
+            Path::to_path_buf,
+        )
+    } else {
+        project_directory(path)
+    }
+}
+
 /// Comandi, environment e directory di una build già pronta.
 fn prepare_build(state: &State, path: &Path, action: BuildAction) -> Result<PreparedBuild, String> {
     let text = document_text(state, path);
@@ -2514,6 +2566,7 @@ fn prepare_build(state: &State, path: &Path, action: BuildAction) -> Result<Prep
     let Some(dir) = root.parent().map(Path::to_path_buf) else {
         return Err("Il file non ha una cartella".to_string());
     };
+    let work_dir = build_working_dir(path, latex, &root);
     let (line, column) = state.active_editor().map_or((1, 1), |editor| {
         let (line, column) = editor.source_position();
         (line as usize, column as usize)
@@ -2686,6 +2739,7 @@ fn prepare_build(state: &State, path: &Path, action: BuildAction) -> Result<Prep
         profile,
         profile_name,
         dir,
+        work_dir,
         base: aux_base,
         plan,
         pipeline,
@@ -4995,7 +5049,7 @@ fn open_containing_folder(path: &Path) -> String {
 /// stessa forma usata dal chooser «Attività di progetto».
 fn collect_project_tasks(state: &State) -> Vec<(String, String)> {
     let dir = active_path(state)
-        .and_then(|path| path.parent().map(Path::to_path_buf))
+        .map(|path| project_directory(&path))
         .unwrap_or_else(|| state.file_browser_root.clone());
     let ctx = task_context_for(state, &dir);
     let templates = oxi_build::zed_tasks::load_tasks(&[dir.clone(), paths::config_dir()]);
@@ -8439,6 +8493,8 @@ fn completion_language_key(mode: HighlightMode) -> &'static str {
             "c" => "c",
             "cpp" | "c++" | "cxx" => "c++",
             "java" | "csharp" | "cs" => "cpp",
+            "go" => "go",
+            "rust" => "rust",
             "yaml" | "yml" => "yaml",
             "json" => "json",
             _ => "",
@@ -9067,6 +9123,24 @@ fn replace_all(state: &mut State) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn project_directory_finds_manifest_ancestors() {
+        let root = std::env::temp_dir().join(format!("oxipad-project-dir-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let deep = root.join("src").join("deep");
+        fs::create_dir_all(&deep).unwrap();
+        fs::write(root.join("Cargo.toml"), "[package]\nname = \"x\"\n").unwrap();
+        let file = deep.join("main.rs");
+        fs::write(&file, "fn main() {}").unwrap();
+        assert_eq!(project_directory(&file), root);
+        // La directory di lavoro delle build di codice è la radice trovata,
+        // mentre per LaTeX resta la cartella della radice del documento.
+        assert_eq!(build_working_dir(&file, false, &file), root);
+        let tex = deep.join("doc.tex");
+        assert_eq!(build_working_dir(&file, true, &tex), deep);
+        let _ = fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn terminal_line_link_parses_file_references() {

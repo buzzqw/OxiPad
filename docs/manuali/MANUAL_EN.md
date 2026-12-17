@@ -712,7 +712,7 @@ Holding the cursor still for half a second over certain elements, OxiPad shows a
 - **Read only**: blocks edits
 - **Write BOM**: adds Byte Order Mark for UTF-8/UTF-16
 - **Word wrap** (`Alt+Z`): wraps text on screen without modifying the file
-- **Spell Check (`F4`)** and **Spelling Review…** (`Shift+F4`): activates red wavy underlines for misspelled words, rechecked automatically in the background shortly after edits or tab switches (including in untitled documents), or walks through them one by one. Right-clicking a highlighted word shows up to 8 correction suggestions, "Add to dictionary", and "Ignore all". Ignores all-caps acronyms and words shorter than 3 characters.
+- **Spell Check (`F4`)** and **Spelling Review…** (`Shift+F4`): activates red wavy underlines for misspelled words, rechecked automatically in the background shortly after edits or tab switches (including in untitled documents), or walks through them one by one. Right-clicking a highlighted word shows up to 8 correction suggestions, "Add to dictionary", and "Ignore all". Ignores all-caps acronyms and words shorter than 3 characters. Code documents (C/C++, Go, Rust, TypeScript, JavaScript, Python, …) are skipped so identifiers are never underlined as spelling errors; the check applies to prose (LaTeX, Markdown, plain text, Typst and reStructuredText).
 - **Dictionary Language**: Document submenu that selects the spell checker language independently of the interface language. Only dictionaries actually installed are listed (Hunspell `.aff`/`.dic` files in the `hunspell` folder of the data directory are scanned); with none installed, the historical six codes (it/en/de/fr/es/pl) are offered as fallback. The choice is saved (`spellcheck/language`, `spellcheck/user_words`).
 - **Spell engine**: if Hunspell with the language dictionary is installed, OxiPad uses it automatically and recognises inflected forms too; otherwise it falls back to its built-in word list. In LaTeX documents, commands, environments, options, paths and math blocks are ignored.
 - **Smart typography**: automatically converts "raw" characters to their proper typographic equivalents: `"..."` → `"..."`, `'...'` → `'...'`, `--` → `—`, `...` → `…`. Does not activate inside code blocks. Toggle from **Document → Smart typography** or from **Preferences → Editor → Writing**.
@@ -776,7 +776,7 @@ Runs the command associated with the current file type and shows output in the "
 
 #### Build Profiles and Variables
 
-Build profiles are configured from **Build → Build Profiles** (`F8`). 11 built-in profiles are provided (Python, Python uv, C/C++, three LaTeX profiles, Rust, Go, Bash, JavaScript, Make) and you can create unlimited custom profiles. Project-specific profiles are loaded from `.notepadpq-build.json` in the project directory. Each profile associates a file extension with one or more commands (Compile, Run, Build).
+Build profiles are configured from **Build → Build Profiles** (`F8`). 16 built-in profiles are provided (Python, Python uv, C (gcc), C++ (g++), LaTeX pdflatex/xelatex/lualatex/tectonic/arara, Make, Bash, JavaScript (node), TypeScript (tsx), TypeScript (tsc), Rust (cargo), Go) and you can create unlimited custom profiles. Project-specific profiles are loaded from `.notepadpq-build.json` in the project directory. Each profile associates a file extension with one or more commands (Compile, Run, Build). Code builds run from the detected project root (nearest ancestor with `Cargo.toml`, `go.mod`, `package.json`, `tsconfig.json`, `CMakeLists.txt`, `Makefile`, `pyproject.toml` or `.git`), while `${DIR}` remains the directory of the file. Compiler diagnostics with `file:line:column` (C/C++, Go, Rust, TypeScript, JavaScript, Make) capture the column too, so clicking an error jumps to the exact position.
 
 The following variables are available in commands, accepted in both `${VAR}` and `$(VAR)` form:
 
@@ -1111,7 +1111,7 @@ Panel with the list of functions, classes, and methods in the current file. Upda
 - **Double-click**: jumps directly to the line in the file
 - **Context menu**: go to line, copy function name
 
-Languages with dedicated parser: Python, JavaScript/TypeScript, C/C++, Java, Bash, SQL, LaTeX, Markdown.
+Languages with dedicated parser: Python, JavaScript/TypeScript, C/C++, Go, Rust, Java, C#, Kotlin, Swift, PHP, Ruby, Lua, R, Perl, Bash, SQL, YAML, LaTeX, Markdown. Rust and TypeScript presets include traits/impl blocks, generics, interfaces, namespaces, arrow functions and nested methods.
 
 ### Include List
 The **Include List** panel lists images, included files, and BibTeX references from LaTeX/Markdown documents, highlighting missing or unused items. Image tooltips show a thumbnail on hover, including files found in the reference folder but not yet included. The context menu can jump to the source line, open the file, or insert the reference.
@@ -1125,7 +1125,7 @@ The Build tab of the bottom panel. The terminal is a separate bottom tab (sectio
 **Tab "Errors"**: sortable error list with columns: File, Line, Message, Source. When "Unified Errors" is enabled (Build menu), LSP diagnostics are merged together with build errors.
 
 **Tab "⚡ Tasks"**: quick task runner for arbitrary commands:
-- **Auto-discovery** from 7+ project tools: `Makefile`, `package.json` (npm scripts), `pyproject.toml`, `Cargo.toml`, `CMakeLists.txt`, `Gradle` (`build.gradle`), `Docker Compose`/`Dockerfile`, `justfile`
+- **Auto-discovery** from project manifests in the detected project root: `Makefile`, `package.json` (npm scripts), `pyproject.toml` (taskipy), `Cargo.toml` (build/run/test/check/fmt/clippy/clean), `go.mod` (build/run/test/vet/gofmt), `tsconfig.json` (`tsc --noEmit`/`--watch`), `CMakeLists.txt`, `Docker Compose`/`Dockerfile`, `justfile`
 - Double-click on a discovered task to run it
 - Text field for manual commands (e.g. `pytest`, `cargo test`, `make lint`)
 - **PTY toggle** for interactive programs with inline input field
@@ -1258,7 +1258,7 @@ Active theme name with **Choose theme…**, **Import…**, **Export…** (JSON) 
 Default encoding (UTF-8, UTF-8-BOM, Latin-1, CP1252, GB2312, UTF-16), default line ending (LF/CRLF/CR); toggles: Backup on save (`.bak`), Trim trailing spaces on save, Add newline at end of file, Autosave on focus loss, Reload files changed on disk (`file/autoreload_on_change`), Load session documents only on activation (`file/defer_session_tabs`), defer threshold MB (0 = never), maximum recent files (`file/recent_max`), Crash recovery every 30 s (`file/crash_recovery`), Periodic autobackup, Autosave into the backup folder (`file/autosave_to_backup`), autobackup interval minutes and folder (empty = next to the file); under “Session”: Restore session, Restore unsaved buffers.
 
 ### Autocomplete tab
-Enable autocomplete (`autocomplete/enabled`); source toggles Words from all tabs (`cross_tab`), Snippets, API dictionaries, LSP (`autocomplete/lsp`, off by default); activate after N characters (`autocomplete/threshold`, default 2); CWL directories for LaTeX completion (`latex/cwl_directories`, separated by `;` or `:`). Note: `Ctrl+Space` always requests LSP completion when a server exists, even with `autocomplete/lsp` off; when it is on, LSP items are also requested as you type.
+Enable autocomplete (`autocomplete/enabled`); source toggles Words from all tabs (`cross_tab`), Snippets, API dictionaries, LSP (`autocomplete/lsp`, off by default); activate after N characters (`autocomplete/threshold`, default 2); CWL directories for LaTeX completion (`latex/cwl_directories`, separated by `;` or `:`). Note: `Ctrl+Space` always requests LSP completion when a server exists, even with `autocomplete/lsp` off; when it is on, LSP items are also requested as you type and signature help appears on `(`/`,`. The built-in engine ships snippets and API dictionaries for C/C++, Go, Rust, TypeScript, JavaScript, Python, Bash, HTML, CSS, SQL, Java, C#, JSON, YAML and LaTeX; code snippets use VSCode-style tab stops (`$1`, `${1:default}`).
 
 ### Preview tab
 Preview delay ms (`preview/delay_ms`, default 500); Cursor ↔ preview sync (`preview/sync_cursor`); Click in PDF → source (reverse SyncTeX, `preview/sync_reverse`); Mermaid rendering (`preview/mermaid`); Use Poppler (`pdftoppm`) for PDF preview (`preview/renderer` = `pdftoppm` vs internal `hayro`); External PDF viewer command (`preview/external_viewer_command`, e.g. `zathura {PDF}`, empty = system default).
@@ -1658,7 +1658,7 @@ Note: `Ctrl+Alt+T` is **Text → Convert to Table → Markdown**, not the termin
 
 ## 20. LSP: Language Server Protocol
 
-OxiPad uses an installed LSP server for the languages below. Interactive requests share a persistent server session per workspace (root detected from `Cargo.toml`, `package.json`, `tsconfig.json`, `pyproject.toml`, `go.mod`, `CMakeLists.txt`, `compile_commands.json` or `.git`); diagnostics start a separate one-shot session.
+OxiPad uses an installed LSP server for the languages below. Interactive requests and diagnostics share a persistent server session per workspace (root detected from `Cargo.toml`, `package.json`, `tsconfig.json`, `pyproject.toml`, `go.mod`, `CMakeLists.txt`, `compile_commands.json` or `.git`). Diagnostics can be requested on demand and also run automatically after saving a file when **Autocomplete → LSP** is enabled.
 
 ### Supported Servers
 
@@ -1675,16 +1675,17 @@ OxiPad uses an installed LSP server for the languages below. Interactive request
 
 | Feature | How to use |
 |---|---|
-| **Diagnostics** (errors/warnings) | **Build&Run → Show Diagnostics** (on demand, not live while typing); the "⚡ Diagnostics" tab in the bottom panel lists the result |
+| **Diagnostics** (errors/warnings) | **Build&Run → Show Diagnostics** on demand, and automatically after each save when **Autocomplete → LSP** is enabled; the "⚡ Diagnostics" tab in the bottom panel lists the result and open documents show red/yellow underlines |
 | **Hover** (documentation) | **Build&Run → LSP Hover Info** (menu action; no automatic hover) |
 | **Go to definition** | `Ctrl+F12` or Build&Run → Go to Definition |
 | **Show references** | `Shift+F12` |
 | **Rename symbol** | `Shift+F6` → enter new name |
 | **Format document (LSP)** | `Ctrl+Alt+Shift+F` (Build menu) — distinct from internal **Text → Format Document** (`Alt+Shift+F`) and external format (`Ctrl+Alt+Shift+D`) |
 | **Code actions** | `Ctrl+.` — actions with text edits are applied; actions that only carry a server command are not executed |
-| **Completion on demand** | `Ctrl+Space` always requests LSP completion when a server exists; with **Autocomplete → LSP** enabled, LSP items are also requested while typing |
+| **Completion on demand** | `Ctrl+Space` always requests LSP completion when a server exists; with **Autocomplete → LSP** enabled, LSP items are also requested while typing and shown before local words in code files. Snippet completions (`insertTextFormat = 2`) are expanded with tab stops, and `additionalTextEdits` (auto-import and similar edits) are applied together with the insertion |
+| **Signature help** (parameter hints) | Automatic while typing `(` or `,` in code files with **Autocomplete → LSP** enabled: the status bar shows the signature, the active parameter and the first documentation line |
 
-Current LSP limits: no signature help (parameter hints), no auto-import from completion (`additionalTextEdits` are ignored), no type definition/implementation, no call hierarchy, no inlay hints or semantic highlighting, no document symbols from the server (the Function List uses built-in regex presets), and `workspace/symbol` results are capped at 200.
+Current LSP limits: no type definition/implementation, no call hierarchy, no inlay hints or semantic highlighting, no document symbols from the server (the Function List uses built-in regex presets), and `workspace/symbol` results are capped at 200.
 
 ---
 
@@ -3001,7 +3002,7 @@ Highlights:
 - **Catalog:** no signed catalog is published in `catalog/` yet (only an unsigned, empty placeholder `index.json`); the default URL is reachable because the repository is public, but catalog installs still require a signed index and a build with the official signing key.
 - **Huge files (≥ 64 MB, piece mode):** no syntax colours, folding or local completion; a match longer than 64 KB across two search windows can be missed; no save-format/local-history snapshot; non-UTF-8/BOM huge files, Replace All and a few rare commands (Vim registers, sorting) still build one full copy; crash recovery does not cover piece-mode documents.
 - **Panels:** floating (in-window) and detached (OS window) panels are implemented (section 11). Markdown books over 600 lines are handled in rendered parts.
-- **LSP client:** diagnostics are on demand (not live), hover is a menu action, and signature help, auto-import edits, inlay hints, semantic highlighting and server commands from code actions are not implemented; see section 20.
+- **LSP client:** diagnostics can be requested on demand and refresh automatically on save when Autocomplete → LSP is enabled; hover is a menu action; type definition/implementation, call hierarchy, inlay hints, semantic highlighting and server commands from code actions are not implemented; see section 20.
 - **PDF viewer:** `/PageLabels` still missing.
 - **Git panel:** no SVN (out of scope) by design.
 - **Update check:** queries GitHub's public `releases/latest` endpoint for this repository and maps 404 to a dedicated “no release available” message.

@@ -201,9 +201,10 @@ pub fn default_profiles() -> Vec<BuildProfile> {
         compile: "gcc -Wall -o ${DIR}/${BASENAME} ${FILE}".to_string(),
         run: "${DIR}/${BASENAME}".to_string(),
         build: "gcc -Wall -o ${DIR}/${BASENAME} ${FILE} && ${DIR}/${BASENAME}".to_string(),
-        error_regex: r"([^:]+):(\d+):\d+: (?:error|warning): (.+)".to_string(),
+        error_regex: r"([^:]+):(\d+):(\d+): (?:fatal )?(?:error|warning): (.+)".to_string(),
         error_file_group: 1,
         error_line_group: 2,
+        error_column_group: 3,
         ..BuildProfile::default()
     });
     profiles.push(BuildProfile {
@@ -216,9 +217,10 @@ pub fn default_profiles() -> Vec<BuildProfile> {
         run: "${DIR}/${BASENAME}".to_string(),
         build: "g++ -std=c++17 -Wall -o ${DIR}/${BASENAME} ${FILE} && ${DIR}/${BASENAME}"
             .to_string(),
-        error_regex: r"([^:]+):(\d+):\d+: (?:error|warning): (.+)".to_string(),
+        error_regex: r"([^:]+):(\d+):(\d+): (?:fatal )?(?:error|warning): (.+)".to_string(),
         error_file_group: 1,
         error_line_group: 2,
+        error_column_group: 3,
         ..BuildProfile::default()
     });
 
@@ -272,14 +274,15 @@ pub fn default_profiles() -> Vec<BuildProfile> {
         });
     }
 
-    for (name, extensions, compile, run, build, regex) in [
+    for (name, extensions, compile, run, build, regex, column_group) in [
         (
             "Make",
             &[][..],
             "make",
             "make run",
             "make all",
-            r"([^:]+):(\d+):\d+: (?:error|warning):",
+            r"([^:]+):(\d+):(\d+): (?:error|warning):",
+            3,
         ),
         (
             "Bash",
@@ -288,6 +291,7 @@ pub fn default_profiles() -> Vec<BuildProfile> {
             "bash ${FILE}",
             "bash ${FILE}",
             r"([^:]+): line (\d+):",
+            0,
         ),
         (
             "JavaScript (node)",
@@ -295,7 +299,26 @@ pub fn default_profiles() -> Vec<BuildProfile> {
             "",
             "node ${FILE}",
             "node ${FILE}",
-            r"at .+ \(([^:]+):(\d+):\d+\)",
+            r"at .+ \(([^:]+):(\d+):(\d+)\)",
+            3,
+        ),
+        (
+            "TypeScript (tsx)",
+            &[".ts", ".tsx", ".mts", ".cts"][..],
+            "tsc --noEmit",
+            "tsx ${FILE}",
+            "tsx ${FILE}",
+            r"([^(:]+)\((\d+),(\d+)\): (?:error|warning) TS\d+: (.+)",
+            3,
+        ),
+        (
+            "TypeScript (tsc)",
+            &[".ts", ".tsx", ".mts", ".cts"][..],
+            "tsc --noEmit",
+            "node ${DIR}/${BASENAME}.js",
+            "tsc",
+            r"([^(:]+)\((\d+),(\d+)\): (?:error|warning) TS\d+: (.+)",
+            3,
         ),
         (
             "Rust (cargo)",
@@ -303,7 +326,8 @@ pub fn default_profiles() -> Vec<BuildProfile> {
             "cargo build",
             "cargo run",
             "cargo build --release",
-            r"--\> ([^:]+):(\d+):\d+",
+            r"--\> ([^:]+):(\d+):(\d+)",
+            3,
         ),
         (
             "Go",
@@ -311,7 +335,8 @@ pub fn default_profiles() -> Vec<BuildProfile> {
             "go build ${FILE}",
             "go run ${FILE}",
             "go build -o ${DIR}/${BASENAME} ${FILE}",
-            r"([^:]+):(\d+):\d+: (.+)",
+            r"([^:]+):(\d+):(\d+): (.+)",
+            3,
         ),
     ] {
         profiles.push(BuildProfile {
@@ -321,6 +346,7 @@ pub fn default_profiles() -> Vec<BuildProfile> {
             run: run.to_string(),
             build: build.to_string(),
             error_regex: regex.to_string(),
+            error_column_group: column_group,
             ..BuildProfile::default()
         });
     }
@@ -1667,6 +1693,8 @@ mod tests {
                 "Make",
                 "Bash",
                 "JavaScript (node)",
+                "TypeScript (tsx)",
+                "TypeScript (tsc)",
                 "Rust (cargo)",
                 "Go",
             ]
@@ -1678,6 +1706,18 @@ mod tests {
         assert_eq!(latex.error_parser, "latex");
         let rust = store.get("Rust (cargo)").unwrap();
         assert_eq!(rust.build, "cargo build --release");
+        assert_eq!(rust.error_column_group, 3);
+        let tsx = store.get("TypeScript (tsx)").unwrap();
+        assert_eq!(tsx.compile, "tsc --noEmit");
+        assert_eq!(tsx.run, "tsx ${FILE}");
+        assert_eq!(tsx.error_column_group, 3);
+        assert!(tsx.normalized_extensions().contains(&".tsx".to_string()));
+        let tsc = store.get("TypeScript (tsc)").unwrap();
+        assert_eq!(tsc.build, "tsc");
+        let cpp = store.get("C++ (g++)").unwrap();
+        assert_eq!(cpp.error_column_group, 3);
+        let go = store.get("Go").unwrap();
+        assert_eq!(go.error_column_group, 3);
     }
 
     #[test]

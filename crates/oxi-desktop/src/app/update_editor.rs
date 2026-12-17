@@ -224,6 +224,13 @@ pub(crate) fn update_editor(state: &mut State, msg: Msg) -> Task<Msg> {
                             | oxi_editor::Key::Backspace
                     )
             );
+            // Parentesi o virgola digitate: nei file di codice si chiede la
+            // firma della funzione (signature help) al server LSP.
+            let signature_trigger = matches!(
+                &action,
+                EditorMsg::Key(input)
+                    if matches!(&input.key, oxi_editor::Key::Text(text) if matches!(text.as_str(), "(" | ","))
+            );
             if is_key {
                 oxi_editor::bench::key_begin();
             }
@@ -406,6 +413,16 @@ pub(crate) fn update_editor(state: &mut State, msg: Msg) -> Task<Msg> {
                 {
                     refresh_task = Task::batch([refresh_task, start_lsp_completion(state, false)]);
                 }
+            }
+            if signature_trigger
+                && follow_sync
+                && state.settings.autocomplete_lsp()
+                && !state.lsp_running
+                && state
+                    .active_editor()
+                    .is_some_and(|editor| matches!(editor.highlight_mode(), HighlightMode::Code(_)))
+            {
+                refresh_task = Task::batch([refresh_task, start_lsp_signature(state)]);
             }
             if follow_sync {
                 state.update_calltip();

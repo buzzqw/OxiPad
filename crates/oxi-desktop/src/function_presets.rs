@@ -226,6 +226,44 @@ mod tests {
     }
 
     #[test]
+    fn code_presets_extract_impl_traits_and_generics() {
+        let presets = bundled_presets();
+        let no_disabled = std::collections::HashSet::new();
+        let rust = preset_for_extension(&presets, "rs", &no_disabled).expect("preset rust");
+        let symbols = preset_symbols(
+            "pub struct Foo;\nimpl Foo {\n    pub fn bar(&self) {}\n}\nmacro_rules! m {}\n",
+            rust,
+        );
+        let names: Vec<&str> = symbols.iter().map(|symbol| symbol.name.as_str()).collect();
+        assert!(names.iter().any(|name| name.contains("Foo")), "{names:?}");
+        assert!(names.iter().any(|name| name.contains("bar")), "{names:?}");
+        assert!(names.iter().any(|name| name.contains('m')), "{names:?}");
+
+        let ts = preset_for_extension(&presets, "ts", &no_disabled).expect("preset ts");
+        let symbols = preset_symbols(
+            "export interface User {}\nexport class Service {\n  run() {}\n}\nconst load = async () => {};\n",
+            ts,
+        );
+        let names: Vec<&str> = symbols.iter().map(|symbol| symbol.name.as_str()).collect();
+        assert!(names.iter().any(|name| name.contains("User")), "{names:?}");
+        assert!(
+            names.iter().any(|name| name.contains("Service")),
+            "{names:?}"
+        );
+        assert!(names.iter().any(|name| name.contains("run")), "{names:?}");
+        assert!(names.iter().any(|name| name.contains("load")), "{names:?}");
+
+        let go = preset_for_extension(&presets, "go", &no_disabled).expect("preset go");
+        let symbols = preset_symbols(
+            "func (s *Service) Run[T any](x T) {}\nfunc Map[T any](xs []T) {}\n",
+            go,
+        );
+        let names: Vec<&str> = symbols.iter().map(|symbol| symbol.name.as_str()).collect();
+        assert!(names.iter().any(|name| name.contains("Run")), "{names:?}");
+        assert!(names.iter().any(|name| name.contains("Map")), "{names:?}");
+    }
+
+    #[test]
     fn disabled_preset_is_skipped() {
         let presets = bundled_presets();
         let disabled: std::collections::HashSet<String> =

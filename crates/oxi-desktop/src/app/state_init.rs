@@ -353,6 +353,7 @@ impl State {
             preview_sync_generation: 0,
             project_watch: HashMap::new(),
             lsp_running: false,
+            lsp_quiet_diagnostics: false,
             lsp_completions: Vec::new(),
             completion_open: false,
             completion_items: Vec::new(),

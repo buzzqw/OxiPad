@@ -266,6 +266,58 @@ pub(crate) fn start_lsp_rename(state: &mut State, new_name: String) -> Task<Msg>
     )
 }
 
+/// Firma leggibile per la barra di stato: etichetta, parametro attivo e
+/// prima riga di documentazione.
+pub(crate) fn format_signature_help(help: &oxi_lsp::SignatureHelp) -> String {
+    let Some(first) = help.signatures.first() else {
+        return String::new();
+    };
+    let index = help
+        .active_signature
+        .map_or(0, |value| value as usize)
+        .min(help.signatures.len() - 1);
+    let signature = help.signatures.get(index).unwrap_or(first);
+    let mut text = format!("LSP: {}", signature.label);
+    if let Some(active) = help.active_parameter
+        && let Some(parameter) = signature.parameters.get(active as usize)
+        && !parameter.label.is_empty()
+    {
+        text.push_str(&format!(" — parametro {}: {}", active + 1, parameter.label));
+    }
+    if let Some(documentation) = &signature.documentation
+        && let Some(line) = documentation
+            .lines()
+            .map(str::trim)
+            .find(|line| !line.is_empty())
+    {
+        text.push_str(" — ");
+        text.push_str(line);
+    }
+    text
+}
+
+/// Signature help alla posizione del cursore, richiesta mentre si digita
+/// `(` o `,` nei file di codice (con LSP attivo).
+pub(crate) fn start_lsp_signature(state: &mut State) -> Task<Msg> {
+    if state.lsp_running || !state.settings.autocomplete_lsp() {
+        return Task::none();
+    }
+    let Some((server, path, text, line, column)) = lsp_context(state) else {
+        return Task::none();
+    };
+    state.lsp_running = true;
+    Task::perform(
+        async move {
+            lsp_blocking(move || {
+                oxi_lsp::signature_help(&server, &path, &text, line, column, Duration::from_secs(6))
+                    .map_err(|error| error.to_string())
+            })
+            .await
+        },
+        Msg::LspSignatureDone,
+    )
+}
+
 /// Confronta percorsi anche quando uno è relativo o passa da un symlink: il
 /// server LSP restituisce sempre URI canonici, il modello conserva il percorso
 /// con cui il file è stato aperto.
@@ -290,6 +342,9 @@ fn lsp_workspace_root(path: &Path) -> PathBuf {
             "pyproject.toml",
             "go.mod",
             "package.json",
+            "tsconfig.json",
+            "CMakeLists.txt",
+            "compile_commands.json",
         ]
         .iter()
         .any(|marker| ancestor.join(marker).exists())
@@ -736,31 +791,62 @@ pub(crate) fn lsp_error_hint(error: &str) -> String {
 }
 
 pub(crate) fn start_lsp(state: &mut State) -> Task<Msg> {
+    start_lsp_mode(state, true)
+}
+
+/// Diagnostica LSP automatica dopo il salvataggio, quando Autocomplete → LSP
+/// è attivo: aggiorna l'elenco errori senza aprire il pannello.
+pub(crate) fn lsp_after_save(state: &mut State, path: &Path) {
+    if !state.settings.autocomplete_lsp() || state.lsp_running {
+        return;
+    }
+    if LspServer::for_path(path).is_none() {
+        return;
+    }
+    if !active_path(state).is_some_and(|active| same_file_path(&active, path)) {
+        return;
+    }
+    let task = start_lsp_mode(state, false);
+    state.background.push(task);
+}
+
+fn start_lsp_mode(state: &mut State, announce: bool) -> Task<Msg> {
     if state.lsp_running {
-        state.status = "LSP già in corso".to_string();
+        if announce {
+            state.status = "LSP già in corso".to_string();
+        }
         return Task::none();
     }
     let Some(path) = active_path(state) else {
-        state.status = "Nessun documento attivo".to_string();
+        if announce {
+            state.status = "Nessun documento attivo".to_string();
+        }
         return Task::none();
     };
     let Some(server) = LspServer::for_path(&path) else {
-        state.status = format!("Nessun server LSP per {}", path.display());
+        if announce {
+            state.status = format!("Nessun server LSP per {}", path.display());
+        }
         return Task::none();
     };
     let Some(editor) = state.active().and_then(|tab| state.documents.get(&tab)) else {
-        state.status = "Nessun documento attivo".to_string();
+        if announce {
+            state.status = "Nessun documento attivo".to_string();
+        }
         return Task::none();
     };
     let text = editor.text().to_string();
     state.lsp_running = true;
-    state.panels.bottom_open = true;
-    state.panels.bottom_tab = 0;
-    state.status = format!("LSP: avvio {}", server.program);
+    state.lsp_quiet_diagnostics = !announce;
+    if announce {
+        state.panels.bottom_open = true;
+        state.panels.bottom_tab = 0;
+        state.status = format!("LSP: avvio {}", server.program);
+    }
     Task::perform(
         async move {
             lsp_blocking(move || {
-                oxi_lsp::diagnostics(&server, &path, &text, Duration::from_secs(6))
+                oxi_lsp::diagnostics(&server, &path, &text, Duration::from_secs(15))
                     .map_err(|error| error.to_string())
             })
             .await

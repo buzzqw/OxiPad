@@ -25,6 +25,7 @@ pub(crate) fn update_search_lsp_handles(msg: &Msg) -> bool {
             | Msg::LspDone(..)
             | Msg::LspFormatDone(..)
             | Msg::LspHoverDone(..)
+            | Msg::LspSignatureDone(..)
             | Msg::LspReferencesDone(..)
             | Msg::LspRenameDone(..)
             | Msg::LspStart
@@ -356,6 +357,8 @@ pub(crate) fn update_search_lsp(state: &mut State, msg: Msg) -> Task<Msg> {
         Msg::LspStart => return start_lsp(state),
         Msg::LspDone(result) => {
             state.lsp_running = false;
+            let quiet = state.lsp_quiet_diagnostics;
+            state.lsp_quiet_diagnostics = false;
             match result {
                 Ok(diagnostics) => {
                     let count = diagnostics.len();
@@ -376,13 +379,20 @@ pub(crate) fn update_search_lsp(state: &mut State, msg: Msg) -> Task<Msg> {
                     } else {
                         lsp
                     };
-                    state.status = format!("LSP: {count} diagnostiche");
-                    if count > 0 {
-                        show_toast(
-                            state,
-                            format!("LSP: {count} diagnostiche"),
-                            Some(Msg::BottomTab(0)),
-                        );
+                    state.update_editor_diagnostics();
+                    if quiet {
+                        if count > 0 {
+                            state.status = format!("LSP: {count} diagnostiche");
+                        }
+                    } else {
+                        state.status = format!("LSP: {count} diagnostiche");
+                        if count > 0 {
+                            show_toast(
+                                state,
+                                format!("LSP: {count} diagnostiche"),
+                                Some(Msg::BottomTab(0)),
+                            );
+                        }
                     }
                 }
                 Err(error) => {
@@ -395,31 +405,81 @@ pub(crate) fn update_search_lsp(state: &mut State, msg: Msg) -> Task<Msg> {
             match result {
                 Ok(items) if !items.is_empty() => {
                     state.status = format!("LSP: {} completamenti", items.len());
-                    // Fonde gli LSP nel popup locale senza duplicare le
-                    // etichette già proposte dal motore locale.
-                    let local_labels: HashSet<String> = state
-                        .completion_items
-                        .iter()
-                        .map(|c| c.label.to_lowercase())
-                        .collect();
-                    for item in &items {
-                        if !local_labels.contains(&item.label.to_lowercase()) {
-                            state.completion_items.push(completion::Candidate {
-                                label: item.label.clone(),
-                                insert: item.insert_text.clone(),
-                                detail: item.detail.clone().unwrap_or_default(),
-                                caret_at: None,
-                                select_len: 0,
-                                tabstops: Vec::new(),
-                                kind: "lsp",
-                            });
+                    let lsp_first = state.active_editor().is_some_and(|editor| {
+                        matches!(editor.highlight_mode(), HighlightMode::Code(_))
+                    });
+                    // Popup solo LSP (nessun candidato locale): il prefisso da
+                    // sostituire è la parola sotto il cursore.
+                    if state.completion_items.is_empty() {
+                        if let Some(editor) = state.active_editor() {
+                            let text = editor.text();
+                            let caret = (editor.selection().head.0 as usize).min(text.len());
+                            state.completion_replace_start =
+                                word_at(text, caret).map_or(caret, |(start, _, _)| start);
                         }
+                        state.completion_detected = None;
                     }
+                    let lsp_candidates: Vec<completion::Candidate> = items
+                        .iter()
+                        .enumerate()
+                        .map(|(index, item)| {
+                            let (insert, caret_at, select_len, tabstops) =
+                                if item.insert_text_format == 2 {
+                                    let (text, caret, select, stops) =
+                                        completion::expand_lsp_snippet(&item.insert_text);
+                                    (text, Some(caret), select, stops)
+                                } else {
+                                    (item.insert_text.clone(), None, 0, Vec::new())
+                                };
+                            completion::Candidate {
+                                label: item.label.clone(),
+                                insert,
+                                detail: item.detail.clone().unwrap_or_default(),
+                                caret_at,
+                                select_len,
+                                tabstops,
+                                kind: "lsp",
+                                lsp_index: Some(index),
+                            }
+                        })
+                        .collect();
+                    // Nel codice i suggerimenti del server vengono prima
+                    // (import/auto-completamento sono più pertinenti delle
+                    // parole del documento); nel LaTeX la priorità resta al
+                    // motore locale. Le etichette duplicate si scartano.
+                    let local = std::mem::take(&mut state.completion_items);
+                    let order: Vec<completion::Candidate> = if lsp_first {
+                        lsp_candidates.into_iter().chain(local).collect()
+                    } else {
+                        local.into_iter().chain(lsp_candidates).collect()
+                    };
+                    let mut seen: HashSet<String> = HashSet::new();
+                    state.completion_items = order
+                        .into_iter()
+                        .filter(|candidate| seen.insert(candidate.label.to_lowercase()))
+                        .collect();
                     state.lsp_completions = items;
+                    state.completion_selected = 0;
                     state.completion_open = true;
                 }
                 Ok(_) => state.status = "LSP: nessun completamento".to_string(),
                 Err(error) => state.status = format!("LSP completion: {}", lsp_error_hint(&error)),
+            }
+        }
+        Msg::LspSignatureDone(result) => {
+            state.lsp_running = false;
+            match result {
+                Ok(Some(help)) => {
+                    let text = format_signature_help(&help);
+                    if !text.is_empty() {
+                        state.calltip_text = text.clone();
+                        state.status = text;
+                    }
+                }
+                Ok(None) => state.calltip_text.clear(),
+                Err(error) => {
+                    state.status = format!("LSP firma: {}", lsp_error_hint(&error));
+                }
             }
         }
         Msg::LspHoverDone(result) => {

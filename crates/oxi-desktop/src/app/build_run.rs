@@ -495,6 +495,7 @@ pub(crate) fn start_build_mode(state: &mut State, mode: BuildMode) -> Task<Msg> 
                 pre_hook,
                 post_hook,
                 dir,
+                work_dir,
                 env,
                 base,
                 aux_tools,
@@ -515,7 +516,7 @@ pub(crate) fn start_build_mode(state: &mut State, mode: BuildMode) -> Task<Msg> 
                 )
                 .map_err(|error| format!("{program}: {error}"))
             };
-            let run_one = |launch: LaunchCommand| run_in(launch, &dir);
+            let run_one = |launch: LaunchCommand| run_in(launch, &work_dir);
             // Gli ausiliari lavorano dove stanno i loro file (anche nella
             // cartella di output), e li ricevono per nome.
             let aux_dir = base

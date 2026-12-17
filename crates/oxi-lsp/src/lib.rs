@@ -126,6 +126,34 @@ pub struct CompletionItem {
     pub kind: Option<u64>,
     pub detail: Option<String>,
     pub insert_text: String,
+    /// `insertTextFormat`: 1 = testo semplice, 2 = snippet LSP.
+    pub insert_text_format: u64,
+    pub filter_text: Option<String>,
+    pub sort_text: Option<String>,
+    /// Modifiche aggiuntive nello stesso documento (es. auto-import).
+    pub additional_edits: Vec<TextEdit>,
+}
+
+/// Un parametro di una firma (`signatureHelp`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignatureParameter {
+    pub label: String,
+}
+
+/// Una firma (funzione/metodo) restituita da `textDocument/signatureHelp`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignatureInfo {
+    pub label: String,
+    pub documentation: Option<String>,
+    pub parameters: Vec<SignatureParameter>,
+}
+
+/// Risposta di `textDocument/signatureHelp`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignatureHelp {
+    pub signatures: Vec<SignatureInfo>,
+    pub active_signature: Option<u64>,
+    pub active_parameter: Option<u64>,
 }
 
 /// Posizione in un file (riga e colonna 1-based, come il resto di OxiPad).
@@ -188,6 +216,11 @@ pub fn apply_text_edits(text: &str, edits: &[TextEdit]) -> String {
         }
     }
     text
+}
+
+/// Offset in byte da riga/colonna 1-based (colonna in unità UTF-16, come LSP).
+pub fn text_offset(text: &str, line: u64, column: u64) -> usize {
+    offset_for(text, line, column)
 }
 
 /// Offset in byte da riga/colonna 1-based (colonna in unità UTF-16, come LSP).
@@ -459,12 +492,17 @@ fn parse_code_actions(result: &Value) -> Vec<LspCodeAction> {
 
 /// Sessione persistente per workspace: evita di riavviare il server,
 /// ripetere `initialize` e reinviare tutto il documento a ogni richiesta.
+/// Ultime diagnostiche pubblicate per URI, aggiornate dal thread reader:
+/// `uri -> (istante dell'ultima publish, diagnostiche)`.
+type DiagnosticsCache = Arc<Mutex<HashMap<String, (Instant, Vec<LspDiagnostic>)>>>;
+
 struct PersistentSession {
     child: Child,
     stdin: ChildStdin,
     receiver: mpsc::Receiver<Value>,
     next_id: i64,
     documents: HashMap<String, (i64, String)>,
+    recent_diagnostics: DiagnosticsCache,
 }
 
 impl Drop for PersistentSession {
@@ -480,6 +518,61 @@ impl Drop for PersistentSession {
 }
 
 impl PersistentSession {
+    /// Sincronizza il testo del documento con il server; restituisce URI e
+    /// se è stato inviato `didOpen`/`didChange`.
+    fn ensure_document(
+        &mut self,
+        server: &LspServer,
+        path: &Path,
+        text: &str,
+    ) -> Result<(String, bool), LspError> {
+        let file_uri = path_to_uri(path);
+        let mut changed = false;
+        let mut open = false;
+        let mut new_version = None;
+        if let Some((version, previous)) = self.documents.get_mut(&file_uri) {
+            if previous != text {
+                *version += 1;
+                new_version = Some(*version);
+                *previous = text.to_string();
+                changed = true;
+            }
+        } else {
+            open = true;
+            changed = true;
+        }
+        if open {
+            write_message(
+                &mut self.stdin,
+                &json!({
+                    "jsonrpc": "2.0",
+                    "method": "textDocument/didOpen",
+                    "params": {"textDocument": {
+                        "uri": file_uri,
+                        "languageId": server.language_id,
+                        "version": 1,
+                        "text": text
+                    }}
+                }),
+            )?;
+            self.documents
+                .insert(file_uri.clone(), (1, text.to_string()));
+        } else if let Some(version) = new_version {
+            write_message(
+                &mut self.stdin,
+                &json!({
+                    "jsonrpc": "2.0",
+                    "method": "textDocument/didChange",
+                    "params": {
+                        "textDocument": {"uri": file_uri, "version": version},
+                        "contentChanges": [{"text": text}]
+                    }
+                }),
+            )?;
+        }
+        Ok((file_uri, changed))
+    }
+
     fn request(
         &mut self,
         server: &LspServer,
@@ -489,43 +582,7 @@ impl PersistentSession {
         params: Value,
         timeout: Duration,
     ) -> Result<Value, LspError> {
-        let file_uri = path_to_uri(path);
-        match self.documents.get_mut(&file_uri) {
-            Some((version, previous)) => {
-                if previous != text {
-                    *version += 1;
-                    let version = *version;
-                    write_message(
-                        &mut self.stdin,
-                        &json!({
-                            "jsonrpc": "2.0",
-                            "method": "textDocument/didChange",
-                            "params": {
-                                "textDocument": {"uri": file_uri, "version": version},
-                                "contentChanges": [{"text": text}]
-                            }
-                        }),
-                    )?;
-                    *previous = text.to_string();
-                }
-            }
-            None => {
-                write_message(
-                    &mut self.stdin,
-                    &json!({
-                        "jsonrpc": "2.0",
-                        "method": "textDocument/didOpen",
-                        "params": {"textDocument": {
-                            "uri": file_uri,
-                            "languageId": server.language_id,
-                            "version": 1,
-                            "text": text
-                        }}
-                    }),
-                )?;
-                self.documents.insert(file_uri, (1, text.to_string()));
-            }
-        }
+        self.ensure_document(server, path, text)?;
         let id = self.next_id;
         self.next_id += 1;
         write_message(
@@ -533,6 +590,82 @@ impl PersistentSession {
             &json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}),
         )?;
         wait_response(&self.receiver, id, timeout)
+    }
+
+    fn diagnostics(
+        &mut self,
+        server: &LspServer,
+        path: &Path,
+        text: &str,
+        timeout: Duration,
+    ) -> Result<Vec<LspDiagnostic>, LspError> {
+        let started = Instant::now();
+        let (file_uri, changed) = self.ensure_document(server, path, text)?;
+        let cached = self
+            .recent_diagnostics
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&file_uri)
+            .cloned();
+        if !changed && let Some((_, diagnostics)) = cached.as_ref() {
+            return Ok(diagnostics.clone());
+        }
+        if !changed {
+            // Testo identico ma nessuna publish in cache: una didChange
+            // identica sollecita il server a pubblicare lo stato corrente.
+            if let Some((version, previous)) = self.documents.get_mut(&file_uri) {
+                *version += 1;
+                let version = *version;
+                let body = previous.clone();
+                write_message(
+                    &mut self.stdin,
+                    &json!({
+                        "jsonrpc": "2.0",
+                        "method": "textDocument/didChange",
+                        "params": {
+                            "textDocument": {"uri": file_uri, "version": version},
+                            "contentChanges": [{"text": body}]
+                        }
+                    }),
+                )?;
+            }
+        }
+        let deadline = Instant::now() + timeout;
+        let mut latest: Option<Vec<LspDiagnostic>> = None;
+        let mut last_publish: Option<Instant> = None;
+        let result = loop {
+            let published = self
+                .recent_diagnostics
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get(&file_uri)
+                .cloned();
+            if let Some((at, diagnostics)) = published
+                && at >= started
+                && last_publish != Some(at)
+            {
+                latest = Some(diagnostics);
+                last_publish = Some(at);
+            }
+            if let Some(at) = last_publish
+                && at.elapsed() >= Duration::from_millis(1000)
+            {
+                break latest;
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                break latest
+                    .or_else(|| cached.as_ref().map(|(_, diagnostics)| diagnostics.clone()));
+            }
+            let wait = if let Some(at) = last_publish {
+                Duration::from_millis(1000).saturating_sub(at.elapsed())
+            } else {
+                deadline.saturating_duration_since(now)
+            }
+            .min(Duration::from_millis(25));
+            thread::sleep(wait);
+        };
+        result.ok_or_else(|| LspError::Timeout("publishDiagnostics".into()))
     }
 }
 
@@ -585,7 +718,8 @@ fn spawn_session(
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
-        .map_err(|error| LspError::Spawn(error.to_string()))?;
+        .map_err(|error| LspError::Spawn(format!("{}: {error}", server.program)))?;
+    let recent: DiagnosticsCache = Arc::new(Mutex::new(HashMap::new()));
     let result = (|| {
         let mut stdin = child
             .stdin
@@ -596,9 +730,21 @@ fn spawn_session(
             .take()
             .ok_or_else(|| LspError::Spawn("stdout".into()))?;
         let (sender, receiver) = mpsc::channel::<Value>();
+        let recent_reader = Arc::clone(&recent);
         thread::spawn(move || {
             let mut reader = BufReader::new(stdout);
             while let Ok(Some(message)) = read_message(&mut reader) {
+                if message.get("method").and_then(Value::as_str)
+                    == Some("textDocument/publishDiagnostics")
+                    && let Some(params) = message.get("params")
+                    && let Some(uri) = params.get("uri").and_then(Value::as_str)
+                {
+                    let diagnostics = parse_diagnostics(params, Path::new(""));
+                    recent_reader
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .insert(uri.to_string(), (Instant::now(), diagnostics));
+                }
                 if sender.send(message).is_err() {
                     break;
                 }
@@ -616,8 +762,15 @@ fn spawn_session(
                     "rootUri": root_uri,
                     "capabilities": {
                         "textDocument": {
-                            "completion": {"completionItem": {"snippetSupport": false}},
+                            "completion": {"completionItem": {"snippetSupport": true}},
                             "hover": {"contentFormat": ["plaintext", "markdown"]},
+                            "signatureHelp": {
+                                "signatureInformation": {
+                                    "documentationFormat": ["plaintext", "markdown"],
+                                    "parameterInformation": {"labelOffsetSupport": true}
+                                }
+                            },
+                            "publishDiagnostics": {"relatedInformation": false},
                             "definition": {"linkSupport": true},
                             "references": {},
                             "rename": {"prepareSupport": false},
@@ -648,6 +801,7 @@ fn spawn_session(
             receiver,
             next_id: 2,
             documents: HashMap::new(),
+            recent_diagnostics: recent,
         }),
         Err(error) => {
             let _ = child.kill();
@@ -656,6 +810,35 @@ fn spawn_session(
         }
     }
 }
+
+/// Sessione persistente per `(server, workspace)`, creata al primo uso.
+fn acquire_session(
+    server: &LspServer,
+    path: &Path,
+    timeout: Duration,
+) -> Result<(String, Arc<Mutex<PersistentSession>>), LspError> {
+    let key = session_key(server, path);
+    let existing = sessions()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(&key)
+        .cloned();
+    if let Some(session) = existing {
+        return Ok((key, session));
+    }
+    let spawned = Arc::new(Mutex::new(spawn_session(server, path, timeout)?));
+    let mut map = sessions()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if map.len() >= 8
+        && let Some(old_key) = map.keys().next().cloned()
+    {
+        map.remove(&old_key);
+    }
+    let session = map.entry(key.clone()).or_insert(spawned).clone();
+    Ok((key, session))
+}
+
 fn request(
     server: &LspServer,
     path: &Path,
@@ -664,28 +847,8 @@ fn request(
     params: Value,
     timeout: Duration,
 ) -> Result<Value, LspError> {
-    let key = session_key(server, path);
     for attempt in 0..2 {
-        let existing = sessions()
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(&key)
-            .cloned();
-        let session = match existing {
-            Some(session) => session,
-            None => {
-                let spawned = Arc::new(Mutex::new(spawn_session(server, path, timeout)?));
-                let mut map = sessions()
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                if map.len() >= 8
-                    && let Some(old_key) = map.keys().next().cloned()
-                {
-                    map.remove(&old_key);
-                }
-                map.entry(key.clone()).or_insert(spawned).clone()
-            }
-        };
+        let (key, session) = acquire_session(server, path, timeout)?;
         let result = {
             let mut guard = session
                 .lock()
@@ -730,6 +893,11 @@ pub fn completion(
         timeout,
     )?;
     let result = response.get("result").cloned().unwrap_or(Value::Null);
+    let default_format = result
+        .get("itemDefaults")
+        .and_then(|defaults| defaults.get("insertTextFormat"))
+        .and_then(Value::as_u64)
+        .unwrap_or(1);
     let items = if let Some(items) = result.as_array() {
         items.clone()
     } else if let Some(items) = result.get("items").and_then(Value::as_array) {
@@ -739,23 +907,45 @@ pub fn completion(
     };
     Ok(items
         .iter()
-        .filter_map(|item| {
-            let label = item.get("label").and_then(Value::as_str)?;
-            Some(CompletionItem {
-                label: label.to_string(),
-                kind: item.get("kind").and_then(Value::as_u64),
-                detail: item
-                    .get("detail")
-                    .and_then(Value::as_str)
-                    .map(str::to_string),
-                insert_text: item
-                    .get("insertText")
-                    .and_then(Value::as_str)
-                    .unwrap_or(label)
-                    .to_string(),
-            })
-        })
+        .filter_map(|item| parse_completion_item(item, default_format))
         .collect())
+}
+
+/// Interpreta un `CompletionItem` LSP: `textEdit` vince su `insertText`,
+/// conserva formato snippet, testo di filtro/ordinamento e modifiche
+/// aggiuntive (auto-import).
+fn parse_completion_item(item: &Value, default_format: u64) -> Option<CompletionItem> {
+    let label = item.get("label").and_then(Value::as_str)?;
+    let text_edit = item
+        .get("textEdit")
+        .and_then(|edit| edit.get("newText"))
+        .and_then(Value::as_str);
+    let insert_text = text_edit
+        .or_else(|| item.get("insertText").and_then(Value::as_str))
+        .unwrap_or(label)
+        .to_string();
+    Some(CompletionItem {
+        label: label.to_string(),
+        kind: item.get("kind").and_then(Value::as_u64),
+        detail: item
+            .get("detail")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        insert_text,
+        insert_text_format: item
+            .get("insertTextFormat")
+            .and_then(Value::as_u64)
+            .unwrap_or(default_format),
+        filter_text: item
+            .get("filterText")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        sort_text: item
+            .get("sortText")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        additional_edits: text_edits_of(item.get("additionalTextEdits").unwrap_or(&Value::Null)),
+    })
 }
 
 /// Testo di hover, se il server lo fornisce.
@@ -803,6 +993,100 @@ fn hover_text(contents: &Value) -> String {
             .join("\n");
     }
     String::new()
+}
+
+/// Testo di documentazione LSP: stringa o `MarkupContent { value }`.
+fn documentation_text(value: &Value) -> Option<String> {
+    value
+        .as_str()
+        .map(str::to_string)
+        .or_else(|| {
+            value
+                .get("value")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
+        .filter(|text| !text.trim().is_empty())
+}
+
+/// Sotto-stringa tra due posizioni UTF-16 (gli offset dei parametri LSP).
+fn utf16_slice(text: &str, start: u64, end: u64) -> String {
+    let mut out = String::new();
+    let mut position = 0u64;
+    for character in text.chars() {
+        let next = position + character.len_utf16() as u64;
+        if next > start && position < end {
+            out.push(character);
+        }
+        position = next;
+    }
+    out
+}
+
+fn parse_signature_help(result: &Value) -> Option<SignatureHelp> {
+    let items = result.get("signatures")?.as_array()?;
+    let mut signatures = Vec::new();
+    for item in items {
+        let Some(label) = item.get("label").and_then(Value::as_str) else {
+            continue;
+        };
+        let documentation = item.get("documentation").and_then(documentation_text);
+        let mut parameters = Vec::new();
+        if let Some(values) = item.get("parameters").and_then(Value::as_array) {
+            for parameter in values {
+                let label = match parameter.get("label") {
+                    Some(Value::String(text)) => text.clone(),
+                    Some(Value::Array(offsets)) => {
+                        let start = offsets.first().and_then(Value::as_u64).unwrap_or(0);
+                        let end = offsets.get(1).and_then(Value::as_u64).unwrap_or(start);
+                        utf16_slice(label, start, end)
+                    }
+                    _ => String::new(),
+                };
+                parameters.push(SignatureParameter { label });
+            }
+        }
+        signatures.push(SignatureInfo {
+            label: label.to_string(),
+            documentation,
+            parameters,
+        });
+    }
+    if signatures.is_empty() {
+        return None;
+    }
+    Some(SignatureHelp {
+        signatures,
+        active_signature: result.get("activeSignature").and_then(Value::as_u64),
+        active_parameter: result.get("activeParameter").and_then(Value::as_u64),
+    })
+}
+
+/// Firma della funzione/metodo alla posizione (`textDocument/signatureHelp`).
+pub fn signature_help(
+    server: &LspServer,
+    path: &Path,
+    text: &str,
+    line: u64,
+    column: u64,
+    timeout: Duration,
+) -> Result<Option<SignatureHelp>, LspError> {
+    let uri = path_to_uri(path);
+    let response = request(
+        server,
+        path,
+        text,
+        "textDocument/signatureHelp",
+        json!({
+            "textDocument": {"uri": uri},
+            "position": {"line": line, "character": column},
+            "context": {"triggerKind": 1}
+        }),
+        timeout,
+    )?;
+    Ok(parse_signature_help(
+        response.get("result").unwrap_or(&Value::Null),
+    ))
 }
 
 /// Vai a definizione (`textDocument/definition`).
@@ -1018,145 +1302,40 @@ pub fn code_actions(
     ))
 }
 
-/// Esegue una sessione LSP e restituisce le diagnostiche del documento.
+/// Restituisce le diagnostiche del documento usando la sessione persistente.
+///
+/// Il server pubblica `textDocument/publishDiagnostics` in modo asincrono:
+/// il reader della sessione aggiorna una cache per URI e qui si attende la
+/// publish successiva al `didOpen`/`didChange`, con una finestra di quiete
+/// di un secondo (l'ultima vince).
 pub fn diagnostics(
     server: &LspServer,
     path: &Path,
     text: &str,
     timeout: Duration,
 ) -> Result<Vec<LspDiagnostic>, LspError> {
-    let mut child = Command::new(&server.program)
-        .args(&server.args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|error| LspError::Spawn(error.to_string()))?;
-    let result = run_session(&mut child, server, path, text, timeout);
-    let _ = child.kill();
-    let _ = child.wait();
-    result
-}
-
-fn run_session(
-    child: &mut Child,
-    server: &LspServer,
-    path: &Path,
-    text: &str,
-    timeout: Duration,
-) -> Result<Vec<LspDiagnostic>, LspError> {
-    let mut stdin = child
-        .stdin
-        .take()
-        .ok_or_else(|| LspError::Spawn("stdin".into()))?;
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| LspError::Spawn("stdout".into()))?;
-    let (sender, receiver) = mpsc::channel::<Value>();
-    thread::spawn(move || {
-        let mut reader = BufReader::new(stdout);
-        while let Ok(Some(message)) = read_message(&mut reader) {
-            if sender.send(message).is_err() {
-                break;
-            }
-        }
-    });
-
-    let file_uri = path_to_uri(path);
-    let root = path.parent().unwrap_or_else(|| Path::new("/"));
-    let root_uri = path_to_uri(root);
-    write_message(
-        &mut stdin,
-        &json!({
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "initialize",
-            "params": {
-                "processId": std::process::id(),
-                "rootUri": root_uri,
-                "capabilities": {
-                    "textDocument": {
-                        "publishDiagnostics": {"relatedInformation": false}
-                    }
-                }
-            }
-        }),
-    )?;
-
-    wait_response(&receiver, 1, timeout)?;
-    write_message(
-        &mut stdin,
-        &json!({"jsonrpc":"2.0","method":"initialized","params":{}}),
-    )?;
-    write_message(
-        &mut stdin,
-        &json!({
-            "jsonrpc": "2.0",
-            "method": "textDocument/didOpen",
-            "params": {
-                "textDocument": {
-                    "uri": file_uri,
-                    "languageId": server.language_id,
-                    "version": 1,
-                    "text": text
-                }
-            }
-        }),
-    )?;
-
-    // texlab pubblica spesso prima un elenco vuoto, poi quello vero
-    // dopo l'analisi: fermarsi alla prima publish perderebbe i
-    // diagnostici reali. Si raccoglie finché il server tace per un
-    // secondo dopo l'ultima publish (l'ultima vince), o fino alla
-    // scadenza (con almeno una publish vista si restituisce l'ultima).
-    let deadline = Instant::now() + timeout;
-    let mut latest: Option<Vec<LspDiagnostic>> = None;
-    let mut last_publish: Option<Instant> = None;
-    let diagnostics = loop {
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        if remaining.is_zero() {
-            break latest.ok_or_else(|| LspError::Timeout("publishDiagnostics".into()))?;
-        }
-        let wait = match last_publish {
-            Some(at) => {
-                let quiet = Duration::from_millis(1000).saturating_sub(at.elapsed());
-                if quiet.is_zero() {
-                    break latest.expect("publish vista");
-                }
-                quiet.min(remaining)
-            }
-            None => remaining,
+    for attempt in 0..2 {
+        let (key, session) = acquire_session(server, path, timeout)?;
+        let result = {
+            let mut guard = session
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            guard.diagnostics(server, path, text, timeout)
         };
-        match receiver.recv_timeout(wait) {
-            Ok(message) => {
-                if message.get("method").and_then(Value::as_str)
-                    == Some("textDocument/publishDiagnostics")
-                    && let Some(params) = message.get("params")
-                {
-                    latest = Some(parse_diagnostics(params, path));
-                    last_publish = Some(Instant::now());
+        match result {
+            Ok(diagnostics) => return Ok(diagnostics),
+            Err(error) => {
+                sessions()
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .remove(&key);
+                if attempt == 1 {
+                    return Err(error);
                 }
-            }
-            Err(mpsc::RecvTimeoutError::Timeout) => {
-                if let (Some(diags), Some(at)) = (&latest, last_publish)
-                    && at.elapsed() >= Duration::from_millis(1000)
-                {
-                    break diags.clone();
-                }
-            }
-            Err(mpsc::RecvTimeoutError::Disconnected) => {
-                break latest.ok_or_else(|| LspError::Timeout("publishDiagnostics".into()))?;
             }
         }
-    };
-
-    let _ = write_message(
-        &mut stdin,
-        &json!({"jsonrpc":"2.0","id":2,"method":"shutdown","params":null}),
-    );
-    let _ = write_message(&mut stdin, &json!({"jsonrpc":"2.0","method":"exit"}));
-    Ok(diagnostics)
+    }
+    unreachable!("loop ritorna")
 }
 
 fn wait_response(
@@ -1586,6 +1765,76 @@ mod tests {
                 json!([{"uri": "file:///tmp/main.rs"}])
             ))
         );
+    }
+
+    #[test]
+    fn parses_completion_item_with_text_edit_snippet_and_auto_import() {
+        let item = parse_completion_item(
+            &json!({
+                "label": "new",
+                "kind": 3,
+                "detail": "fn new() -> Self",
+                "textEdit": {
+                    "range": {"start": {"line": 1, "character": 4}, "end": {"line": 1, "character": 7}},
+                    "newText": "new(${1:value})"
+                },
+                "insertTextFormat": 2,
+                "filterText": "new",
+                "sortText": "0001",
+                "additionalTextEdits": [
+                    {"range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}}, "newText": "use crate::Thing;\n"}
+                ]
+            }),
+            1,
+        )
+        .unwrap();
+        assert_eq!(item.label, "new");
+        assert_eq!(item.insert_text, "new(${1:value})");
+        assert_eq!(item.insert_text_format, 2);
+        assert_eq!(item.filter_text.as_deref(), Some("new"));
+        assert_eq!(item.sort_text.as_deref(), Some("0001"));
+        assert_eq!(item.additional_edits.len(), 1);
+        assert_eq!(item.additional_edits[0].new_text, "use crate::Thing;\n");
+        // Formato di default da `itemDefaults` quando l'item non lo dichiara.
+        let plain = parse_completion_item(&json!({"label": "x", "insertText": "xyz"}), 2).unwrap();
+        assert_eq!(plain.insert_text, "xyz");
+        assert_eq!(plain.insert_text_format, 2);
+    }
+
+    #[test]
+    fn parses_signature_help_and_parameter_offsets() {
+        let help = parse_signature_help(&json!({
+            "signatures": [{
+                "label": "fn add(a: i32, b: i32) -> i32",
+                "documentation": {"kind": "markdown", "value": "Somma due interi.\nAltro"},
+                "parameters": [
+                    {"label": [7, 13]},
+                    {"label": [15, 21]}
+                ]
+            }],
+            "activeSignature": 0,
+            "activeParameter": 1
+        }))
+        .unwrap();
+        assert_eq!(help.signatures.len(), 1);
+        assert_eq!(help.signatures[0].label, "fn add(a: i32, b: i32) -> i32");
+        assert_eq!(help.signatures[0].parameters[0].label, "a: i32");
+        assert_eq!(help.signatures[0].parameters[1].label, "b: i32");
+        assert_eq!(
+            help.signatures[0].documentation.as_deref(),
+            Some("Somma due interi.\nAltro")
+        );
+        assert_eq!(help.active_parameter, Some(1));
+        assert!(parse_signature_help(&json!({"signatures": []})).is_none());
+        assert!(parse_signature_help(&Value::Null).is_none());
+    }
+
+    #[test]
+    fn text_offset_counts_utf16_columns() {
+        let text = "a😀b\nc";
+        assert_eq!(text_offset(text, 1, 1), 0);
+        assert_eq!(text_offset(text, 1, 3), 5); // 'b' dopo emoji (2 unità UTF-16)
+        assert_eq!(text_offset(text, 2, 1), 7);
     }
 
     #[test]

@@ -33,6 +33,8 @@ pub struct Candidate {
     pub tabstops: Vec<(usize, usize)>,
     /// Sorgente della voce (debug e test).
     pub kind: &'static str,
+    /// Indice in `State::lsp_completions` per le voci LSP.
+    pub lsp_index: Option<usize>,
 }
 
 impl Candidate {
@@ -50,6 +52,7 @@ impl Candidate {
             select_len: 0,
             tabstops,
             kind,
+            lsp_index: None,
         }
     }
 }
@@ -600,6 +603,15 @@ pub fn expand_snippet_full(
     (text, stops)
 }
 
+/// Espande uno snippet LSP (`insertTextFormat = 2`): `$1`, `${1:default}`,
+/// `${1|a,b|}` (prima scelta) e `$0`, senza variabili d'ambiente.
+/// Restituisce `(testo, caret, lunghezza selezione, tabstop)`.
+#[must_use]
+pub fn expand_lsp_snippet(body: &str) -> (String, usize, usize, Vec<(usize, usize)>) {
+    let vars = HashMap::new();
+    expand_snippet_inner(body, &vars)
+}
+
 /// Indice della `}` che chiude il `${` il cui contenuto inizia a
 /// `start`. Conta la profondità dei `${` annidati e rispetta gli
 /// escape `\$`, `\}` ed `\\` (un `\}` non chiude, un `\\` consuma
@@ -660,10 +672,22 @@ fn expand_snippet_fragment(
             if bytes[i + 1] == b'{' {
                 if let Some(close) = find_placeholder_close(body, i + 2) {
                     let inner = &body[i + 2..close];
-                    let (name, default) = match inner.split_once(':') {
-                        Some((n, d)) => (n, d),
-                        None => (inner, ""),
-                    };
+                    // LSP: `${n:default}`, `${n}` oppure `${n|a,b|}` (la
+                    // sintassi a scelta usa la prima voce come default).
+                    let (name, default): (&str, std::borrow::Cow<'_, str>) =
+                        if let Some((n, rest)) = inner.split_once('|') {
+                            let choices = rest.strip_suffix('|').unwrap_or(rest);
+                            (
+                                n,
+                                std::borrow::Cow::Borrowed(
+                                    choices.split(',').next().unwrap_or_default(),
+                                ),
+                            )
+                        } else if let Some((n, d)) = inner.split_once(':') {
+                            (n, std::borrow::Cow::Borrowed(d))
+                        } else {
+                            (inner, std::borrow::Cow::Borrowed(""))
+                        };
                     let numeric = !name.is_empty() && name.chars().all(|c| c.is_ascii_digit());
                     if let Some(var) = vars.get(name) {
                         let at = out.len();
@@ -681,7 +705,7 @@ fn expand_snippet_fragment(
                         // `defaults` e resta il tabstop finale.
                         let at = out.len();
                         let (text, inner_stops, inner_final) =
-                            expand_snippet_fragment(default, vars, defaults);
+                            expand_snippet_fragment(default.as_ref(), vars, defaults);
                         if name == "0" {
                             for (n, s, l) in inner_stops {
                                 stops.push((n, at + s, l));
@@ -1940,7 +1964,10 @@ fn word_candidates(
     let prefix_key = prefix.to_lowercase();
     // Snippet del linguaggio (trigger come etichetta).
     if inputs.snippets_enabled {
-        for (lang, defs) in data::SNIPPETS {
+        for (lang, defs) in data::SNIPPETS
+            .iter()
+            .chain(crate::completion_code::SNIPPETS.iter())
+        {
             if *lang != inputs.language {
                 continue;
             }
@@ -2540,5 +2567,38 @@ mod tests {
         };
         let out = candidates_with_scoring(&detected, &inp, &scoring, 0, false);
         assert!(out.is_empty(), "api_dict spento: {out:?}");
+    }
+
+    #[test]
+    fn expands_lsp_snippets_and_choices() {
+        let (text, caret, select, stops) =
+            expand_lsp_snippet("fn ${1:name}(${2}) -> ${3:()} {\n    ${0}\n}");
+        assert_eq!(text, "fn name() -> () {\n    \n}");
+        assert_eq!(&text[caret..caret + select], "name");
+        assert!(!stops.is_empty());
+        let (text, caret, select, _) = expand_lsp_snippet("pub ${1|fn,struct,enum|} ${2:name}");
+        assert_eq!(text, "pub fn name");
+        assert_eq!(caret, 4);
+        assert_eq!(select, 2);
+    }
+
+    #[test]
+    fn code_languages_have_snippets_and_api_terms() {
+        for language in ["c++", "go", "rust", "typescript"] {
+            assert!(
+                crate::completion_code::SNIPPETS
+                    .iter()
+                    .any(|(lang, defs)| *lang == language && !defs.is_empty()),
+                "snippet mancanti per {language}"
+            );
+        }
+        for language in ["go", "rust"] {
+            assert!(
+                crate::completion_code::API_TERMS
+                    .iter()
+                    .any(|(lang, terms)| *lang == language && !terms.is_empty()),
+                "termini API mancanti per {language}"
+            );
+        }
     }
 }

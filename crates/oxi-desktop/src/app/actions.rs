@@ -2091,7 +2091,7 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
         }
         Action::ProjectTasks => {
             let dir = active_path(state)
-                .and_then(|path| path.parent().map(Path::to_path_buf))
+                .map(|path| project_directory(&path))
                 .unwrap_or_else(|| state.file_browser_root.clone());
             // tasks.json utente (formato Zed, interop inclusa) risolti sul
             // documento attivo, poi le attività scoperte per progetto.

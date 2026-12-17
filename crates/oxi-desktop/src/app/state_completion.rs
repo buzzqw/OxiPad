@@ -105,7 +105,13 @@ impl State {
             _ => false,
         };
         let mut diags: Vec<oxi_editor::Diagnostic> = Vec::new();
-        let spell_enabled = self.settings.spell_check();
+        // L'ortografia vale per la prosa: nei file di codice gli
+        // identificatori non devono diventare squiggle rossi.
+        let code_document = self
+            .documents
+            .get(&tab)
+            .is_some_and(|editor| matches!(editor.highlight_mode(), HighlightMode::Code(_)));
+        let spell_enabled = self.settings.spell_check() && !code_document;
         if active_path.is_some()
             && self
                 .documents
@@ -252,6 +258,14 @@ impl State {
         let Some(tab) = self.active() else {
             return Task::none();
         };
+        if self
+            .documents
+            .get(&tab)
+            .is_some_and(|editor| matches!(editor.highlight_mode(), HighlightMode::Code(_)))
+        {
+            self.spell_checked_revision = None;
+            return Task::none();
+        }
         let Some(revision) = self.documents.get(&tab).map(Editor::revision) else {
             return Task::none();
         };
@@ -885,6 +899,7 @@ impl State {
         let language = completion_language_key(mode);
         let api_terms: &[&str] = completion_data::API_TERMS
             .iter()
+            .chain(completion_code::API_TERMS.iter())
             .find(|(name, _)| *name == language)
             .map_or(&[], |(_, terms)| terms);
         let usage_map = self.settings.completion_usage_map();
@@ -975,12 +990,100 @@ impl State {
         self.completion_open = true;
     }
 
+    /// Applica un completamento LSP con le sue `additionalTextEdits`
+    /// (es. auto-import) in un'unica transazione: le coordinate sono
+    /// riferite al testo originale e gli edit si applicano dal fondo.
+    fn apply_completion_lsp_edits(
+        &mut self,
+        tab: TabId,
+        candidate: &completion::Candidate,
+        item: &CompletionItem,
+        start: usize,
+    ) -> bool {
+        let Some(editor) = self.documents.get(&tab) else {
+            return false;
+        };
+        let text = editor.text().to_string();
+        let caret = (editor.selection().head.0 as usize).min(text.len());
+        let from = start.min(caret);
+        let to = caret;
+        let insert_caret = candidate
+            .caret_at
+            .unwrap_or(candidate.insert.len())
+            .min(candidate.insert.len());
+        let mut edits: Vec<(usize, usize, String)> = Vec::new();
+        let mut delta_before: i64 = 0;
+        for extra in &item.additional_edits {
+            let extra_start = oxi_lsp::text_offset(&text, extra.start_line, extra.start_column);
+            let extra_end = oxi_lsp::text_offset(&text, extra.end_line, extra.end_column);
+            if extra_start > extra_end || extra_end > text.len() {
+                return false;
+            }
+            if extra_end <= from {
+                delta_before += extra.new_text.len() as i64 - (extra_end - extra_start) as i64;
+            }
+            edits.push((extra_start, extra_end, extra.new_text.clone()));
+        }
+        edits.push((from, to, candidate.insert.clone()));
+        edits.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)));
+        let mut previous_start = usize::MAX;
+        for (edit_start, edit_end, _) in &edits {
+            if *edit_start > *edit_end
+                || *edit_end > text.len()
+                || !text.is_char_boundary(*edit_start)
+                || !text.is_char_boundary(*edit_end)
+                || *edit_end > previous_start
+            {
+                return false;
+            }
+            previous_start = *edit_start;
+        }
+        let mut updated = text.clone();
+        for (edit_start, edit_end, replacement) in &edits {
+            updated.replace_range(*edit_start..*edit_end, replacement);
+        }
+        let new_from = (from as i64 + delta_before).max(0) as usize;
+        let new_caret = (new_from + insert_caret).min(updated.len());
+        let selection = (
+            new_caret,
+            (new_caret + candidate.select_len).min(updated.len()),
+        );
+        let changed = self.edit_with(|source, _| {
+            (source == text).then(|| textops::Edit {
+                start: 0,
+                end: source.len(),
+                text: updated.clone(),
+                selection,
+            })
+        });
+        if !changed {
+            return false;
+        }
+        self.activate_snippet_stops(candidate, new_from);
+        self.status = format!("Inserito {}", candidate.label);
+        true
+    }
+
     /// Accetta la voce `index` del popup locale (o LSP se locale vuoto).
     pub(crate) fn accept_completion(&mut self, index: usize) {
         let Some(tab) = self.active() else { return };
         let candidate = self.completion_items.get(index).cloned();
         if let Some(mut candidate) = candidate {
             let start = self.completion_replace_start;
+            // Voce LSP con modifiche aggiuntive (auto-import, qualificatori):
+            // si applicano insieme all'inserimento.
+            if candidate.kind == "lsp"
+                && let Some(item) = candidate
+                    .lsp_index
+                    .and_then(|index| self.lsp_completions.get(index))
+                    .filter(|item| !item.additional_edits.is_empty())
+                    .cloned()
+                && self.apply_completion_lsp_edits(tab, &candidate, &item, start)
+            {
+                self.track_candidate_usage(&candidate);
+                self.close_local_completion(false);
+                return;
+            }
             // Auto-close ambiente: accettare \begin{env<caret>} inserisce
             // anche \end{env} (TeXstudio), consumando l'eventuale `}` già
             // auto-chiusa alla digitazione di `{`.

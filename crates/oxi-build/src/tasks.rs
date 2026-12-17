@@ -1,7 +1,7 @@
 //! Scoperta delle attività di progetto (port di
 //! `BuildManager.discover_tasks`): Makefile, script npm, taskipy,
-//! comandi Cargo fissi, CMake, Docker e justfile nella directory
-//! del documento.
+//! comandi Cargo fissi, Go (go.mod), TypeScript (tsconfig.json), CMake,
+//! Docker e justfile nella directory del progetto.
 
 use std::fs;
 use std::path::Path;
@@ -48,7 +48,8 @@ fn targets_in_file(path: &Path) -> Vec<String> {
 }
 
 /// Scopre le attività nella directory `directory`, nell'ordine
-/// upstream: Makefile, npm, taskipy, Cargo, CMake, Docker, just.
+/// upstream: Makefile, npm, taskipy, Cargo, Go, TypeScript, CMake,
+/// Docker, just.
 #[must_use]
 pub fn discover_tasks(directory: &Path) -> Vec<ProjectTask> {
     let mut tasks = Vec::new();
@@ -123,6 +124,24 @@ pub fn discover_tasks(directory: &Path) -> Vec<ProjectTask> {
             "cargo clean",
         ] {
             push(&mut tasks, command, command, "Cargo.toml");
+        }
+    }
+
+    if directory.join("go.mod").exists() {
+        for command in [
+            "go build ./...",
+            "go run .",
+            "go test ./...",
+            "go vet ./...",
+            "gofmt -w .",
+        ] {
+            push(&mut tasks, command, command, "go.mod");
+        }
+    }
+
+    if directory.join("tsconfig.json").exists() {
+        for command in ["tsc --noEmit", "tsc --watch"] {
+            push(&mut tasks, command, command, "tsconfig.json");
         }
     }
 
@@ -210,6 +229,8 @@ mod tests {
         )
         .unwrap();
         fs::write(dir.join("Cargo.toml"), "[package]\nname = \"x\"\n").unwrap();
+        fs::write(dir.join("go.mod"), "module example.com/x\n").unwrap();
+        fs::write(dir.join("tsconfig.json"), "{}\n").unwrap();
         fs::write(
             dir.join("pyproject.toml"),
             "[tool.taskipy.tasks]\nlint = \"ruff check .\"\n[build-system]\nfoo = \"ignore\"\n",
@@ -221,6 +242,8 @@ mod tests {
         assert!(!names.contains(&"make all"), "{names:?}");
         assert!(names.contains(&"npm run dev"), "{names:?}");
         assert!(names.contains(&"cargo test"), "{names:?}");
+        assert!(names.contains(&"go test ./..."), "{names:?}");
+        assert!(names.contains(&"tsc --noEmit"), "{names:?}");
         assert!(names.contains(&"lint"), "{names:?}");
         assert!(!names.contains(&"foo"), "{names:?}");
         let lint = tasks.iter().find(|task| task.name == "lint").unwrap();

@@ -1681,6 +1681,7 @@ impl State {
         self.settings.push_recent(&path);
         local_history::snapshot(self, &path, &bytes);
         chktex_after_save(self, &path);
+        lsp_after_save(self, &path);
         user_languages::after_save(self, &path);
         true
     }
