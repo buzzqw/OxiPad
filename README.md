@@ -126,6 +126,21 @@ frame) is p50 2.4 ms, p99 5.8 ms; the LaTeX lexer scans 3 MB in 7.5 ms
 `python3 tools/bench_editors.py`, `tools/bench/bench_ui_latency.py` and
 `cargo run --release -p oxi-latex-lexer --example bench -- samples/OBSSv2.tex`.
 
+After the December 2026 optimization pass, measurements on the same machine
+with the `fast` profile (commit `9b50e2d`, Xvfb, software rendering; raw UI
+samples in [`docs/bench/2026-12-17-fast-ui.json`](docs/bench/2026-12-17-fast-ui.json)):
+
+- Typing latency on a 1 MB LaTeX file (200 keys, key to frame):
+  base p50 3.26 ms / p99 4.75 ms; outline 3.22 / 4.62 ms;
+  preview 3.55 / 5.05 ms; minimap 3.42 / 5.22 ms.
+- Headless P2 benchmark (300 samples): p50 0.19 ms, p99 0.26 ms, max 10.42 ms.
+- Startup 0.24 s, open 3 MB `.tex` 0.32 s, PSS 54 MB idle / 68 MB with the
+  3 MB file, idle CPU 0 % (3-run medians). Geany: 0.41 s / 0.49 s / 72 MB /
+  85 MB / 0.25 %; Mousepad: 0.27 s / 0.37 s / 56 MB / 86 MB / 0 %.
+- LaTeX lexer: 3 MB in 12.2 ms (245 MB/s). The 7.5 ms / 398 MB/s figure
+  above is from the `release` (LTO) profile, so the two are not directly
+  comparable.
+
 ## Documentation
 
 | Document | What's inside |

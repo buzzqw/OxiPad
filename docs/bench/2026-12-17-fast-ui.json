@@ -1,0 +1,266 @@
+[
+  {
+    "scenario": "base",
+    "keys_injected": 220,
+    "keys_measured": 200,
+    "interval_ms": 20,
+    "summary": {
+      "latency_ms": {
+        "p50": 3.258,
+        "p95": 4.338,
+        "p99": 4.748,
+        "max": 5.002,
+        "mean": 3.427415
+      },
+      "update_ms": {
+        "p50": 2.335,
+        "p95": 3.321,
+        "p99": 3.809,
+        "max": 4.072,
+        "mean": 2.4751
+      },
+      "view_ms": {
+        "p50": 0.321,
+        "p95": 0.429,
+        "p99": 0.529,
+        "max": 0.625,
+        "mean": 0.33664
+      },
+      "draw_ms": {
+        "p50": 0.31,
+        "p95": 0.395,
+        "p99": 0.439,
+        "max": 0.487,
+        "mean": 0.31687
+      },
+      "minimap_ms": {
+        "p50": 0.0,
+        "p95": 0.0,
+        "p99": 0.0,
+        "max": 0.0,
+        "mean": 0.0
+      },
+      "menus_ms": {
+        "p50": 0.0,
+        "p95": 0.0,
+        "p99": 0.0,
+        "max": 0.0,
+        "mean": 0.0
+      }
+    },
+    "counters": {
+      "mouse_events_total": 3,
+      "menus_calls_total": 0,
+      "menus_builds_total": 0,
+      "outline_refreshes_total": 1,
+      "preview_refreshes_total": 1
+    },
+    "coalesced": 0,
+    "sync_misses": 0,
+    "document": "bench.tex",
+    "document_bytes": 1048576,
+    "rss_open_mb": 91.2421875,
+    "rss_typed_mb": 148.45703125,
+    "idle_cpu_pct": 0.20000000000000018,
+    "typing_cpu_pct": 80.99825081018682,
+    "log": "/tmp/oxipad-bench-base-9vliorif/app.log"
+  },
+  {
+    "scenario": "outline",
+    "keys_injected": 220,
+    "keys_measured": 200,
+    "interval_ms": 20,
+    "summary": {
+      "latency_ms": {
+        "p50": 3.218,
+        "p95": 4.303,
+        "p99": 4.624,
+        "max": 5.264,
+        "mean": 3.3834
+      },
+      "update_ms": {
+        "p50": 2.306,
+        "p95": 3.28,
+        "p99": 3.631,
+        "max": 4.047,
+        "mean": 2.446075
+      },
+      "view_ms": {
+        "p50": 0.317,
+        "p95": 0.439,
+        "p99": 0.5,
+        "max": 0.687,
+        "mean": 0.332615
+      },
+      "draw_ms": {
+        "p50": 0.304,
+        "p95": 0.371,
+        "p99": 0.419,
+        "max": 0.589,
+        "mean": 0.31254000000000004
+      },
+      "minimap_ms": {
+        "p50": 0.0,
+        "p95": 0.0,
+        "p99": 0.0,
+        "max": 0.0,
+        "mean": 0.0
+      },
+      "menus_ms": {
+        "p50": 0.0,
+        "p95": 0.0,
+        "p99": 0.0,
+        "max": 0.0,
+        "mean": 0.0
+      }
+    },
+    "counters": {
+      "mouse_events_total": 3,
+      "menus_calls_total": 0,
+      "menus_builds_total": 0,
+      "outline_refreshes_total": 1,
+      "preview_refreshes_total": 1
+    },
+    "coalesced": 0,
+    "sync_misses": 0,
+    "document": "bench.tex",
+    "document_bytes": 1048576,
+    "rss_open_mb": 91.11328125,
+    "rss_typed_mb": 144.03515625,
+    "idle_cpu_pct": 0.0,
+    "typing_cpu_pct": 79.92793114453187,
+    "log": "/tmp/oxipad-bench-outline-lgba0n0e/app.log"
+  },
+  {
+    "scenario": "preview",
+    "keys_injected": 220,
+    "keys_measured": 200,
+    "interval_ms": 20,
+    "summary": {
+      "latency_ms": {
+        "p50": 3.554,
+        "p95": 4.437,
+        "p99": 5.055,
+        "max": 5.623,
+        "mean": 3.67542
+      },
+      "update_ms": {
+        "p50": 2.38,
+        "p95": 3.198,
+        "p99": 3.909,
+        "max": 4.287,
+        "mean": 2.46298
+      },
+      "view_ms": {
+        "p50": 0.401,
+        "p95": 0.706,
+        "p99": 0.813,
+        "max": 0.899,
+        "mean": 0.450375
+      },
+      "draw_ms": {
+        "p50": 0.304,
+        "p95": 0.599,
+        "p99": 0.749,
+        "max": 0.877,
+        "mean": 0.35276
+      },
+      "minimap_ms": {
+        "p50": 0.0,
+        "p95": 0.0,
+        "p99": 0.0,
+        "max": 0.0,
+        "mean": 0.0
+      },
+      "menus_ms": {
+        "p50": 0.0,
+        "p95": 0.0,
+        "p99": 0.0,
+        "max": 0.0,
+        "mean": 0.0
+      }
+    },
+    "counters": {
+      "mouse_events_total": 3,
+      "menus_calls_total": 0,
+      "menus_builds_total": 0,
+      "outline_refreshes_total": 1,
+      "preview_refreshes_total": 1
+    },
+    "coalesced": 0,
+    "sync_misses": 0,
+    "document": "bench.tex",
+    "document_bytes": 1048576,
+    "rss_open_mb": 91.56640625,
+    "rss_typed_mb": 142.01953125,
+    "idle_cpu_pct": 0.0,
+    "typing_cpu_pct": 81.65609082724374,
+    "log": "/tmp/oxipad-bench-preview-yvmgedoq/app.log"
+  },
+  {
+    "scenario": "minimap",
+    "keys_injected": 220,
+    "keys_measured": 200,
+    "interval_ms": 20,
+    "summary": {
+      "latency_ms": {
+        "p50": 3.42,
+        "p95": 4.569,
+        "p99": 5.218,
+        "max": 5.947,
+        "mean": 3.57998
+      },
+      "update_ms": {
+        "p50": 2.311,
+        "p95": 3.245,
+        "p99": 3.92,
+        "max": 4.201,
+        "mean": 2.448395
+      },
+      "view_ms": {
+        "p50": 0.34,
+        "p95": 0.673,
+        "p99": 0.825,
+        "max": 3.106,
+        "mean": 0.42705
+      },
+      "draw_ms": {
+        "p50": 0.343,
+        "p95": 0.449,
+        "p99": 0.55,
+        "max": 0.653,
+        "mean": 0.34527
+      },
+      "minimap_ms": {
+        "p50": 0.326,
+        "p95": 0.381,
+        "p99": 0.421,
+        "max": 0.456,
+        "mean": 0.327905
+      },
+      "menus_ms": {
+        "p50": 0.0,
+        "p95": 0.0,
+        "p99": 0.0,
+        "max": 0.0,
+        "mean": 0.0
+      }
+    },
+    "counters": {
+      "mouse_events_total": 3,
+      "menus_calls_total": 1,
+      "menus_builds_total": 1,
+      "outline_refreshes_total": 1,
+      "preview_refreshes_total": 1
+    },
+    "coalesced": 0,
+    "sync_misses": 0,
+    "document": "bench.tex",
+    "document_bytes": 1048576,
+    "rss_open_mb": 92.03125,
+    "rss_typed_mb": 161.203125,
+    "idle_cpu_pct": 0.0,
+    "typing_cpu_pct": 92.37235376367072,
+    "log": "/tmp/oxipad-bench-minimap-0nvnutkd/app.log"
+  }
+]

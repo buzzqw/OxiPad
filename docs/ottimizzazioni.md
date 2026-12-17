@@ -18,6 +18,25 @@ is marked as an estimate. Measurement tools already present: `tools/bench/`
   wrong thread (`async move { blocking }` in iced, or even inline in
   `update()`). Only 2 uses of `spawn_blocking` in all of `oxi-desktop`.
 
+## Measured after the optimization pass (2026-12-17)
+
+Profile `fast`, commit `9b50e2d`, same machine and Xvfb software display as the
+README baseline. Raw UI samples: `docs/bench/2026-12-17-fast-ui.json`.
+These numbers are not directly comparable with the release-profile figures in
+the README (LTO), so both references are kept with their profile stated.
+
+- UI typing latency, 1 MB LaTeX, 200 measured keys (key to frame):
+  base p50 3.26 ms / p99 4.75 ms; outline 3.22 / 4.62 ms;
+  preview 3.55 / 5.05 ms; minimap 3.42 / 5.22 ms.
+- Headless P2 benchmark (`OXIPAD_P2_BENCH=1`, 300 samples): p50 0.19 ms,
+  p99 0.26 ms, max 10.42 ms.
+- Startup/memory (`tools/bench_editors.py`, 3 runs):
+  OxiPad 0.24 s startup, 0.32 s open 3 MB `.tex`, PSS 54 MB idle / 68 MB with
+  file, CPU 0 %; Geany 0.41 s / 0.49 s / 72 MB / 85 MB / 0.25 %;
+  Mousepad 0.27 s / 0.37 s / 56 MB / 86 MB / 0 %.
+- LaTeX lexer (`samples/OBSSv2.tex`, 3 MB): 12.2 ms, 245 MB/s (`fast`;
+  the release-profile baseline is 7.5 ms, 398 MB/s).
+
 ## P0 — verified freezes and per-keystroke costs
 
 1. **Synchronous Git gutter/blame in `update()`** — `ensure_git()` →
