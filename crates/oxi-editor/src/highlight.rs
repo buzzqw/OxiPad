@@ -1811,6 +1811,25 @@ mod tests {
     }
 
     #[test]
+    fn semantic_tokens_override_lexer_colours() {
+        let mut editor = Editor::from_text("let x = 1;\n");
+        editor.set_highlight_mode(HighlightMode::Code(languages::by_alias("rust").unwrap()));
+        let before = expand(editor.line_text(0), &editor.highlight_lines(0, 0)[0]);
+        assert!(before.contains(&HighlightClass::Keyword));
+        editor.set_semantic_tokens(vec![(0, 3, HighlightClass::Function)]);
+        let after = expand(editor.line_text(0), &editor.highlight_lines(0, 0)[0]);
+        assert_eq!(&after[..3], &[HighlightClass::Function; 3]);
+        assert_eq!(after[3], HighlightClass::Default);
+        // I token oltre la riga richiesta non toccano le altre righe.
+        editor.set_semantic_tokens(vec![
+            (0, 3, HighlightClass::Function),
+            (4, 5, HighlightClass::Class),
+        ]);
+        let lines = editor.highlight_lines(1, 1);
+        assert!(lines[0].is_empty());
+    }
+
+    #[test]
     fn code_brackets_are_coloured_by_depth_except_in_strings_and_comments() {
         let text = "fn f() {\n    let a = (1 + [2]); // ) non conta\n    let s = \"} non conta\";\n    {\n    }\n}\n";
         let mut editor = Editor::from_text(text);

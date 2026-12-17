@@ -266,6 +266,139 @@ pub(crate) fn start_lsp_rename(state: &mut State, new_name: String) -> Task<Msg>
     )
 }
 
+/// Classe di evidenziazione per un tipo di token semantico LSP. I tipi
+/// senza un colore dedicato restituiscono `None` (resta il colore del lexer).
+pub(crate) fn semantic_highlight_class(kind: &str) -> Option<oxi_editor::HighlightClass> {
+    use oxi_editor::HighlightClass as Class;
+    Some(match kind {
+        "namespace" => Class::Namespace,
+        "type" | "typeParameter" => Class::KeywordType,
+        "class" | "enum" | "interface" | "struct" => Class::Class,
+        "property" | "enumMember" | "event" => Class::Builtin,
+        "function" | "method" | "macro" => Class::Function,
+        "keyword" | "modifier" => Class::Keyword,
+        "comment" => Class::CommentLine,
+        "string" | "regexp" => Class::String,
+        "number" => Class::Number,
+        "operator" => Class::Operator,
+        "decorator" => Class::Decorator,
+        _ => return None,
+    })
+}
+
+/// Applica all'editor della scheda i token semantici in cache per la sua
+/// revisione corrente.
+pub(crate) fn apply_semantic_tokens(state: &mut State, tab: TabId) {
+    let revision = state.documents.get(&tab).map(Editor::revision);
+    let tokens = state
+        .lsp_semantic_cache
+        .get(&tab)
+        .filter(|(cached, _)| Some(*cached) == revision)
+        .map(|(_, tokens)| tokens.clone());
+    let ranges: Vec<(u64, u64, oxi_editor::HighlightClass)> = tokens
+        .as_deref()
+        .unwrap_or(&[])
+        .iter()
+        .filter_map(|token| {
+            semantic_highlight_class(&token.kind)
+                .map(|class| (token.start as u64, token.end as u64, class))
+        })
+        .collect();
+    if let Some(editor) = state.documents.get_mut(&tab)
+        && editor.semantic_tokens() != ranges.as_slice()
+    {
+        editor.set_semantic_tokens(ranges);
+    }
+}
+
+/// Richiesta asincrona dei token semantici per una scheda di codice.
+pub(crate) fn start_lsp_semantic(state: &State, tab: TabId, revision: u64) -> Option<Task<Msg>> {
+    let path = state
+        .model
+        .snapshot()
+        .tabs
+        .iter()
+        .find(|entry| entry.id == tab)?
+        .path
+        .clone()?;
+    let server = LspServer::for_path(&path)?;
+    let editor = state.documents.get(&tab)?;
+    if editor.revision() != revision || editor.len_bytes() > 64 * 1024 * 1024 {
+        return None;
+    }
+    let text = editor.text().to_string();
+    Some(Task::perform(
+        async move {
+            let result = lsp_blocking(move || {
+                oxi_lsp::semantic_tokens(&server, &path, &text, Duration::from_secs(6))
+                    .map_err(|error| error.to_string())
+            })
+            .await;
+            (tab, revision, result)
+        },
+        |(tab, revision, result)| Msg::LspSemanticDone(tab, revision, result),
+    ))
+}
+
+/// Applica la cache semantica della scheda attiva o richiede i token al
+/// server se la revisione corrente non è ancora coperta.
+pub(crate) fn request_semantic_active(state: &mut State) -> Task<Msg> {
+    let Some(tab) = state.active() else {
+        return Task::none();
+    };
+    let Some(revision) = state.documents.get(&tab).map(Editor::revision) else {
+        return Task::none();
+    };
+    let Some(path) = state
+        .model
+        .snapshot()
+        .tabs
+        .iter()
+        .find(|entry| entry.id == tab)
+        .and_then(|entry| entry.path.clone())
+    else {
+        return Task::none();
+    };
+    let eligible = state.settings.autocomplete_lsp()
+        && state
+            .documents
+            .get(&tab)
+            .is_some_and(|editor| matches!(editor.highlight_mode(), HighlightMode::Code(_)))
+        && LspServer::for_path(&path).is_some();
+    if !eligible {
+        if let Some(editor) = state.documents.get_mut(&tab)
+            && !editor.semantic_tokens().is_empty()
+        {
+            editor.set_semantic_tokens(Vec::new());
+        }
+        return Task::none();
+    }
+    if state
+        .lsp_semantic_cache
+        .get(&tab)
+        .is_some_and(|(cached, _)| *cached == revision)
+    {
+        apply_semantic_tokens(state, tab);
+        return Task::none();
+    }
+    if state.lsp_semantic_pending.get(&tab) == Some(&revision) {
+        return Task::none();
+    }
+    if let Some(editor) = state.documents.get_mut(&tab)
+        && !editor.semantic_tokens().is_empty()
+    {
+        editor.set_semantic_tokens(Vec::new());
+    }
+    state.lsp_semantic_pending.insert(tab, revision);
+    match start_lsp_semantic(state, tab, revision) {
+        Some(task) => task,
+        None => {
+            state.lsp_semantic_pending.remove(&tab);
+            Task::none()
+        }
+    }
+}
+
 /// Caratteri che aprono il completamento LSP nei file di codice: accesso a
 /// membri/campi (`.`, `->`, `::`), percorsi (`/`) e stringhe (virgolette).
 pub(crate) fn lsp_completion_trigger(text: &str) -> bool {

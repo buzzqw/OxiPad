@@ -764,6 +764,9 @@ pub struct Editor {
     bookmarks: std::collections::BTreeSet<u64>,
     /// Breakpoint del debugger (righe logiche 0-based) nel gutter.
     breakpoints: std::collections::BTreeSet<u64>,
+    /// Token semantici LSP (offset byte assoluti) che sovrascrivono i colori
+    /// del lexer nelle righe visibili.
+    semantic_tokens: Vec<(u64, u64, HighlightClass)>,
     keyboard_enabled: bool,
     focus_request: u64,
     vim_enabled: bool,
@@ -797,6 +800,78 @@ pub struct Editor {
     mapped_snapshot_min: usize,
     #[cfg(feature = "highlight")]
     highlighter: RefCell<Highlighter>,
+}
+
+/// Sovrascrive gli span del lexer con i token semantici LSP, spezzando gli
+/// span ai confini dei token.
+fn apply_semantic_overlay(
+    tokens: &[(u64, u64, HighlightClass)],
+    line_starts: &[usize],
+    first: usize,
+    lines: &mut [Vec<HighlightSpan>],
+) {
+    if tokens.is_empty() || line_starts.is_empty() {
+        return;
+    }
+    for &(token_start, token_end, class) in tokens {
+        let token_start = token_start as usize;
+        let token_end = token_end as usize;
+        if token_end <= token_start {
+            continue;
+        }
+        let start_line = line_starts
+            .partition_point(|&start| start <= token_start)
+            .saturating_sub(1);
+        let end_line = line_starts
+            .partition_point(|&start| start <= token_end.saturating_sub(1))
+            .saturating_sub(1);
+        for line in start_line..=end_line {
+            if line < first || line >= first + lines.len() {
+                continue;
+            }
+            let Some(&line_start) = line_starts.get(line) else {
+                continue;
+            };
+            let line_limit = line_starts.get(line + 1).copied().unwrap_or(usize::MAX);
+            let seg_start = token_start.max(line_start) - line_start;
+            let seg_end = token_end.min(line_limit) - line_start;
+            if seg_end <= seg_start {
+                continue;
+            }
+            let spans = &mut lines[line - first];
+            let mut out = Vec::with_capacity(spans.len() + 2);
+            for span in spans.drain(..) {
+                if span.end <= seg_start || span.start >= seg_end {
+                    out.push(span);
+                    continue;
+                }
+                if span.start < seg_start {
+                    out.push(HighlightSpan {
+                        start: span.start,
+                        end: seg_start,
+                        class: span.class,
+                    });
+                }
+                let overlap_start = span.start.max(seg_start);
+                let overlap_end = span.end.min(seg_end);
+                if overlap_end > overlap_start {
+                    out.push(HighlightSpan {
+                        start: overlap_start,
+                        end: overlap_end,
+                        class,
+                    });
+                }
+                if span.end > seg_end {
+                    out.push(HighlightSpan {
+                        start: seg_end,
+                        end: span.end,
+                        class: span.class,
+                    });
+                }
+            }
+            *spans = out;
+        }
+    }
 }
 
 impl fmt::Debug for Editor {
@@ -872,6 +947,7 @@ impl Editor {
             git_blame: BTreeMap::new(),
             bookmarks: std::collections::BTreeSet::new(),
             breakpoints: std::collections::BTreeSet::new(),
+            semantic_tokens: Vec::new(),
             keyboard_enabled: true,
             focus_request: 0,
             vim_enabled: false,
@@ -1053,9 +1129,14 @@ impl Editor {
         let Some(starts) = self.line_starts.as_flat() else {
             return vec![Vec::new(); last - first + 1];
         };
-        self.highlighter
+        let mut lines = self
+            .highlighter
             .borrow_mut()
-            .lines(self.whole(), starts, first, last)
+            .lines(self.whole(), starts, first, last);
+        if !self.semantic_tokens.is_empty() {
+            apply_semantic_overlay(&self.semantic_tokens, starts, first, &mut lines);
+        }
+        lines
     }
 
     /// Impronta di tutto ciò che il widget disegna: usata dalla cache del
@@ -1113,6 +1194,7 @@ impl Editor {
         self.git_blame.hash(&mut hasher);
         self.bookmarks.hash(&mut hasher);
         self.breakpoints.hash(&mut hasher);
+        self.semantic_tokens.hash(&mut hasher);
         #[cfg(feature = "highlight")]
         if let Ok(highlighter) = self.highlighter.try_borrow() {
             std::mem::discriminant(&highlighter.mode()).hash(&mut hasher);
@@ -1594,6 +1676,16 @@ impl Editor {
     #[must_use]
     pub fn breakpoints(&self) -> &std::collections::BTreeSet<u64> {
         &self.breakpoints
+    }
+
+    /// Sostituisce i token semantici LSP (offset byte assoluti e classe).
+    pub fn set_semantic_tokens(&mut self, tokens: Vec<(u64, u64, HighlightClass)>) {
+        self.semantic_tokens = tokens;
+    }
+
+    #[must_use]
+    pub fn semantic_tokens(&self) -> &[(u64, u64, HighlightClass)] {
+        &self.semantic_tokens
     }
 
     /// Autore per riga (0-based) del blame git.

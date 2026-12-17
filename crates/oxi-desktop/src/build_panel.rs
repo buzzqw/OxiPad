@@ -1103,6 +1103,28 @@ fn debug_view(state: &State) -> Element<'_, Msg> {
     }
     let mut variables = column![].spacing(0);
     if let Some(session) = session {
+        if !session.watches.is_empty() {
+            variables = variables.push(
+                text("Watch")
+                    .size(11)
+                    .font(Font {
+                        weight: iced::font::Weight::Bold,
+                        ..Font::DEFAULT
+                    })
+                    .color(c.text),
+            );
+            for (expression, value) in &session.watches {
+                variables = variables.push(
+                    container(
+                        text(format!("  {expression} = {value}"))
+                            .size(11)
+                            .font(Font::MONOSPACE)
+                            .color(c.text),
+                    )
+                    .padding(Padding::from([1.0, 4.0])),
+                );
+            }
+        }
         for scope in &session.scopes {
             variables = variables.push(text(scope.name.clone()).size(11).color(c.text_dim));
             for variable in &scope.variables {
@@ -1150,8 +1172,21 @@ fn debug_view(state: &State) -> Element<'_, Msg> {
     )
     .anchor_bottom()
     .height(Length::Fill);
+    let watch_input = row![
+        text_input("Watch: espressione da valutare…", &state.debug_watch)
+            .style(qt_line_edit_style(c))
+            .on_input(Msg::DebugWatchInput)
+            .on_submit(Msg::DebugWatchSubmit)
+            .size(11)
+            .padding(Padding::from([3.0, 6.0]))
+            .width(Length::Fill),
+        small_button(c, "Valuta", paused.then_some(Msg::DebugWatchSubmit), c.text),
+    ]
+    .spacing(4)
+    .align_y(iced::Alignment::Center);
     column![
         controls,
+        watch_input,
         container(text(status).size(11).color(c.text_dim)).padding(Padding::from([2.0, 8.0])),
         container(scrollable(frames).height(Length::Fixed(140.0))).height(Length::Fixed(140.0)),
         container(scrollable(variables).height(Length::Fixed(180.0))).height(Length::Fixed(180.0)),

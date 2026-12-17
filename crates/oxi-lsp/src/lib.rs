@@ -134,6 +134,14 @@ pub struct CompletionItem {
     pub additional_edits: Vec<TextEdit>,
 }
 
+/// Token semantico già convertito in offset byte sul testo.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SemanticToken {
+    pub start: usize,
+    pub end: usize,
+    pub kind: String,
+}
+
 /// Un parametro di una firma (`signatureHelp`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SignatureParameter {
@@ -508,6 +516,8 @@ struct PersistentSession {
     recent_diagnostics: DiagnosticsCache,
     /// Modifiche ricevute via `workspace/applyEdit` durante un comando.
     pending_edits: Vec<(PathBuf, Vec<TextEdit>)>,
+    /// Legenda `semanticTokensProvider.legend.tokenTypes` del server.
+    semantic_token_types: Vec<String>,
 }
 
 impl Drop for PersistentSession {
@@ -711,6 +721,32 @@ impl PersistentSession {
         Ok(group_edits(edits))
     }
 
+    fn semantic_tokens(
+        &mut self,
+        server: &LspServer,
+        path: &Path,
+        text: &str,
+        timeout: Duration,
+    ) -> Result<Vec<SemanticToken>, LspError> {
+        if self.semantic_token_types.is_empty() {
+            return Ok(Vec::new());
+        }
+        let uri = path_to_uri(path);
+        let response = self.request(
+            server,
+            path,
+            text,
+            "textDocument/semanticTokens/full",
+            json!({"textDocument": {"uri": uri}}),
+            timeout,
+        )?;
+        Ok(decode_semantic_tokens(
+            text,
+            &self.semantic_token_types,
+            response.get("result").unwrap_or(&Value::Null),
+        ))
+    }
+
     fn diagnostics(
         &mut self,
         server: &LspServer,
@@ -880,6 +916,24 @@ fn spawn_session(
                     "processId": std::process::id(),
                     "rootUri": root_uri,
                     "capabilities": {
+                        "semanticTokens": {
+                            "requests": {"full": true, "range": false},
+                            "tokenTypes": [
+                                "namespace", "type", "class", "enum", "interface",
+                                "struct", "typeParameter", "parameter", "variable",
+                                "property", "enumMember", "event", "function", "method",
+                                "macro", "keyword", "modifier", "comment", "string",
+                                "number", "regexp", "operator", "decorator"
+                            ],
+                            "tokenModifiers": [
+                                "declaration", "definition", "readonly", "static",
+                                "deprecated", "abstract", "async", "modification",
+                                "documentation", "defaultLibrary"
+                            ],
+                            "formats": ["relative"],
+                            "overlappingTokenSupport": false,
+                            "multilineTokenSupport": false
+                        },
                         "textDocument": {
                             "completion": {"completionItem": {"snippetSupport": true}},
                             "hover": {"contentFormat": ["plaintext", "markdown"]},
@@ -906,15 +960,30 @@ fn spawn_session(
                 }
             }),
         )?;
-        wait_response(&receiver, 1, timeout)?;
+        let initialize = wait_response(&receiver, 1, timeout)?;
+        let semantic_token_types = initialize
+            .get("result")
+            .and_then(|result| result.get("capabilities"))
+            .and_then(|capabilities| capabilities.get("semanticTokensProvider"))
+            .and_then(|provider| provider.get("legend"))
+            .and_then(|legend| legend.get("tokenTypes"))
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
         write_message(
             &mut stdin,
             &json!({"jsonrpc":"2.0","method":"initialized","params":{}}),
         )?;
-        Ok((stdin, receiver))
+        Ok((stdin, receiver, semantic_token_types))
     })();
     match result {
-        Ok((stdin, receiver)) => Ok(PersistentSession {
+        Ok((stdin, receiver, semantic_token_types)) => Ok(PersistentSession {
             child,
             stdin,
             receiver,
@@ -922,6 +991,7 @@ fn spawn_session(
             documents: HashMap::new(),
             recent_diagnostics: recent,
             pending_edits: Vec::new(),
+            semantic_token_types,
         }),
         Err(error) => {
             let _ = child.kill();
@@ -1387,6 +1457,79 @@ pub fn document_symbols(
         response.get("result").unwrap_or(&Value::Null),
         path,
     ))
+}
+
+/// Token semantici dell'intero documento (`textDocument/semanticTokens/full`),
+/// già convertiti in offset byte. Vuoto se il server non espone la legenda.
+pub fn semantic_tokens(
+    server: &LspServer,
+    path: &Path,
+    text: &str,
+    timeout: Duration,
+) -> Result<Vec<SemanticToken>, LspError> {
+    for attempt in 0..2 {
+        let (key, session) = acquire_session(server, path, timeout)?;
+        let result = {
+            let mut guard = session
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            guard.semantic_tokens(server, path, text, timeout)
+        };
+        match result {
+            Ok(tokens) => return Ok(tokens),
+            Err(error) => {
+                sessions()
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .remove(&key);
+                if attempt == 1 {
+                    return Err(error);
+                }
+            }
+        }
+    }
+    unreachable!("loop ritorna")
+}
+
+fn decode_semantic_tokens(
+    text: &str,
+    token_types: &[String],
+    result: &Value,
+) -> Vec<SemanticToken> {
+    let Some(data) = result.get("data").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let numbers: Vec<u64> = data.iter().filter_map(Value::as_u64).collect();
+    let mut line = 0u64;
+    let mut start_char = 0u64;
+    let mut tokens = Vec::new();
+    for chunk in numbers.chunks_exact(5) {
+        let delta_line = chunk[0];
+        let delta_start = chunk[1];
+        let length = chunk[2];
+        line += delta_line;
+        if delta_line == 0 {
+            start_char += delta_start;
+        } else {
+            start_char = delta_start;
+        }
+        let Some(kind) = token_types.get(chunk[3] as usize) else {
+            continue;
+        };
+        if length == 0 {
+            continue;
+        }
+        let start = offset_for(text, line + 1, start_char + 1);
+        let end = offset_for(text, line + 1, start_char + length + 1);
+        if end > start {
+            tokens.push(SemanticToken {
+                start,
+                end,
+                kind: kind.clone(),
+            });
+        }
+    }
+    tokens
 }
 
 /// Esegue un comando di code action (`workspace/executeCommand`) e
@@ -2041,6 +2184,28 @@ mod tests {
         assert_eq!(help.active_parameter, Some(1));
         assert!(parse_signature_help(&json!({"signatures": []})).is_none());
         assert!(parse_signature_help(&Value::Null).is_none());
+    }
+
+    #[test]
+    fn decodes_relative_semantic_tokens() {
+        let legend = vec![
+            "keyword".to_string(),
+            "comment".to_string(),
+            "function".to_string(),
+        ];
+        let text = "fn foo() {}\n";
+        let tokens = decode_semantic_tokens(
+            text,
+            &legend,
+            &json!({"data": [0, 0, 2, 0, 0, 0, 3, 3, 2, 0]}),
+        );
+        assert_eq!(tokens.len(), 2);
+        assert_eq!((tokens[0].start, tokens[0].end), (0, 2));
+        assert_eq!(tokens[0].kind, "keyword");
+        assert_eq!((tokens[1].start, tokens[1].end), (3, 6));
+        assert_eq!(tokens[1].kind, "function");
+        assert!(decode_semantic_tokens(text, &legend, &json!({"data": [1, 2]})).is_empty());
+        assert!(decode_semantic_tokens(text, &legend, &Value::Null).is_empty());
     }
 
     #[test]

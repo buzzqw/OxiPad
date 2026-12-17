@@ -29,6 +29,8 @@ pub(crate) fn update_search_lsp_handles(msg: &Msg) -> bool {
             | Msg::LspHoverAutoDone(..)
             | Msg::LspHoverDone(..)
             | Msg::LspOutlineDone(..)
+            | Msg::LspSemanticDebounce(..)
+            | Msg::LspSemanticDone(..)
             | Msg::LspSignatureDone(..)
             | Msg::LspReferencesDone(..)
             | Msg::LspRenameDone(..)
@@ -571,6 +573,36 @@ pub(crate) fn update_search_lsp(state: &mut State, msg: Msg) -> Task<Msg> {
                 }
             }
             state.update_editor_diagnostics();
+        }
+        Msg::LspSemanticDebounce(generation) => {
+            if generation == state.lsp_semantic_generation {
+                return request_semantic_active(state);
+            }
+        }
+        Msg::LspSemanticDone(tab, revision, result) => {
+            if state.lsp_semantic_pending.get(&tab) == Some(&revision) {
+                state.lsp_semantic_pending.remove(&tab);
+            }
+            if state
+                .lsp_semantic_cache
+                .get(&tab)
+                .is_some_and(|(cached, _)| *cached > revision)
+            {
+                return Task::none();
+            }
+            let tokens = result.unwrap_or_default();
+            state.lsp_semantic_cache.insert(tab, (revision, tokens));
+            if state.active() == Some(tab) {
+                if state
+                    .documents
+                    .get(&tab)
+                    .is_some_and(|editor| editor.revision() == revision)
+                {
+                    apply_semantic_tokens(state, tab);
+                } else {
+                    return request_semantic_active(state);
+                }
+            }
         }
         Msg::LspOutlineDone(tab, revision, result) => {
             let symbols = result.unwrap_or_default();

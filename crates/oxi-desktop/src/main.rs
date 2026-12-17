@@ -1124,6 +1124,9 @@ enum Msg {
     DapScopes(Result<Vec<debug_session::DebugScope>, String>),
     DapActionDone(Result<(), String>),
     DapSelectFrame(usize),
+    DapWatchDone(String, Result<String, String>),
+    DebugWatchInput(String),
+    DebugWatchSubmit,
     /// Lo scrollable del log ha cambiato posizione: `true` se è al fondo.
     BuildLogScrolled(bool),
     TerminalStream(BuildEvent),
@@ -1162,6 +1165,8 @@ enum Msg {
         Result<Vec<(PathBuf, Vec<oxi_lsp::TextEdit>)>, String>,
     ),
     LspOutlineDone(TabId, u64, Result<Vec<oxi_lsp::LspSymbol>, String>),
+    LspSemanticDebounce(u64),
+    LspSemanticDone(TabId, u64, Result<Vec<oxi_lsp::SemanticToken>, String>),
     WorkspaceSymbolsDone(Vec<oxi_lsp::LspSymbol>),
     GotoLspDebounce(u64),
     LspReferencesDone(Result<Vec<oxi_lsp::LspLocation>, String>),
@@ -2103,6 +2108,8 @@ struct State {
     debug_session: Option<debug_session::DebugSessionState>,
     /// Breakpoint per file (`righe 0-based`).
     debug_breakpoints: std::collections::BTreeMap<PathBuf, BTreeSet<u64>>,
+    /// Espressione watch in scrittura nel pannello Debug.
+    debug_watch: String,
     build_ai: Option<build_panel::AiAnalyze>,
     build_running: bool,
     /// Profilo usato dall'ultima build (per il parser degli errori).
@@ -2181,6 +2188,12 @@ struct State {
     lsp_outline_cache: HashMap<TabId, (u64, Vec<oxi_lsp::LspSymbol>)>,
     /// Richiesta documentSymbol in corso per scheda → revisione.
     lsp_outline_pending: HashMap<TabId, u64>,
+    /// Token semantici LSP per scheda: `(revisione, token)`.
+    lsp_semantic_cache: HashMap<TabId, (u64, Vec<oxi_lsp::SemanticToken>)>,
+    /// Richiesta semanticTokens in corso per scheda → revisione.
+    lsp_semantic_pending: HashMap<TabId, u64>,
+    /// Generazione del debounce semantic tokens.
+    lsp_semantic_generation: u64,
     /// Simboli workspace LSP fusi nel «Vai a…» per la query corrente.
     goto_lsp_symbols: Vec<GotoTarget>,
     goto_lsp_generation: u64,

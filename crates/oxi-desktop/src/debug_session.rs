@@ -55,6 +55,7 @@ pub(crate) struct DebugSessionState {
     pub frames: Vec<DebugFrame>,
     pub selected_frame: Option<usize>,
     pub scopes: Vec<DebugScope>,
+    pub watches: Vec<(String, String)>,
     pub status: String,
 }
 
@@ -319,6 +320,7 @@ pub(crate) fn start(state: &mut State) -> Task<Msg> {
         frames: Vec::new(),
         selected_frame: None,
         scopes: Vec::new(),
+        watches: Vec::new(),
         status: "Avvio debugger…".to_string(),
     });
     state.build_tab = 4;
@@ -823,6 +825,89 @@ pub(crate) fn handle_scopes(state: &mut State, result: Result<Vec<DebugScope>, S
             }
         }
     }
+}
+
+/// Valuta l'espressione watch corrente sul frame selezionato (`evaluate`).
+pub(crate) fn evaluate_watch(state: &mut State) -> Task<Msg> {
+    let expression = state.debug_watch.trim().to_string();
+    if expression.is_empty() {
+        state.status = "Espressione watch vuota".to_string();
+        return Task::none();
+    }
+    let Some(session) = state.debug_session.as_ref() else {
+        state.status = "Nessun debug in esecuzione".to_string();
+        return Task::none();
+    };
+    if session.terminated || session.running {
+        state.status = "Debug: il programma non è fermo".to_string();
+        return Task::none();
+    }
+    let Some(frame) = session
+        .frames
+        .get(session.selected_frame.unwrap_or(0))
+        .or_else(|| session.frames.first())
+        .cloned()
+    else {
+        state.status = "Debug: nessun frame selezionato".to_string();
+        return Task::none();
+    };
+    let client = Arc::clone(&session.client);
+    let expression_for_request = expression.clone();
+    Task::perform(
+        async move {
+            let result = tokio::task::spawn_blocking(move || {
+                let mut guard = client
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                guard
+                    .request(
+                        "evaluate",
+                        json!({
+                            "expression": expression_for_request,
+                            "frameId": frame.id,
+                            "context": "watch"
+                        }),
+                        Duration::from_secs(5),
+                    )
+                    .map(|body| {
+                        body.get("result")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string()
+                    })
+                    .map_err(|error| error.to_string())
+            })
+            .await
+            .unwrap_or_else(|error| Err(error.to_string()));
+            (expression, result)
+        },
+        |(expression, result)| Msg::DapWatchDone(expression, result),
+    )
+}
+
+pub(crate) fn handle_watch_done(
+    state: &mut State,
+    expression: String,
+    result: Result<String, String>,
+) {
+    let Some(session) = state.debug_session.as_mut() else {
+        return;
+    };
+    let value = match result {
+        Ok(value) if value.trim().is_empty() => "(vuoto)".to_string(),
+        Ok(value) => value,
+        Err(error) => format!("errore: {error}"),
+    };
+    if let Some(entry) = session
+        .watches
+        .iter_mut()
+        .find(|(name, _)| *name == expression)
+    {
+        entry.1 = value.clone();
+    } else {
+        session.watches.push((expression.clone(), value.clone()));
+    }
+    state.status = format!("Watch: {expression} = {value}");
 }
 
 pub(crate) fn handle_action_done(state: &mut State, result: Result<(), String>) {

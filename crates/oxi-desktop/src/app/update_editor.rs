@@ -90,6 +90,7 @@ pub(crate) fn update_editor(state: &mut State, msg: Msg) -> Task<Msg> {
             }
             // Il «Pannello caratteri» segue il cursore anche al cambio scheda.
             refresh_character_panel(state);
+            return request_semantic_active(state);
         }
         Msg::PanelEditor(panel, action) => {
             state.focus_panel_tab(panel);
@@ -215,6 +216,7 @@ pub(crate) fn update_editor(state: &mut State, msg: Msg) -> Task<Msg> {
             state.latex_hover = None;
             state.lsp_hover = None;
             debug_session::sync_editor_breakpoints(state);
+            let semantic_enabled = state.settings.autocomplete_lsp();
             let is_key = matches!(action, EditorMsg::Key(_));
             let completion_key = matches!(
                 &action,
@@ -347,6 +349,7 @@ pub(crate) fn update_editor(state: &mut State, msg: Msg) -> Task<Msg> {
             }
             let mut refresh_task = Task::none();
             let mut follow_sync = false;
+            let mut semantic_dirty = false;
             if let Some(tab) = state.active()
                 && let Some(editor) = state.documents.get_mut(&tab)
             {
@@ -370,6 +373,9 @@ pub(crate) fn update_editor(state: &mut State, msg: Msg) -> Task<Msg> {
                                 stop.1 = (stop.1 as i64 + delta).max(0) as usize;
                             }
                         }
+                    }
+                    if after != before && semantic_enabled {
+                        semantic_dirty = matches!(editor.highlight_mode(), HighlightMode::Code(_));
                     }
                     if after != before {
                         state.model.apply(Command::SetModified {
@@ -410,6 +416,24 @@ pub(crate) fn update_editor(state: &mut State, msg: Msg) -> Task<Msg> {
                             }
                         }
                     }
+                }
+            }
+            if semantic_dirty {
+                if let Some(tab) = state.active()
+                    && let Some(editor) = state.documents.get_mut(&tab)
+                    && !editor.semantic_tokens().is_empty()
+                {
+                    editor.set_semantic_tokens(Vec::new());
+                }
+                state.lsp_semantic_generation = state.lsp_semantic_generation.wrapping_add(1);
+                let generation = state.lsp_semantic_generation;
+                if tokio::runtime::Handle::try_current().is_ok() {
+                    refresh_task = Task::batch([
+                        refresh_task,
+                        Task::perform(tokio::time::sleep(Duration::from_millis(350)), move |()| {
+                            Msg::LspSemanticDebounce(generation)
+                        }),
+                    ]);
                 }
             }
             if completion_key && follow_sync {

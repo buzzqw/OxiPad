@@ -1144,7 +1144,7 @@ The Build tab of the bottom panel. The terminal is a separate bottom tab (sectio
 **Tab "Debug"**: integrated DAP debugger:
 - Controls: **Avvia**, **Continua**, **Passo** (step over), **Entra** (step into), **Fuori** (step out), **Stop**, **Breakpoint** and **Pulisci BP**
 - Breakpoints: placed with **Build&Run → Attiva/disattiva breakpoint** (`Ctrl+F9`) on the current line and shown as red dots in the gutter; breakpoints are kept for the current session
-- When the program stops: clickable call stack, selected frame's scopes/variables (`name = value [type]`) and program/adapter output
+- When the program stops: clickable call stack, selected frame's scopes/variables (`name = value [type]`), a **Watch** field to evaluate expressions on the selected frame, and program/adapter output
 - Adapters: `debugpy` (`python3 -m pip install debugpy`) for Python, `dlv` (`go install github.com/go-delve/delve/cmd/dlv@latest`) for Go, `lldb-dap`/`lldb-vscode` for C/C++/Rust (the executable must already be built: `target/debug/<crate>` for Cargo, file name next to the source or in `build/`/`bin/` for C/C++); any language or custom setup can be driven with `OXIPAD_DAP_COMMAND` + `OXIPAD_DAP_LAUNCH`
 
 ---
@@ -1699,10 +1699,11 @@ OxiPad uses an installed LSP server for the languages below. Interactive request
 | **Format document (LSP)** | `Ctrl+Alt+Shift+F` (Build menu) — distinct from internal **Text → Format Document** (`Alt+Shift+F`) and external format (`Ctrl+Alt+Shift+D`) |
 | **Code actions** | `Ctrl+.` — text edits are applied and server commands are executed with `workspace/executeCommand`; edits returned directly or sent through `workspace/applyEdit` are applied to open documents and files |
 | **Document symbols** | With **Autocomplete → LSP** enabled, the Function List uses the server's `textDocument/documentSymbol` result (hierarchical tree, hidden kinds respected) instead of the regex presets; Goto Anything also lists current-file code symbols |
+| **Semantic highlighting** | With **Autocomplete → LSP** enabled, code files request `textDocument/semanticTokens/full` (debounced after edits and on tab switch) and overlay the server's semantic classification on the lexer colours (functions, methods, types, properties, parameters, macros, decorators, etc.) |
 | **Completion on demand** | `Ctrl+Space` always requests LSP completion when a server exists; with **Autocomplete → LSP** enabled, LSP items are also requested while typing (including immediately after `.`, `->`, `::`, `/` and quotes in code files, so member and path completion opens without a prefix) and shown before local words in code files. Snippet completions (`insertTextFormat = 2`) are expanded with tab stops, and `additionalTextEdits` (auto-import and similar edits) are applied together with the insertion |
 | **Signature help** (parameter hints) | Automatic while typing `(` or `,` in code files with **Autocomplete → LSP** enabled: the status bar shows the signature, the active parameter and the first documentation line |
 
-Current LSP limits: no separate type definition/implementation actions (they are used as fallback for Go to Definition), no call hierarchy, no inlay hints or semantic highlighting, no file-creating/renaming workspace edits, and `workspace/symbol` results are capped at 200.
+Current LSP limits: no separate type definition/implementation actions (they are used as fallback for Go to Definition), no call hierarchy, no inlay hints, no file-creating/renaming workspace edits, and `workspace/symbol` results are capped at 200.
 
 ---
 
@@ -3029,8 +3030,8 @@ Highlights:
 - **Catalog:** no signed catalog is published in `catalog/` yet (only an unsigned, empty placeholder `index.json`); the default URL is reachable because the repository is public, but catalog installs still require a signed index and a build with the official signing key.
 - **Huge files (≥ 64 MB, piece mode):** no syntax colours, folding or local completion; a match longer than 64 KB across two search windows can be missed; no save-format/local-history snapshot; non-UTF-8/BOM huge files, Replace All and a few rare commands (Vim registers, sorting) still build one full copy; crash recovery does not cover piece-mode documents.
 - **Panels:** floating (in-window) and detached (OS window) panels are implemented (section 11). Markdown books over 600 lines are handled in rendered parts.
-- **LSP client:** diagnostics can be requested on demand and refresh automatically on save when Autocomplete → LSP is enabled; hover is automatic as a tooltip on code files and available as a menu action; call hierarchy, inlay hints and semantic highlighting are not implemented; type definition/implementation are used as fallback for Go to Definition and server commands from code actions are executed; see section 20.
-- **Debugger:** requires an external DAP adapter (`debugpy`, `dlv`, `lldb-dap`/`lldb-vscode`, or `OXIPAD_DAP_COMMAND`); breakpoints are kept in memory for the current session, and there is no watch-expression input yet (scopes and variables of the selected frame are shown).
+- **LSP client:** diagnostics can be requested on demand and refresh automatically on save when Autocomplete → LSP is enabled; hover is automatic as a tooltip on code files and available as a menu action; semantic highlighting is applied from server semantic tokens; call hierarchy and inlay hints are not implemented; type definition/implementation are used as fallback for Go to Definition and server commands from code actions are executed; see section 20.
+- **Debugger:** requires an external DAP adapter (`debugpy`, `dlv`, `lldb-dap`/`lldb-vscode`, or `OXIPAD_DAP_COMMAND`); breakpoints and watch expressions are kept in memory for the current session.
 - **PDF viewer:** `/PageLabels` still missing.
 - **Git panel:** no SVN (out of scope) by design.
 - **Update check:** queries GitHub's public `releases/latest` endpoint for this repository and maps 404 to a dedicated “no release available” message.
