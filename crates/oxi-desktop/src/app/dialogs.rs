@@ -1426,49 +1426,105 @@ pub(crate) fn lsp_hover_overlay(state: &State) -> Element<'_, Msg> {
     .into()
 }
 
+/// Righe del blocco «codice» in cima al tooltip LaTeX: la firma e, se
+/// distinta, l'esempio d'uso concreto. Il secondo valore indica se la riga
+/// è la firma (in grassetto).
+pub(crate) fn latex_tooltip_code_lines(entry: &latex_tooltips::Entry) -> Vec<(&str, bool)> {
+    let signature = entry.signature.trim();
+    let example = entry.example.trim();
+    let mut lines = Vec::new();
+    if !signature.is_empty() {
+        lines.push((signature, true));
+    }
+    if !example.is_empty() && example != signature {
+        lines.push((example, false));
+    }
+    lines
+}
+
 /// Riquadro della documentazione del comando LaTeX, ancorato al puntatore
-/// e tenuto dentro la finestra.
+/// e tenuto dentro la finestra. Segue lo stile dell'hover di VS Code: in
+/// alto il blocco monospaziato con firma ed esempio d'uso, in basso la
+/// descrizione, il pacchetto e il nome del comando.
 pub(crate) fn latex_tooltip_overlay(state: &State) -> Element<'_, Msg> {
     let c = chrome(state);
     let dark = state.settings.is_dark();
     let Some((command, entry)) = &state.latex_hover else {
         return Space::new().into();
     };
-    let mut body = column![
-        text(&entry.signature)
-            .size(13)
-            .font(Font {
+    let code_lines = latex_tooltip_code_lines(entry);
+    let mut code = column![].spacing(4);
+    for (line, is_signature) in &code_lines {
+        let font = if *is_signature {
+            Font {
                 weight: iced::font::Weight::Bold,
-                ..Font::DEFAULT
-            })
-            .color(c.text),
-        text(&entry.description).size(11).color(c.text),
-    ]
-    .spacing(4);
+                ..Font::MONOSPACE
+            }
+        } else {
+            Font::MONOSPACE
+        };
+        code = code.push(text((*line).to_string()).size(12).font(font).color(c.text));
+    }
+    let code_bg = if dark {
+        color_mix(c.panel_alt, c.text, 0.10)
+    } else {
+        color_mix(Color::WHITE, Color::from_rgb(0.78, 0.68, 0.0), 0.14)
+    };
+    let code_border = if dark {
+        c.border
+    } else {
+        Color::from_rgb(0.82, 0.74, 0.35)
+    };
+    let code_block = container(code)
+        .width(Length::Fill)
+        .padding(Padding::from([8, 10]))
+        .style(move |_| container::Style {
+            background: Some(Background::Color(code_bg)),
+            border: Border {
+                color: code_border,
+                width: 1.0,
+                radius: 4.0.into(),
+            },
+            ..Default::default()
+        });
+    let mut body = column![code_block].spacing(8);
+    if !entry.description.is_empty() {
+        body = body.push(text(entry.description.clone()).size(12).color(c.text));
+    }
+    let mut footer = row![]
+        .spacing(12)
+        .align_y(iced::alignment::Vertical::Center);
     if !entry.package.is_empty() {
-        body = body.push(
+        footer = footer.push(
             text(format!("Pacchetto: {}", entry.package))
                 .size(10)
                 .color(c.text_dim),
         );
     }
-    if !entry.example.is_empty() {
-        body = body.push(
-            text(&entry.example)
-                .size(10)
-                .font(Font::MONOSPACE)
-                .color(c.text),
-        );
-    }
-    body = body.push(text(format!("\\{command}")).size(9).color(c.text_dim));
+    footer = footer.push(Space::new().width(Length::Fill));
+    footer = footer.push(
+        text(format!("\\{command}"))
+            .size(10)
+            .font(Font::MONOSPACE)
+            .color(c.text_dim),
+    );
+    body = body.push(footer);
     let panel = container(body)
-        .width(Length::Fixed(440.0))
-        .padding(Padding::from(10))
+        .width(Length::Fixed(480.0))
+        .padding(Padding::from(12))
         .style(move |_| latex_tooltip_style(c, dark));
-    let width = 456.0;
+    let width = 496.0;
     let (pointer_x, pointer_y) = state.pointer_pos;
     let x = (pointer_x + 16.0).min((state.window_size.0 - width).max(0.0));
-    let y = (pointer_y + 18.0).min((state.window_size.1 - 190.0).max(0.0));
+    // Stima prudente dell'altezza per non uscire dal bordo inferiore anche
+    // con gli esempi su più righe (es. un ambiente table).
+    let code_rows: usize = code_lines
+        .iter()
+        .map(|(line, _)| line.lines().count().max(1))
+        .sum();
+    let desc_rows = entry.description.len().div_ceil(72).max(1);
+    let height = 64.0 + code_rows as f32 * 17.0 + desc_rows as f32 * 17.0;
+    let y = (pointer_y + 18.0).min((state.window_size.1 - height).max(0.0));
     column![
         Space::new().height(Length::Fixed(y)),
         row![Space::new().width(Length::Fixed(x)), panel],

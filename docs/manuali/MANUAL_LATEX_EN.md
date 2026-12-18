@@ -135,6 +135,16 @@ The environment popup can start from short prefixes such as `\be` or `\en`.
 Renaming an environment keeps its matching `\begin` and `\end` names in sync.
 `Alt+E` wraps a selection in an environment or tag.
 
+### Command tooltips
+
+Resting the mouse over a LaTeX command or environment shows an offline
+documentation popup anchored to the pointer, styled after the VS Code hover.
+The upper section is a monospaced code block with the usage signature and a
+concrete example (the example is omitted when it matches the signature); the
+lower section contains the description, the package hint and the command
+reference. Tooltips are available for the built-in table of 339 commands and
+require no external tools.
+
 ### LaTeX menu assistants
 
 The dynamic **LaTeX** menu is available when the active tab is a `.tex`, `.ltx`

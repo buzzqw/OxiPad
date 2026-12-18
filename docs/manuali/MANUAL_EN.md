@@ -1326,6 +1326,7 @@ OxiPad has comprehensive LaTeX support. The editor, checkers, PDF viewer and Syn
 ### Features Always Available (no extra dependencies)
 - **Full LaTeX syntax highlighting**
 - **Code folding** for environments (`\begin{...}` / `\end{...}`)
+- **Command tooltips**: resting the mouse over a LaTeX command shows a VS Code–style popup anchored to the pointer: the top section is a monospaced code block with the usage signature and a concrete example, and the bottom section holds the description, the required package and the command reference.
 - **Contextual autocomplete**: typing `\cite{` → BibTeX keys; `\ref{` → labels; `\begin{` → environments; `\usepackage{` → packages; `[` → command/environment/package options. Inside option groups, `,` completes the next key and `=` completes values when available from CWL files.
 - The completion list closes with `Esc`, a click in the editor, moving the cursor to another line, or after 8 seconds of inactivity. After an explicit dismissal it stays off for the rest of the current word/command (pending LSP responses are discarded): it starts again on a space, a bracket or a new token, or immediately with `Ctrl+Space`.
 - **Package-specific autocomplete**: when the document uses `\usepackage{multicol}`, `\usepackage{tabularx}`, `\usepackage{longtable}`, `\usepackage{tabulary}`, etc., package-specific commands are automatically suggested (e.g. `\columnbreak`, `\endhead`, `\endfirsthead`, column templates `X`, `lX`, `LCR`...)

@@ -10133,6 +10133,31 @@ mod tests {
     }
 
     #[test]
+    fn latex_tooltip_puts_signature_and_example_above_the_description() {
+        let entry = latex_tooltips::Entry {
+            signature: "\\frac{numeratore}{denominatore}".to_string(),
+            description: "Produce una frazione verticale.".to_string(),
+            package: "LaTeX base".to_string(),
+            example: "\\frac{a^2 + b^2}{c^2}".to_string(),
+        };
+        let lines = latex_tooltip_code_lines(&entry);
+        assert_eq!(
+            lines,
+            vec![
+                ("\\frac{numeratore}{denominatore}", true),
+                ("\\frac{a^2 + b^2}{c^2}", false),
+            ]
+        );
+        // Quando l'esempio coincide con la firma non va duplicato.
+        let same = latex_tooltips::Entry {
+            signature: "\\alpha".to_string(),
+            example: "\\alpha".to_string(),
+            ..entry
+        };
+        assert_eq!(latex_tooltip_code_lines(&same), vec![("\\alpha", true)]);
+    }
+
+    #[test]
     fn crypto_dialog_round_trips_the_whole_document() {
         use crate::menu_audit::{Doc, Env, fresh, select, set_text, text};
         let env = Env::new("crypto-dialog");
