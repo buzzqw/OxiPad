@@ -58,6 +58,12 @@ reference data under `fixtures/`.
 9. **Commit messages in English (maintainer rule, 2026-12-17):** every
    commit message must be in English and describe the work done (what
    changed and why, concise).
+10. **Menu changes are verified visually (maintainer rule, 2026-12-20):**
+   whenever a menu is touched (structure, labels, grouping, shortcuts),
+   test the result visually — run the real app (e.g. under `Xvfb` with
+   `xdotool` and `import` screenshots, `--disable-gpu --no-session
+   --user-data-dir <tmp>`), open the menu and look at it. Green menu tests
+   alone are not enough.
 
 ## Commands
 

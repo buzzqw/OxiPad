@@ -29,12 +29,30 @@ pub(crate) fn needs_rerun(command: &str, output: &str) -> bool {
         )
         .expect("espressione costante")
     });
+    drives_engine_directly(command, &ENGINES) && HINT.is_match(output)
+}
+
+fn drives_engine_directly(command: &str, engines: &regex::Regex) -> bool {
     let lower = command.to_ascii_lowercase();
     !["latexmk", "tectonic", "arara"]
         .iter()
         .any(|tool| lower.contains(tool))
-        && ENGINES.is_match(command)
-        && HINT.is_match(output)
+        && engines.is_match(command)
+}
+
+/// Al primo passaggio senza `.aux` il motore non suggerisce di rieseguire
+/// («Rerun…» compare solo se l'`.aux` esisteva già): i riferimenti
+/// risultano indefiniti ma le etichette sono ormai nel nuovo `.aux`.
+pub(crate) fn undefined_refs_on_first_pass(command: &str, output: &str) -> bool {
+    use std::sync::LazyLock;
+    static ENGINES: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(
+            r"(?i)\b(pdflatex|xelatex|lualatex|pdftex|xetex|luatex|platex|uplatex|latex)\b",
+        )
+        .expect("espressione costante")
+    });
+    drives_engine_directly(command, &ENGINES)
+        && output.contains("There were undefined references")
 }
 
 /// Numero massimo di ripetizioni automatiche.
@@ -326,6 +344,11 @@ pub(crate) fn rerun_wanted(state: &State, succeeded: bool) -> Option<u8> {
                 .unwrap_or_default();
             needs_rerun(&state.build_command_line, &state.build_output)
                 || needs_rerun(&state.build_command_line, &log)
+                || (state.build_reruns == 0
+                    && (undefined_refs_on_first_pass(
+                        &state.build_command_line,
+                        &state.build_output,
+                    ) || undefined_refs_on_first_pass(&state.build_command_line, &log)))
         })
         .filter(|wanted| *wanted)
         .map(|_| state.build_reruns + 1)
@@ -461,6 +484,18 @@ pub(crate) fn start_build_mode(state: &mut State, mode: BuildMode) -> Task<Msg> 
     state.build_profile_used = Some(prepared.profile.clone());
     let cancel = process::CancelHandle::new();
     state.build_cancel = cancel.clone();
+    // Serve a `rerun_wanted`: senza la riga di comando non si riconosce
+    // il motore LaTeX e le riesecuzioni automatiche non partono mai.
+    state.build_command_line = if prepared.pipeline.is_empty() {
+        prepared.plan.display.clone()
+    } else {
+        prepared
+            .pipeline
+            .iter()
+            .map(|(step, _)| step.display.as_str())
+            .collect::<Vec<_>>()
+            .join(" && ")
+    };
     let mut header = if prepared.pipeline.is_empty() {
         format!(
             "$ {}  [{}: {}]\n",

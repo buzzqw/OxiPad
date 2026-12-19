@@ -1293,6 +1293,12 @@ fn latex_reruns_only_when_asked_and_needed() {
         "Output written on doc.pdf"
     ));
     assert!(!needs_rerun("python3 doc.py", log));
+    // Primo passaggio senza .aux: nessun «Rerun», ma riferimenti indefiniti.
+    let first = "LaTeX Warning: There were undefined references.";
+    assert!(!needs_rerun("pdflatex doc.tex", first));
+    assert!(undefined_refs_on_first_pass("pdflatex doc.tex", first));
+    assert!(!undefined_refs_on_first_pass("latexmk -pdf doc.tex", first));
+    assert!(!undefined_refs_on_first_pass("pdflatex doc.tex", "all good"));
 }
 
 /// Editor a colonne col dialogo dell'upstream, anteprima compresa.
