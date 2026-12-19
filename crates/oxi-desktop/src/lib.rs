@@ -10105,7 +10105,10 @@ mod tests {
         use crate::menu_audit::{Doc, Env, fresh, set_text};
         let env = Env::new("latex-tooltip");
         let (mut state, _) = fresh(&env, 1, Doc::Tex);
-        set_text(&mut state, "\\documentclass[11pt]{article}\n\\frac{a}{b}\n");
+        set_text(
+            &mut state,
+            "\\documentclass[11pt]{article}\n\\frac{a}{b}\n\\begin{itemize}\n",
+        );
         update_latex_hover(&mut state, 0, 4);
         let (command, entry) = state.latex_hover.clone().expect("tooltip sul comando");
         assert_eq!(command, "documentclass");
@@ -10130,6 +10133,12 @@ mod tests {
                 .map(|(command, _)| command.as_str()),
             Some("frac")
         );
+        // Un ambiente mostra la voce specifica (opzioni di itemize), non il
+        // generico \begin{ambiente}.
+        update_latex_hover(&mut state, 2, 3);
+        let (command, entry) = state.latex_hover.clone().expect("tooltip ambiente");
+        assert_eq!(command, "begin{itemize}");
+        assert!(entry.description.contains("leftmargin"));
     }
 
     #[test]

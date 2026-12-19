@@ -1326,10 +1326,7 @@ pub(crate) fn update_latex_hover(state: &mut State, line: u64, column: u64) {
         return;
     }
     let offset = editor.offset_for(line, column).0 as usize;
-    let Some(command) = latex_tooltips::command_at(editor.text(), offset) else {
-        return;
-    };
-    if let Some(entry) = latex_tooltips::lookup(&command) {
+    if let Some((command, entry)) = latex_tooltips::entry_at(editor.text(), offset) {
         state.latex_hover = Some((command, entry.clone()));
     }
 }
@@ -1517,12 +1514,21 @@ pub(crate) fn latex_tooltip_overlay(state: &State) -> Element<'_, Msg> {
     let (pointer_x, pointer_y) = state.pointer_pos;
     let x = (pointer_x + 16.0).min((state.window_size.0 - width).max(0.0));
     // Stima prudente dell'altezza per non uscire dal bordo inferiore anche
-    // con gli esempi su più righe (es. un ambiente table).
+    // con gli esempi e le descrizioni su più righe.
     let code_rows: usize = code_lines
         .iter()
-        .map(|(line, _)| line.lines().count().max(1))
+        .map(|(line, _)| {
+            line.lines()
+                .map(|part| part.chars().count().div_ceil(58).max(1))
+                .sum::<usize>()
+        })
         .sum();
-    let desc_rows = entry.description.len().div_ceil(72).max(1);
+    let desc_rows: usize = entry
+        .description
+        .lines()
+        .map(|line| line.chars().count().div_ceil(72).max(1))
+        .sum::<usize>()
+        .max(1);
     let height = 64.0 + code_rows as f32 * 17.0 + desc_rows as f32 * 17.0;
     let y = (pointer_y + 18.0).min((state.window_size.1 - height).max(0.0));
     column![

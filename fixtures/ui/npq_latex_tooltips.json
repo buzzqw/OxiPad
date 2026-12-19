@@ -96,7 +96,7 @@
   "signature": "\\begin{abstract} ... \\end{abstract}"
  },
  "ac": {
-  "description": "Stampa un acronimo nel testo. La prima volta stampa il nome per esteso con la sigla tra parentesi; le volte successive stampa solo la sigla. Esiste anche \u0007cf{} per forzare l'esteso.",
+  "description": "Stampa un acronimo nel testo. La prima volta stampa il nome per esteso con la sigla tra parentesi; le volte successive stampa solo la sigla. Esiste anche \\acf{} per forzare l'esteso.",
   "example": "Il sistema usa una \\ac{api} RESTful.",
   "package": "acronym / glossaries",
   "signature": "\\ac{etichetta}"
@@ -132,7 +132,7 @@
   "signature": "\\addtolength{comando}{lunghezza}"
  },
  "adjustbox": {
-  "description": "Ambiente “coltellino svizzero” per scalare, ruotare o allineare il contenuto. Usatissimo con l'opzione max width=\textwidth per rimpicciolire tabelle enormi senza farle uscire dai margini.",
+  "description": "Ambiente “coltellino svizzero” per scalare, ruotare o allineare il contenuto. Usatissimo con l'opzione max width=\\textwidth per rimpicciolire tabelle enormi senza farle uscire dai margini.",
   "example": "\\begin{adjustbox}{max width=\\textwidth} \\begin{tabular} ... \\end{tabular} \\end{adjustbox}",
   "package": "adjustbox",
   "signature": "\\begin{adjustbox}{opzioni} ... \\end{adjustbox}"
@@ -156,7 +156,7 @@
   "signature": "\\begin{algorithmic}[linee] ... \\end{algorithmic}"
  },
  "align": {
-  "description": "Ambiente per allineare equazioni multiple su più righe. Si usa la e commerciale (&amp;) per indicare il punto di allineamento (di solito il segno =) e \\\\ per andare a capo.",
+  "description": "Ambiente per allineare equazioni multiple su più righe. Si usa la e commerciale (&) per indicare il punto di allineamento (di solito il segno =) e \\\\ per andare a capo.",
   "example": "\\begin{align} 2x + 1 &= 5 \\\\ 2x &= 4 \\end{align}",
   "package": "amsmath",
   "signature": "\\begin{align} ... \\end{align}"
@@ -180,7 +180,7 @@
   "signature": "\\appendix"
  },
  "array": {
-  "description": "Ambiente tabella per uso matematico (da usare in modalità math: $...$ o \\[...\\]). Stesse specifiche colonne di tabular — con il pacchetto array anche i tipi estesi m{}, b{}, &gt;{} e &lt;{}.Per matrici con delimitatori usare \\left[ ... \\right] oppure gli ambienti pmatrix, bmatrix, vmatrix del pacchetto amsmath.",
+  "description": "Ambiente tabella per uso matematico (da usare in modalità math: $...$ o \\[...\\]). Stesse specifiche colonne di tabular — con il pacchetto array anche i tipi estesi m{}, b{}, >{} e <{}.\nPer matrici con delimitatori usare \\left[ ... \\right] oppure gli ambienti pmatrix, bmatrix, vmatrix del pacchetto amsmath.",
   "example": "$\\begin{array}{|c|c|c|}\n  \\hline\n  a & b & c \\\\\n  d & e & f \\\\\n  \\hline\n\\end{array}$",
   "package": "LaTeX base",
   "signature": "\\begin{array}[pos]{specifiche}"
@@ -294,7 +294,7 @@
   "signature": "\\captionof{tipo}{didascalia}"
  },
  "cases": {
-  "description": "Ambiente matematico essenziale per definire funzioni a tratti o sistemi di equazioni con graffa a sinistra. Si allineano le condizioni con &amp;.",
+  "description": "Ambiente matematico essenziale per definire funzioni a tratti o sistemi di equazioni con graffa a sinistra. Si allineano le condizioni con &.",
   "example": "|x| = \\begin{cases} x & \\text{se } x \\ge 0 \\\\ -x & \\text{se } x < 0 \\end{cases}",
   "package": "amsmath",
   "signature": "\\begin{cases} ... \\end{cases}"
@@ -450,10 +450,10 @@
   "signature": "\\delta"
  },
  "description": {
-  "description": "Ambiente per glossari o elenchi descrittivi. L'argomento opzionale tra parentesi quadre di \\item viene tipicamente stampato in grassetto all'inizio del rigo.",
-  "example": "\\begin{description} \\item[API] Application Programming Interface \\end{description}",
+  "description": "Ambiente per glossari o elenchi descrittivi. Ogni voce inizia con \\item[termine]: il termine tra parentesi quadre viene stampato in grassetto all'inizio del rigo.\n\nOpzioni comuni (pacchetto enumitem):\n• style=nextline — mette il termine su una riga separata\n• leftmargin=* — riduce il rientro e sfrutta il margine disponibile\n• labelwidth=... / font=\\bfseries — larghezza e stile del termine\n• noitemsep — elimina lo spazio verticale tra le voci\n\nEsempio:\n\\begin{description}[style=nextline, leftmargin=*]\n  \\item[API] Application Programming Interface\n  \\item[CLI] Command Line Interface\n\\end{description}",
+  "example": "\\begin{description}[style=nextline, leftmargin=*]\n  \\item[API] Application Programming Interface\n  \\item[CLI] Command Line Interface\n\\end{description}",
   "package": "LaTeX base",
-  "signature": "\\begin{description} \\item[Termine] ... \\end{description}"
+  "signature": "\\begin{description}[opzioni] \\item[Termine] ... \\end{description}"
  },
  "dfrac": {
   "description": "Frazione in stile display (dimensioni piene) anche all'interno di testo inline. Richiede il pacchetto amsmath.",
@@ -516,10 +516,10 @@
   "signature": "\\enquote{testo}"
  },
  "enumerate": {
-  "description": "Ambiente per creare un elenco numerato (ordinato). Per personalizzare lo stile dei numeri (es. a), i), I.) è raccomandato il pacchetto enumitem.",
-  "example": "\\begin{enumerate} \\item Primo passaggio \\item Secondo passaggio \\end{enumerate}",
+  "description": "Ambiente per creare un elenco numerato (ordinato). Ogni elemento inizia con il comando \\item.\n\nOpzioni comuni (pacchetto enumitem):\n• label=\\alph*) / \\roman*. / \\Roman*. — stile dei numeri\n• leftmargin=* — riduce il rientro e sfrutta il margine disponibile\n• start=3 — imposta il numero iniziale\n• resume — riprende la numerazione da una lista precedente\n• noitemsep — elimina lo spazio verticale tra gli elementi\n\nEsempio:\n\\begin{enumerate}[label=\\alph*), leftmargin=*, noitemsep]\n  \\item Primo passaggio\n  \\item Secondo passaggio\n\\end{enumerate}\n\nPer uno stile globale usare \\setlist[enumerate]{...}.",
+  "example": "\\begin{enumerate}[label=\\alph*), leftmargin=*, noitemsep]\n  \\item Primo passaggio\n  \\item Secondo passaggio\n\\end{enumerate}",
   "package": "LaTeX base",
-  "signature": "\\begin{enumerate} \\item ... \\end{enumerate}"
+  "signature": "\\begin{enumerate}[opzioni] \\item ... \\end{enumerate}"
  },
  "epigraph": {
   "description": "Inserisce una citazione stilizzata (epigrafe) tipicamente sotto il titolo del capitolo. La larghezza del blocco si controlla impostando la lunghezza \\epigraphwidth.",
@@ -576,7 +576,7 @@
   "signature": "\\fcolorbox{colore bordo}{colore sfondo}{testo}"
  },
  "figure": {
-  "description": "Ambiente flottante per immagini e grafici.Il parametro pos indica a LaTeX dove collocare il float:h — here: qui dove appare nel sorgente (se c'è spazio)t — top: in cima alla pagina corrente o successivab — bottom: in fondo alla paginap — page: su una pagina riservata solo ai float! — ignora le restrizioni interne di LaTeX sul numero di floatH — here esatto (richiede pacchetto float); equivale a forza brutaL'ordine delle lettere esprime la preferenza. [htbp] è la combinazione più comune.",
+  "description": "Ambiente flottante per immagini e grafici.\nIl parametro pos indica a LaTeX dove collocare il float:\nh — here: qui dove appare nel sorgente (se c'è spazio)\nt — top: in cima alla pagina corrente o successiva\nb — bottom: in fondo alla pagina\np — page: su una pagina riservata solo ai float\n! — ignora le restrizioni interne di LaTeX sul numero di float\nH — here esatto (richiede pacchetto float); equivale a forza bruta\nL'ordine delle lettere esprime la preferenza. [htbp] è la combinazione più comune.",
   "example": "\\begin{figure}[htbp]\n  \\centering\n  \\includegraphics[width=0.8\\textwidth]{img.pdf}\n  \\caption{Descrizione immagine}\n  \\label{fig:etichetta}\n\\end{figure}",
   "package": "LaTeX base",
   "signature": "\\begin{figure}[pos] ... \\end{figure}"
@@ -600,7 +600,7 @@
   "signature": "\\filldraw[opzioni] percorso;"
  },
  "flushleft": {
-  "description": "Ambiente per allineare il testo a sinistra. A differenza del comando \raggedright, aggiunge automaticamente dello spazio verticale prima e dopo l'ambiente.",
+  "description": "Ambiente per allineare il testo a sinistra. A differenza del comando \\raggedright, aggiunge automaticamente dello spazio verticale prima e dopo l'ambiente.",
   "example": "\\begin{flushleft} Testo allineato a sinistra \\end{flushleft}",
   "package": "LaTeX base",
   "signature": "\\begin{flushleft} ... \\end{flushleft}"
@@ -858,10 +858,10 @@
   "signature": "\\item[etichetta opzionale]"
  },
  "itemize": {
-  "description": "Ambiente per creare un elenco puntato (non ordinato). Ogni elemento della lista deve iniziare con il comando \\item.",
-  "example": "\\begin{itemize} \\item Primo punto \\item Secondo punto \\end{itemize}",
+  "description": "Ambiente per creare un elenco puntato (non ordinato). Ogni elemento inizia con il comando \\item.\n\nOpzioni comuni (pacchetto enumitem):\n• leftmargin=* — riduce il rientro e sfrutta il margine disponibile\n• label=\\textbullet / \\textendash / $\\triangleright$ — cambia il simbolo\n• noitemsep — elimina lo spazio verticale tra gli elementi\n• topsep=2pt, itemsep=0pt, parsep=0pt — controllo fine delle spaziature\n• start=3 — cambia l'etichetta iniziale\n• resume — riprende la numerazione di una lista precedente\n\nEsempio:\n\\begin{itemize}[leftmargin=*, noitemsep]\n  \\item Primo punto\n  \\item Secondo punto\n\\end{itemize}\n\nSenza enumitem si può ridefinire \\labelitemi con \\renewcommand. Per applicare lo stile a tutte le liste: \\setlist[itemize]{...}.",
+  "example": "\\begin{itemize}[leftmargin=*, noitemsep]\n  \\item Primo punto\n  \\item Secondo punto\n\\end{itemize}",
   "package": "LaTeX base",
-  "signature": "\\begin{itemize} \\item ... \\end{itemize}"
+  "signature": "\\begin{itemize}[opzioni] \\item ... \\end{itemize}"
  },
  "label": {
   "description": "Associa un'etichetta alla posizione corrente (sezione, figura, tabella, equazione). Convenzione: fig:nome, tab:nome, eq:nome, sec:nome. Usata da \\ref, \\pageref, \\eqref.",
@@ -948,7 +948,7 @@
   "signature": "\\log"
  },
  "longtable": {
-  "description": "Tabella che si estende automaticamente su più pagine.Sezioni speciali (ognuna terminata dalla parola chiave):\\endfirsthead — intestazione della prima pagina\\endhead — intestazione ripetuta da seconda pagina in poi\\endfoot — piè ripetuto su ogni pagina tranne l'ultima\\endlastfoot — piè dell'ultima paginapos: l / c / r allinea la tabella nella pagina.Richiede il pacchetto longtable.",
+  "description": "Tabella che si estende automaticamente su più pagine.\nSezioni speciali (ognuna terminata dalla parola chiave):\n\\endfirsthead — intestazione della prima pagina\n\\endhead — intestazione ripetuta da seconda pagina in poi\n\\endfoot — piè ripetuto su ogni pagina tranne l'ultima\n\\endlastfoot — piè dell'ultima pagina\npos: l / c / r allinea la tabella nella pagina.\nRichiede il pacchetto longtable.",
   "example": "\\begin{longtable}[c]{|l|c|}\n  \\hline Col A & Col B \\\\ \\hline \\endfirsthead\n  \\hline Col A & Col B \\\\ \\hline \\endhead\n  \\hline \\endfoot\n  Riga 1 & Dati \\\\\n  Riga 2 & Dati \\\\\n\\end{longtable}",
   "package": "longtable",
   "signature": "\\begin{longtable}[pos]{specifiche}"
@@ -966,8 +966,8 @@
   "signature": "\\lstinputlisting[opzioni]{file}"
  },
  "lstlisting": {
-  "description": "Ambiente per inserire blocchi di codice sorgente multiriga direttamente nel documento. Ignora i comandi LaTeX interni e accetta stili personalizzati. Richiede listings.",
-  "example": "\\begin{lstlisting}[language=Python] print('Ciao Mondo') \\end{lstlisting}",
+  "description": "Ambiente per inserire blocchi di codice sorgente multiriga. Ignora i comandi LaTeX interni e usa un font monospaziato. Richiede il pacchetto listings.\n\nOpzioni comuni:\n• language=Python / C / Java / SQL — evidenziazione sintattica\n• caption=... / label=... — didascalia e riferimento\n• numbers=left — numeri di riga\n• frame=single — cornice attorno al blocco\n• basicstyle=\\ttfamily\\small — font e dimensione",
+  "example": "\\begin{lstlisting}[language=Python, caption=Esempio, label=lst:esempio, numbers=left]\ndef saluta(nome):\n    print(f\"Ciao {nome}\")\n\\end{lstlisting}",
   "package": "listings",
   "signature": "\\begin{lstlisting}[opzioni] ... \\end{lstlisting}"
  },
@@ -1080,14 +1080,14 @@
   "signature": "\\midrule"
  },
  "minipage": {
-  "description": "Crea una 'pagina in miniatura' indipendente con una larghezza specificata. Indispensabile per affiancare figure, tabelle o blocchi di testo.",
-  "example": "\\begin{minipage}{0.45\\textwidth} Testo colonna sinistra \\end{minipage}",
+  "description": "Crea una 'pagina in miniatura' indipendente con una larghezza specificata. Indispensabile per affiancare figure, tabelle o blocchi di testo.\n\npos (opzionale): c (centrata verticalmente, predefinita), t (allineata in alto), b (allineata in basso).\nLa larghezza può essere una frazione di \\textwidth, ad esempio {0.45\\textwidth}.",
+  "example": "\\begin{minipage}[t]{0.45\\textwidth}\n  Colonna sinistra\n\\end{minipage}\n\\hfill\n\\begin{minipage}[t]{0.45\\textwidth}\n  Colonna destra\n\\end{minipage}",
   "package": "LaTeX base",
   "signature": "\\begin{minipage}[pos]{larghezza} ... \\end{minipage}"
  },
  "minted": {
-  "description": "Ambiente avanzato per codice sorgente con colorazione sintattica superiore tramite Pygments. Attenzione: richiede di compilare LaTeX con il flag -shell-escape e avere Python installato.",
-  "example": "\\begin{minted}[linenos]{c} int main() { return 0; } \\end{minted}",
+  "description": "Ambiente avanzato per codice sorgente con colorazione sintattica superiore tramite Pygments. Richiede di compilare LaTeX con il flag -shell-escape e avere Python installato.\n\nOpzioni comuni:\n• linenos — numeri di riga\n• frame=single — cornice attorno al blocco\n• fontsize=\\small — dimensione del codice\n• breaklines — manda a capo le righe lunghe",
+  "example": "\\begin{minted}[linenos, frame=single]{python}\ndef saluta(nome):\n    print(f\"Ciao {nome}\")\n\\end{minted}",
   "package": "minted",
   "signature": "\\begin{minted}[opzioni]{linguaggio} ... \\end{minted}"
  },
@@ -1140,7 +1140,7 @@
   "signature": "\\newacronym{etichetta}{sigla}{nome per esteso}"
  },
  "newcolumntype": {
-  "description": "Definisce un nuovo tipo di colonna riutilizzabile per tabular/tabularx. Esempi utili:\\newcolumntype{C}{&gt;{\\centering\\arraybackslash}X} — X centrata\\newcolumntype{L}{&gt;{\\raggedright\\arraybackslash}X} — X a sinistra\\newcolumntype{R}{&gt;{\\raggedleft\\arraybackslash}X} — X a destra\\newcolumntype{N}{&gt;{\\small}r} — r in corpo piccoloRichiede il pacchetto array.",
+  "description": "Definisce un nuovo tipo di colonna riutilizzabile per tabular/tabularx. Esempi utili:\n\\newcolumntype{C}{>{\\centering\\arraybackslash}X} — X centrata\n\\newcolumntype{L}{>{\\raggedright\\arraybackslash}X} — X a sinistra\n\\newcolumntype{R}{>{\\raggedleft\\arraybackslash}X} — X a destra\n\\newcolumntype{N}{>{\\small}r} — r in corpo piccolo\nRichiede il pacchetto array.",
   "example": "\\newcolumntype{C}{>{\\centering\\arraybackslash}X}\n\\begin{tabularx}{\\textwidth}{lCr} ... \\end{tabularx}",
   "package": "array",
   "signature": "\\newcolumntype{lettera}{definizione}"
@@ -1194,7 +1194,7 @@
   "signature": "\\newtheorem{nome}[condiviso]{Titolo}[sezione]"
  },
  "nocite": {
-  "description": "Aggiunge una voce alla bibliografia senza inserire alcun riferimento visibile nel testo. Usa \nocite{*} per forzare l'inclusione nel PDF di tutte le voci presenti nel file .bib, anche se non citate.",
+  "description": "Aggiunge una voce alla bibliografia senza inserire alcun riferimento visibile nel testo. Usa \\nocite{*} per forzare l'inclusione nel PDF di tutte le voci presenti nel file .bib, anche se non citate.",
   "example": "\\nocite{*}",
   "package": "LaTeX base / biblatex",
   "signature": "\\nocite{chiave}"
@@ -1242,7 +1242,7 @@
   "signature": "\\onehalfspacing"
  },
  "only": {
-  "description": "Mostra il contenuto solo negli overlay specificati, senza riservare spazio negli altri. Sintassi overlay: &lt;2&gt;, &lt;1-3&gt;, &lt;2,4&gt;, &lt;3-&gt;.",
+  "description": "Mostra il contenuto solo negli overlay specificati, senza riservare spazio negli altri. Sintassi overlay: <2>, <1-3>, <2,4>, <3->.",
   "example": "\\only<2>{Questo appare solo al secondo click.}",
   "package": "beamer",
   "signature": "\\only<overlay>{contenuto}"
@@ -1362,7 +1362,7 @@
   "signature": "\\phantom{testo}"
  },
  "phantomsection": {
-  "description": "Crea un'ancora invisibile per i collegamenti ipertestuali. Va usato immediatamente prima di \u0007ddcontentsline per far sì che il click nell'indice del PDF porti alla pagina corretta e non a quella precedente.",
+  "description": "Crea un'ancora invisibile per i collegamenti ipertestuali. Va usato immediatamente prima di \\addcontentsline per far sì che il click nell'indice del PDF porti alla pagina corretta e non a quella precedente.",
   "example": "\\phantomsection \\addcontentsline{toc}{chapter}{Bibliografia}",
   "package": "hyperref",
   "signature": "\\phantomsection"
@@ -1656,7 +1656,7 @@
   "signature": "\\begin{supertabular}{specifiche} ... \\end{supertabular}"
  },
  "table": {
-  "description": "Ambiente flottante per tabelle. Non disegna righe/colonne: al suo interno va un ambiente tabular (o simile). table gestisce posizionamento e didascalia.Il parametro pos indica a LaTeX dove collocare il float:h — here: qui dove appare nel sorgentet — top: in cima alla paginab — bottom: in fondo alla paginap — page: su una pagina riservata solo ai float! — ignora le restrizioni interne di LaTeXH — posizione esatta forzata (richiede pacchetto float)[htbp] è la combinazione più usata.",
+  "description": "Ambiente flottante per tabelle. Non disegna righe/colonne: al suo interno va un ambiente tabular (o simile). table gestisce posizionamento e didascalia.\nIl parametro pos indica a LaTeX dove collocare il float:\nh — here: qui dove appare nel sorgente\nt — top: in cima alla pagina\nb — bottom: in fondo alla pagina\np — page: su una pagina riservata solo ai float\n! — ignora le restrizioni interne di LaTeX\nH — posizione esatta forzata (richiede pacchetto float)\n[htbp] è la combinazione più usata.",
   "example": "\\begin{table}[htbp]\n  \\centering\n  \\begin{tabular}{|l|c|r|}\n    \\hline\n    Nome & Età & Città \\\\\n    \\hline\n    Mario & 30 & Roma \\\\\n    \\hline\n  \\end{tabular}\n  \\caption{Titolo tabella}\n  \\label{tab:miatabella}\n\\end{table}",
   "package": "LaTeX base",
   "signature": "\\begin{table}[pos] ... \\end{table}"
@@ -1674,7 +1674,7 @@
   "signature": "\\tableofcontents"
  },
  "tabular": {
-  "description": "Ambiente tabella di base. Le specifiche colonne combinano:l c r — cella allineata a sinistra / centro / destrap{larg} — cella paragrafo (testo a capo, allineato in alto)m{larg} — come p ma centrato verticalmente (pacchetto array)b{larg} — come p ma allineato in basso (pacchetto array)X — si espande per riempire la larghezza (pacchetto tabularx)| — linea verticale tra colonne@{testo} — sostituisce lo spazio inter-colonna con testo&gt;{cmd} / &lt;{cmd} — preambolo/postambolo di cella (pacchetto array)Celle separate da &amp;, righe chiuse con \\\\.Per qualità professionale: pacchetto booktabs (\\toprule, \\midrule, \\bottomrule).",
+  "description": "Ambiente tabella di base. Le specifiche colonne combinano:\nl c r — cella allineata a sinistra / centro / destra\np{larg} — cella paragrafo (testo a capo, allineato in alto)\nm{larg} — come p ma centrato verticalmente (pacchetto array)\nb{larg} — come p ma allineato in basso (pacchetto array)\nX — si espande per riempire la larghezza (pacchetto tabularx)\n| — linea verticale tra colonne\n@{testo} — sostituisce lo spazio inter-colonna con testo\n>{cmd} / <{cmd} — preambolo/postambolo di cella (pacchetto array)\nCelle separate da &, righe chiuse con \\\\.\nPer qualità professionale: pacchetto booktabs (\\toprule, \\midrule, \\bottomrule).",
   "example": "\\begin{tabular}{|l|c|r|}\n  \\hline\n  Nome & Età & Città \\\\\n  \\hline\n  Mario & 30 & Roma \\\\\n  \\hline\n\\end{tabular}",
   "package": "LaTeX base",
   "signature": "\\begin{tabular}[pos]{specifiche colonne}"
@@ -1686,19 +1686,19 @@
   "signature": "\\begin{tabular*}{larghezza}[pos]{specifiche}"
  },
  "tabularx": {
-  "description": "Come tabular ma con larghezza totale fissa.Il tipo di colonna X si espande per riempire lo spazio disponibile; più colonne X si dividono equamente la larghezza residua.Combinazioni utili con il pacchetto array:&gt;{\\centering\\arraybackslash}X — X centrata&gt;{\\raggedright\\arraybackslash}X — X allineata a sinistra&gt;{\\raggedleft\\arraybackslash}X — X allineata a destraDefinire il tipo con \\newcolumntype per riutilizzarlo.Richiede il pacchetto tabularx.",
+  "description": "Come tabular ma con larghezza totale fissa.\nIl tipo di colonna X si espande per riempire lo spazio disponibile; più colonne X si dividono equamente la larghezza residua.\nCombinazioni utili con il pacchetto array:\n>{\\centering\\arraybackslash}X — X centrata\n>{\\raggedright\\arraybackslash}X — X allineata a sinistra\n>{\\raggedleft\\arraybackslash}X — X allineata a destra\nDefinire il tipo con \\newcolumntype per riutilizzarlo.\nRichiede il pacchetto tabularx.",
   "example": "\\begin{tabularx}{\\textwidth}{l>{\\raggedright\\arraybackslash}Xr}\n  ID & Descrizione & Valore \\\\\n  1 & Testo lungo che va a capo automaticamente & 42 \\\\\n\\end{tabularx}",
   "package": "tabularx",
   "signature": "\\begin{tabularx}{larghezza}{specifiche}"
  },
  "tabulary": {
-  "description": "Come tabularx ma la larghezza delle colonne espandibili viene bilanciata proporzionalmente al contenuto.Tipi di colonna propri: L (sinistra), C (centro), R (destra), J (giustificato).A differenza di X, le colonne J/L/C/R non si dividono equamente ma in base al contenuto effettivo. Richiede il pacchetto tabulary.",
+  "description": "Come tabularx ma la larghezza delle colonne espandibili viene bilanciata proporzionalmente al contenuto.\nTipi di colonna propri: L (sinistra), C (centro), R (destra), J (giustificato).\nA differenza di X, le colonne J/L/C/R non si dividono equamente ma in base al contenuto effettivo. Richiede il pacchetto tabulary.",
   "example": "\\begin{tabulary}{\\textwidth}{LCJR}\n  Breve & Centro & Testo molto lungo che si adatta & Destra \\\\\n\\end{tabulary}",
   "package": "tabulary",
   "signature": "\\begin{tabulary}{larghezza}{specifiche}"
  },
  "tblr": {
-  "description": "Ambiente tabella moderno del pacchetto tabularray. Separa nettamente contenuto e stile tramite le opzioni:colspec — specifica colonne (lXr, Q[c]Q[l]…)hlines / vlines — aggiunge linee orizzontali / verticali ovunquerows={ht=6mm} — altezza minima di ogni rigacell{r}{c}={cmd} — formattazione di una cella specificacolumn{N}={font=\\bfseries} — stile di una colonnaCompatibile con \\toprule, \\midrule, \\bottomrule (booktabs). Richiede il pacchetto tabularray.",
+  "description": "Ambiente tabella moderno del pacchetto tabularray. Separa nettamente contenuto e stile tramite le opzioni:\ncolspec — specifica colonne (lXr, Q[c]Q[l]…)\nhlines / vlines — aggiunge linee orizzontali / verticali ovunque\nrows={ht=6mm} — altezza minima di ogni riga\ncell{r}{c}={cmd} — formattazione di una cella specifica\ncolumn{N}={font=\\bfseries} — stile di una colonna\nCompatibile con \\toprule, \\midrule, \\bottomrule (booktabs). Richiede il pacchetto tabularray.",
   "example": "\\begin{tblr}{colspec={lXr}, hlines, vlines,\n  row{1}={bg=blue!20, font=\\bfseries}}\n  Nome & Descrizione & Valore \\\\\n  Mario & Test lungo & 42 \\\\\n\\end{tblr}",
   "package": "tabularray",
   "signature": "\\begin{tblr}{opzioni} ... \\end{tblr}"
@@ -2022,7 +2022,7 @@
   "signature": "\\xleftarrow[sotto]{sopra}"
  },
  "xltabular": {
-  "description": "Combina tabularx (colonne X espandibili) con longtable (tabella multi-pagina). Ideale per tabelle larghe \\textwidth che superano una pagina.Supporta \\endfirsthead, \\endhead, \\endfoot, \\endlastfoot come longtable.Richiede il pacchetto xltabular.",
+  "description": "Combina tabularx (colonne X espandibili) con longtable (tabella multi-pagina). Ideale per tabelle larghe \\textwidth che superano una pagina.\nSupporta \\endfirsthead, \\endhead, \\endfoot, \\endlastfoot come longtable.\nRichiede il pacchetto xltabular.",
   "example": "\\begin{xltabular}{\\textwidth}{lXr}\n  \\hline ID & Descrizione & Val \\\\ \\hline \\endfirsthead\n  \\hline ID & Descrizione & Val \\\\ \\hline \\endhead\n  \\hline \\endfoot\n  1 & Testo lungo che va a capo & 42 \\\\\n\\end{xltabular}",
   "package": "xltabular",
   "signature": "\\begin{xltabular}{larghezza}{specifiche}"

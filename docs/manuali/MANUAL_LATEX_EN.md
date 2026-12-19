@@ -142,7 +142,13 @@ documentation popup anchored to the pointer, styled after the VS Code hover.
 The upper section is a monospaced code block with the usage signature and a
 concrete example (the example is omitted when it matches the signature); the
 lower section contains the description, the package hint and the command
-reference. Tooltips are available for the built-in table of 339 commands and
+reference. Hovering `\begin{env}` or `\end{env}` — including the environment
+name between the braces — resolves the documentation for that specific
+environment instead of the generic `\begin` entry, so `\begin{tabularx}` shows
+its column options and `\begin{itemize}` documents enumitem options such as
+`leftmargin=*`, `label`, `noitemsep` and `resume` with multi-line examples.
+Descriptions keep the upstream line breaks and decoded entities (`>`, `<`,
+`&`). Tooltips are available for the built-in table of 339 commands and
 require no external tools.
 
 ### LaTeX menu assistants
