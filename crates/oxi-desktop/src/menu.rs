@@ -3416,6 +3416,64 @@ fn build_menu(ctx: &Context) -> Vec<Entry> {
             true,
         );
     }
+    let mut lsp_nav = Builder::new();
+    lsp_nav
+        .when(
+            doc,
+            "Gerarchia chiamate (LSP)",
+            Action::LspCallHierarchy,
+            "",
+        )
+        .when(
+            doc,
+            "Vai alla definizione del tipo (LSP)",
+            Action::LspTypeDefinition,
+            "",
+        )
+        .when(
+            doc,
+            "Vai all'implementazione (LSP)",
+            Action::LspImplementation,
+            "",
+        );
+    let mut tests = Builder::new();
+    tests
+        .when(doc, "Esegui test al cursore", Action::RunTestAtCursor, "")
+        .when(doc, "Esegui tutti i test", Action::RunAllTests, "");
+    let mut debug = Builder::new();
+    debug
+        .when(doc, "Avvia debug", Action::DebugStart, "Ctrl+F5")
+        .when(doc, "Continua debug", Action::DebugContinue, "")
+        .when(doc, "Stop debug", Action::DebugStop, "Shift+F5")
+        .sep()
+        .when(doc, "Passo (step over)", Action::DebugStepOver, "F10")
+        .when(doc, "Entra (step into)", Action::DebugStepInto, "")
+        .when(
+            doc,
+            "Esci dalla funzione (step out)",
+            Action::DebugStepOut,
+            "",
+        )
+        .sep()
+        .when(
+            doc,
+            "Attiva/disattiva breakpoint",
+            Action::DebugToggleBreakpoint,
+            "Ctrl+F9",
+        )
+        .when(
+            doc,
+            "Breakpoint condizionale…",
+            Action::DebugConditionalBreakpoint,
+            "",
+        )
+        .when(doc, "Logpoint…", Action::DebugLogpoint, "")
+        .when(
+            doc,
+            "Rimuovi tutti i breakpoint",
+            Action::DebugClearBreakpoints,
+            "",
+        );
     let latex = ctx.mode == HighlightMode::Latex;
     let mut b = Builder::new();
     b.when(doc, "Esegui", Action::Run, "F5")
@@ -3527,59 +3585,12 @@ fn build_menu(ctx: &Context) -> Vec<Entry> {
             "Ctrl+Alt+Shift+F",
         )
         .when(doc, "Mostra diagnostici", Action::LspDiagnostics, "")
-        // Extra di OxiPad.
+        // Extra di OxiPad, raggruppati in sottomenu.
         .sep()
-        .when(
-            doc,
-            "Gerarchia chiamate (LSP)",
-            Action::LspCallHierarchy,
-            "",
-        )
-        .when(
-            doc,
-            "Vai alla definizione del tipo (LSP)",
-            Action::LspTypeDefinition,
-            "",
-        )
-        .when(
-            doc,
-            "Vai all'implementazione (LSP)",
-            Action::LspImplementation,
-            "",
-        )
+        .sub("Navigazione LSP", lsp_nav.build())
+        .sub("Test", tests.build())
+        .sub("Debug", debug.build())
         .when(doc, "Attività progetto…", Action::ProjectTasks, "")
-        .when(doc, "Esegui test al cursore", Action::RunTestAtCursor, "")
-        .when(doc, "Esegui tutti i test", Action::RunAllTests, "")
-        .when(doc, "Avvia debug", Action::DebugStart, "Ctrl+F5")
-        .when(doc, "Continua debug", Action::DebugContinue, "")
-        .when(doc, "Stop debug", Action::DebugStop, "Shift+F5")
-        .when(doc, "Passo (step over)", Action::DebugStepOver, "F10")
-        .when(doc, "Entra (step into)", Action::DebugStepInto, "")
-        .when(
-            doc,
-            "Esci dalla funzione (step out)",
-            Action::DebugStepOut,
-            "",
-        )
-        .when(
-            doc,
-            "Attiva/disattiva breakpoint",
-            Action::DebugToggleBreakpoint,
-            "Ctrl+F9",
-        )
-        .when(
-            doc,
-            "Breakpoint condizionale…",
-            Action::DebugConditionalBreakpoint,
-            "",
-        )
-        .when(doc, "Logpoint…", Action::DebugLogpoint, "")
-        .when(
-            doc,
-            "Rimuovi tutti i breakpoint",
-            Action::DebugClearBreakpoints,
-            "",
-        )
         .sub(
             &format!(
                 "Profilo attivo: {}",
