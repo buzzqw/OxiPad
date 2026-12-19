@@ -274,7 +274,7 @@ group_packages() {
         latex:macos)  echo "" ;;
         pandoc:*)     echo "pandoc" ;;
         lsp:debian)   echo "texlab clangd python3-pylsp" ;;
-        lsp:arch)     echo "texlab clang python-pylsp" ;;
+        lsp:arch)     echo "texlab clang python-lsp-server" ;;
         lsp:fedora)   echo "texlab clang-tools-extra python3-pylsp" ;;
         lsp:suse)     echo "texlab clang-tools python3-pylsp" ;;
         lsp:macos)    echo "texlab llvm python-lsp-server" ;;

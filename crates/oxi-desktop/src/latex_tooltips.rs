@@ -75,6 +75,7 @@ fn command_span_at(text: &str, offset: usize) -> Option<(usize, usize)> {
 ///
 /// Accetta il puntatore sia sul nome sia sulla barra rovesciata; una
 /// doppia barra (`\\`, a capo) non è un comando.
+#[cfg(test)]
 #[must_use]
 pub fn command_at(text: &str, offset: usize) -> Option<String> {
     let (start, end) = command_span_at(text, offset)?;
