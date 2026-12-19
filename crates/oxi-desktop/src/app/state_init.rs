@@ -438,6 +438,8 @@ impl State {
             terminal_dir: None,
             context_menu: None,
             latex_hover: None,
+            latex_hover_option: None,
+            latex_custom_defs: None,
             tab_context: None,
             color_picker: None,
             number_converter: None,

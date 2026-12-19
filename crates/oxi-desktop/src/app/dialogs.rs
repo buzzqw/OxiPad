@@ -1311,23 +1311,66 @@ pub(crate) fn help_overlay(state: &State) -> Element<'_, Msg> {
     modal_layer(panel.into(), dark, Msg::HelpClose)
 }
 
-/// Aggiorna il tooltip LaTeX dal puntatore: comando sotto la cella,
-/// documentazione dalla tabella upstream. Fuori dal LaTeX non mostra
-/// nulla.
+/// Aggiorna il tooltip LaTeX dal puntatore: comando/ambiente sotto la
+/// cella, opzione attiva dentro `[...]`, documentazione statica o
+/// definizione locale del documento. Fuori dal LaTeX non mostra nulla.
 pub(crate) fn update_latex_hover(state: &mut State, line: u64, column: u64) {
     state.latex_hover = None;
+    state.latex_hover_option = None;
     if line == u64::MAX {
         return;
     }
-    let Some(editor) = state.active_editor() else {
+    let Some(tab) = state.active() else {
         return;
     };
-    if editor.highlight_mode() != HighlightMode::Latex {
+    let Some((revision, offset, piecewise)) = state.active_editor().and_then(|editor| {
+        if editor.highlight_mode() != HighlightMode::Latex {
+            return None;
+        }
+        Some((
+            editor.revision(),
+            editor.offset_for(line, column).0 as usize,
+            editor.is_piecewise(),
+        ))
+    }) else {
         return;
+    };
+    let need_scan = !matches!(
+        &state.latex_custom_defs,
+        Some((cached_tab, cached_revision, _))
+            if *cached_tab == tab && *cached_revision == revision
+    );
+    if need_scan && !piecewise {
+        let file_name = crate::active_path(state).and_then(|path| {
+            path.file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+        });
+        let defs = state
+            .active_editor()
+            .map(|editor| {
+                latex_tooltips::scan_custom_definitions(editor.text(), file_name.as_deref())
+            })
+            .unwrap_or_default();
+        state.latex_custom_defs = Some((tab, revision, defs));
     }
-    let offset = editor.offset_for(line, column).0 as usize;
-    if let Some((command, entry)) = latex_tooltips::entry_at(editor.text(), offset) {
-        state.latex_hover = Some((command, entry.clone()));
+    let result = {
+        let Some(editor) = state.active_editor() else {
+            return;
+        };
+        let empty = latex_tooltips::CustomDefinitions::default();
+        let custom = match &state.latex_custom_defs {
+            Some((cached_tab, cached_revision, defs))
+                if *cached_tab == tab && *cached_revision == revision =>
+            {
+                defs
+            }
+            _ => &empty,
+        };
+        latex_tooltips::entry_at_with_custom(editor.text(), offset, custom)
+    };
+    if let Some((command, entry, active_option)) = result {
+        state.latex_hover = Some((command, entry));
+        state.latex_hover_option = active_option;
     }
 }
 
@@ -1423,9 +1466,9 @@ pub(crate) fn lsp_hover_overlay(state: &State) -> Element<'_, Msg> {
     .into()
 }
 
-/// Righe del blocco «codice» in cima al tooltip LaTeX: la firma e, se
-/// distinta, l'esempio d'uso concreto. Il secondo valore indica se la riga
-/// è la firma (in grassetto).
+/// Righe del blocco «codice» in cima al tooltip LaTeX: le firme (anche
+/// varianti come `\includegraphics*`) e, se distinta, l'esempio d'uso
+/// concreto. Il secondo valore indica se la riga è una firma (in grassetto).
 pub(crate) fn latex_tooltip_code_lines(entry: &latex_tooltips::Entry) -> Vec<(&str, bool)> {
     let signature = entry.signature.trim();
     let example = entry.example.trim();
@@ -1433,10 +1476,65 @@ pub(crate) fn latex_tooltip_code_lines(entry: &latex_tooltips::Entry) -> Vec<(&s
     if !signature.is_empty() {
         lines.push((signature, true));
     }
-    if !example.is_empty() && example != signature {
+    for variant in &entry.variants {
+        let variant = variant.trim();
+        if !variant.is_empty()
+            && variant != signature
+            && !lines.iter().any(|(line, _)| *line == variant)
+        {
+            lines.push((variant, true));
+        }
+    }
+    if !example.is_empty()
+        && example != signature
+        && !lines.iter().any(|(line, _)| *line == example)
+    {
         lines.push((example, false));
     }
     lines
+}
+
+const MAX_TOOLTIP_OPTIONS: usize = 18;
+
+/// Riga leggibile di un'opzione: `• width (lunghezza) — descrizione`.
+pub(crate) fn latex_tooltip_option_line(option: &latex_tooltips::OptionDoc) -> String {
+    let mut line = format!("• {}", option.name);
+    if !option.arg.is_empty() {
+        line.push_str(&format!(" ({})", option.arg));
+    }
+    if !option.description.is_empty() {
+        line.push_str(&format!(" — {}", option.description));
+    }
+    line
+}
+
+/// Opzioni da mostrare nel tooltip (limitate per non coprire la finestra),
+/// garantendo la chiave attiva sotto il puntatore; il secondo valore è il
+/// numero di opzioni nascoste.
+pub(crate) fn latex_tooltip_visible_options<'a>(
+    entry: &'a latex_tooltips::Entry,
+    active_option: Option<&str>,
+) -> (Vec<&'a latex_tooltips::OptionDoc>, usize) {
+    let total = entry.options.len();
+    if total <= MAX_TOOLTIP_OPTIONS {
+        return (entry.options.iter().collect(), 0);
+    }
+    let mut shown: Vec<&latex_tooltips::OptionDoc> =
+        entry.options.iter().take(MAX_TOOLTIP_OPTIONS).collect();
+    if let Some(active) = active_option
+        && !shown
+            .iter()
+            .any(|option| option.name.eq_ignore_ascii_case(active))
+        && let Some(found) = entry
+            .options
+            .iter()
+            .find(|option| option.name.eq_ignore_ascii_case(active))
+        && let Some(last) = shown.last_mut()
+    {
+        *last = found;
+    }
+    let hidden = total.saturating_sub(shown.len());
+    (shown, hidden)
 }
 
 /// Riquadro della documentazione del comando LaTeX, ancorato al puntatore
@@ -1449,7 +1547,9 @@ pub(crate) fn latex_tooltip_overlay(state: &State) -> Element<'_, Msg> {
     let Some((command, entry)) = &state.latex_hover else {
         return Space::new().into();
     };
+    let active_option = state.latex_hover_option.as_deref();
     let code_lines = latex_tooltip_code_lines(entry);
+    let (visible_options, hidden_options) = latex_tooltip_visible_options(entry, active_option);
     let mut code = column![].spacing(4);
     for (line, is_signature) in &code_lines {
         let font = if *is_signature {
@@ -1488,6 +1588,54 @@ pub(crate) fn latex_tooltip_overlay(state: &State) -> Element<'_, Msg> {
     if !entry.description.is_empty() {
         body = body.push(text(entry.description.clone()).size(12).color(c.text));
     }
+    if !entry.options.is_empty() {
+        let accent = if dark {
+            Color::from_rgb(0.95, 0.80, 0.30)
+        } else {
+            Color::from_rgb(0.55, 0.42, 0.0)
+        };
+        let mut options_column = column![
+            text("Opzioni")
+                .size(11)
+                .font(Font {
+                    weight: iced::font::Weight::Bold,
+                    ..Font::default()
+                })
+                .color(c.text_dim)
+        ]
+        .spacing(3);
+        for option in &visible_options {
+            let active =
+                active_option.is_some_and(|value| value.eq_ignore_ascii_case(&option.name));
+            let line = latex_tooltip_option_line(option);
+            let line = if active {
+                line.replacen('•', "▸", 1)
+            } else {
+                line
+            };
+            let font = if active {
+                Font {
+                    weight: iced::font::Weight::Bold,
+                    ..Font::default()
+                }
+            } else {
+                Font::default()
+            };
+            options_column = options_column.push(text(line).size(11).font(font).color(if active {
+                accent
+            } else {
+                c.text
+            }));
+        }
+        if hidden_options > 0 {
+            options_column = options_column.push(
+                text(format!("… e altre {hidden_options} opzioni"))
+                    .size(10)
+                    .color(c.text_dim),
+            );
+        }
+        body = body.push(options_column);
+    }
     let mut footer = row![]
         .spacing(12)
         .align_y(iced::alignment::Vertical::Center);
@@ -1498,6 +1646,9 @@ pub(crate) fn latex_tooltip_overlay(state: &State) -> Element<'_, Msg> {
                 .color(c.text_dim),
         );
     }
+    if !entry.source.is_empty() {
+        footer = footer.push(text(entry.source.clone()).size(10).color(c.text_dim));
+    }
     footer = footer.push(Space::new().width(Length::Fill));
     footer = footer.push(
         text(format!("\\{command}"))
@@ -1507,29 +1658,48 @@ pub(crate) fn latex_tooltip_overlay(state: &State) -> Element<'_, Msg> {
     );
     body = body.push(footer);
     let panel = container(body)
-        .width(Length::Fixed(480.0))
+        .width(Length::Fixed(520.0))
         .padding(Padding::from(12))
         .style(move |_| latex_tooltip_style(c, dark));
-    let width = 496.0;
+    let width = 536.0;
     let (pointer_x, pointer_y) = state.pointer_pos;
     let x = (pointer_x + 16.0).min((state.window_size.0 - width).max(0.0));
     // Stima prudente dell'altezza per non uscire dal bordo inferiore anche
-    // con gli esempi e le descrizioni su più righe.
+    // con esempi, descrizioni e opzioni su più righe.
     let code_rows: usize = code_lines
         .iter()
         .map(|(line, _)| {
             line.lines()
-                .map(|part| part.chars().count().div_ceil(58).max(1))
+                .map(|part| part.chars().count().div_ceil(64).max(1))
                 .sum::<usize>()
         })
         .sum();
     let desc_rows: usize = entry
         .description
         .lines()
-        .map(|line| line.chars().count().div_ceil(72).max(1))
+        .map(|line| line.chars().count().div_ceil(78).max(1))
         .sum::<usize>()
         .max(1);
-    let height = 64.0 + code_rows as f32 * 17.0 + desc_rows as f32 * 17.0;
+    let option_rows: usize = if visible_options.is_empty() {
+        0
+    } else {
+        1 + visible_options
+            .iter()
+            .map(|option| {
+                latex_tooltip_option_line(option)
+                    .chars()
+                    .count()
+                    .div_ceil(76)
+                    .max(1)
+            })
+            .sum::<usize>()
+            + usize::from(hidden_options > 0)
+    };
+    let height = 64.0
+        + code_rows as f32 * 17.0
+        + desc_rows as f32 * 17.0
+        + option_rows as f32 * 15.0
+        + if option_rows > 0 { 8.0 } else { 0.0 };
     let y = (pointer_y + 18.0).min((state.window_size.1 - height).max(0.0));
     column![
         Space::new().height(Length::Fixed(y)),

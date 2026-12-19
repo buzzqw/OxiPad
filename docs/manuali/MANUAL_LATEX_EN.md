@@ -139,17 +139,30 @@ Renaming an environment keeps its matching `\begin` and `\end` names in sync.
 
 Resting the mouse over a LaTeX command or environment shows an offline
 documentation popup anchored to the pointer, styled after the VS Code hover.
-The upper section is a monospaced code block with the usage signature and a
-concrete example (the example is omitted when it matches the signature); the
-lower section contains the description, the package hint and the command
-reference. Hovering `\begin{env}` or `\end{env}` — including the environment
-name between the braces — resolves the documentation for that specific
-environment instead of the generic `\begin` entry, so `\begin{tabularx}` shows
-its column options and `\begin{itemize}` documents enumitem options such as
-`leftmargin=*`, `label`, `noitemsep` and `resume` with multi-line examples.
-Descriptions keep the upstream line breaks and decoded entities (`>`, `<`,
-`&`). Tooltips are available for the built-in table of 339 commands and
-require no external tools.
+The upper section is a monospaced code block with the usage signature, any
+alternate variants (such as `\includegraphics*`) and a concrete example (the
+example is omitted when it matches the signature); the lower section contains
+the description, a structured **Options** list, the package hint and the
+command reference. Hovering `\begin{env}` or `\end{env}` — including the
+environment name between the braces — resolves the documentation for that
+specific environment instead of the generic `\begin` entry, so
+`\begin{tabularx}` shows its column options and `\begin{itemize}` documents
+enumitem options such as `leftmargin=*`, `label`, `noitemsep` and `resume`
+with multi-line examples. Hovering inside an option group (`\cmd[...]`)
+keeps the command tooltip open and highlights the active option. The built-in
+table combines the upstream commands with the bundled CWL corpus (over 1,000
+commands and environments) and documents option descriptions and value hints
+for the most used commands (for example `\includegraphics`, `geometry`,
+`\documentclass`, `figure`, `table`, `minipage`, `itemize`, `enumerate`,
+`listings`, `minted`, `\hypersetup` and `\includepdf`). Definitions made in
+the current document are resolved dynamically: `\newcommand`,
+`\renewcommand`, `\providecommand`, `\NewDocumentCommand` (and renew/provide
+variants), `\newenvironment`, `\NewDocumentEnvironment`, `\newtcolorbox`,
+`\newtheorem`, `\def`, `\let` and `\DeclareMathOperator` produce a tooltip
+with generated signature, argument summary, default values, source line and
+a compact header of the definition. Descriptions keep the upstream line
+breaks and decoded entities (`>`, `<`, `&`), and tooltips require no external
+tools.
 
 ### LaTeX menu assistants
 

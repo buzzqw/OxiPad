@@ -2305,6 +2305,10 @@ struct State {
     context_menu: Option<EditorContextMenu>,
     /// Comando LaTeX sotto il puntatore e la sua documentazione.
     latex_hover: Option<(String, latex_tooltips::Entry)>,
+    /// Chiave d'opzione sotto il puntatore dentro `[...]`, evidenziata nel tooltip.
+    latex_hover_option: Option<String>,
+    /// Definizioni personalizzate del documento corrente, cache per (scheda, revisione).
+    latex_custom_defs: Option<(TabId, u64, latex_tooltips::CustomDefinitions)>,
     tab_context: Option<TabId>,
     color_picker: Option<ColorPickerState>,
     number_converter: Option<NumberConverterState>,
@@ -10148,6 +10152,7 @@ mod tests {
             description: "Produce una frazione verticale.".to_string(),
             package: "LaTeX base".to_string(),
             example: "\\frac{a^2 + b^2}{c^2}".to_string(),
+            ..latex_tooltips::Entry::default()
         };
         let lines = latex_tooltip_code_lines(&entry);
         assert_eq!(
@@ -10164,6 +10169,49 @@ mod tests {
             ..entry
         };
         assert_eq!(latex_tooltip_code_lines(&same), vec![("\\alpha", true)]);
+        // Le varianti (es. \includegraphics*) compaiono come firme aggiuntive.
+        let with_variant = latex_tooltips::Entry {
+            signature: "\\includegraphics[opzioni]{file}".to_string(),
+            variants: vec!["\\includegraphics*[opzioni]{file}".to_string()],
+            example: "\\includegraphics[width=0.8\\textwidth]{img.pdf}".to_string(),
+            ..latex_tooltips::Entry::default()
+        };
+        assert_eq!(
+            latex_tooltip_code_lines(&with_variant),
+            vec![
+                ("\\includegraphics[opzioni]{file}", true),
+                ("\\includegraphics*[opzioni]{file}", true),
+                ("\\includegraphics[width=0.8\\textwidth]{img.pdf}", false),
+            ]
+        );
+    }
+
+    #[test]
+    fn hover_shows_options_and_local_custom_definitions() {
+        use crate::menu_audit::{Doc, Env, fresh, set_text};
+        let env = Env::new("latex-tooltip-custom");
+        let (mut state, _) = fresh(&env, 1, Doc::Tex);
+        set_text(
+            &mut state,
+            "\\newtcolorbox{narratore}[1][Narratore]{enhanced}\n\\NewDocumentCommand{\\incantesimo}{m}{\\textbf{#1}}\n\\begin{narratore}[Titolo]\n\\incantesimo{Palla di fuoco}\n\\includegraphics[width=0.8\\textwidth]{img.pdf}\n",
+        );
+        // Comando personalizzato definito con \NewDocumentCommand.
+        update_latex_hover(&mut state, 3, 3);
+        let (label, entry) = state.latex_hover.clone().expect("tooltip incantesimo");
+        assert_eq!(label, "incantesimo");
+        assert!(entry.description.contains("NewDocumentCommand"));
+        assert!(entry.source.contains("doc.tex:2"), "{}", entry.source);
+        // Ambiente personalizzato definito con \newtcolorbox.
+        update_latex_hover(&mut state, 2, 3);
+        let (label, entry) = state.latex_hover.clone().expect("tooltip narratore");
+        assert_eq!(label, "begin{narratore}");
+        assert!(entry.description.contains("Narratore"));
+        // Opzione dentro [...] del comando: voce del comando e opzione attiva.
+        update_latex_hover(&mut state, 4, 20);
+        let (label, entry) = state.latex_hover.clone().expect("tooltip opzione");
+        assert_eq!(label, "includegraphics");
+        assert_eq!(state.latex_hover_option.as_deref(), Some("width"));
+        assert!(entry.options.iter().any(|option| option.name == "width"));
     }
 
     #[test]

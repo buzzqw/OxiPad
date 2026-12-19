@@ -556,7 +556,8 @@ fn area_splitter(state: &State, area: DockArea) -> Element<'_, Msg> {
 }
 
 /// Composizione ad aree (step 3): Top a tutta larghezza sopra la riga
-/// centrale, Left/Right ai lati, Bottom a tutta larghezza sotto.
+/// centrale; Left/Right ai lati tutta altezza; Bottom sotto il solo
+/// centro (editor), così l'anteprima laterale arriva fino in fondo.
 /// `panel_zoom` conserva la precedenza storica: prima un'area
 /// laterale (a sinistra fisico, poi a destra), poi Bottom, poi Top.
 fn dock_areas_main<'a>(state: &'a State, editor_area: Element<'a, Msg>) -> Element<'a, Msg> {
@@ -584,20 +585,22 @@ fn dock_areas_main<'a>(state: &'a State, editor_area: Element<'a, Msg>) -> Eleme
     if let Some(top) = dock_area_view(state, DockArea::Top) {
         column = column.push(top).push(area_splitter(state, DockArea::Top));
     }
+    let mut center = column![].height(Length::Fill);
+    center = center.push(container(editor_area).height(Length::Fill));
+    if let Some(bottom) = dock_area_view(state, DockArea::Bottom) {
+        center = center
+            .push(area_splitter(state, DockArea::Bottom))
+            .push(bottom);
+    }
     let mut row = row![].height(Length::Fill);
     if let Some(left) = dock_area_view(state, DockArea::Left) {
         row = row.push(left).push(area_splitter(state, DockArea::Left));
     }
-    row = row.push(container(editor_area).width(Length::Fill));
+    row = row.push(container(center).width(Length::Fill));
     if let Some(right) = dock_area_view(state, DockArea::Right) {
         row = row.push(area_splitter(state, DockArea::Right)).push(right);
     }
     column = column.push(container(row).height(Length::Fill));
-    if let Some(bottom) = dock_area_view(state, DockArea::Bottom) {
-        column = column
-            .push(area_splitter(state, DockArea::Bottom))
-            .push(bottom);
-    }
     column.into()
 }
 
