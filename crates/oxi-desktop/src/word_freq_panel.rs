@@ -454,7 +454,8 @@ pub fn view(state: &State) -> Element<'_, Msg> {
         };
         list = list.push(
             iced::widget::tooltip(
-                mouse_area(
+                list_row_button(
+                    c,
                     container(
                         row![
                             text(word.clone())
@@ -472,14 +473,11 @@ pub fn view(state: &State) -> Element<'_, Msg> {
                     .height(Length::Fixed(ROW_H))
                     .width(Length::Fill)
                     .padding(Padding::from([0.0, 8.0]))
-                    .clip(true)
-                    .style(move |_| container::Style {
-                        background: selected.then_some(Background::Color(c.panel_alt)),
-                        ..Default::default()
-                    }),
-                )
-                .on_press(Msg::WordFreq(Edit::Activate(word.clone())))
-                .interaction(iced::mouse::Interaction::Pointer),
+                    .clip(true),
+                    selected,
+                    None,
+                    Msg::WordFreq(Edit::Activate(word.clone())),
+                ),
                 menu_view::tooltip_box(&tip, c.panel_alt, c.border, c.text),
                 iced::widget::tooltip::Position::Top,
             )

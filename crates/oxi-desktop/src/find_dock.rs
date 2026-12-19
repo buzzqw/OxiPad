@@ -708,29 +708,26 @@ fn result_row<'a>(
     // (`clip`): con larghezza intrinseca e `Wrapping::None` una riga
     // lunga occupava tutto lo spazio e si disegnava sopra il pulsante
     // «Sostituisci» a fondo riga, coprendolo e rendendolo invisibile.
+    let row_content = row![
+        text(place)
+            .size(11)
+            .color(c.text_dim)
+            .width(Length::Fixed(120.0)),
+        container(
+            text(line)
+                .size(12)
+                .color(c.text)
+                .font(Font::MONOSPACE)
+                .wrapping(iced::widget::text::Wrapping::None)
+                .width(Length::Fill),
+        )
+        .width(Length::Fill)
+        .clip(true),
+    ]
+    .width(Length::Fill);
     let clickable = tip(
         c,
-        mouse_area(
-            row![
-                text(place)
-                    .size(11)
-                    .color(c.text_dim)
-                    .width(Length::Fixed(120.0)),
-                container(
-                    text(line)
-                        .size(12)
-                        .color(c.text)
-                        .font(Font::MONOSPACE)
-                        .wrapping(iced::widget::text::Wrapping::None)
-                        .width(Length::Fill),
-                )
-                .width(Length::Fill)
-                .clip(true),
-            ]
-            .width(Length::Fill),
-        )
-        .on_press(open)
-        .into(),
+        list_row_button(c, row_content, false, None, open),
         open_help,
     );
     let mut item = row![clickable]

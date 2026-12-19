@@ -363,30 +363,28 @@ pub fn overlay(state: &State) -> Element<'_, Msg> {
             "Sessione «{}»: un clic la seleziona per «Carica»/«Elimina», il doppio clic la carica subito. Se ci sono documenti modificati, il caricamento viene rifiutato senza scartare nulla.",
             entry.name
         );
+        let row = list_row_button(
+            c,
+            row![
+                cell(entry.name.clone(), Length::Fill),
+                cell(date(entry.modified), Length::Fixed(130.0)),
+                cell(
+                    entry
+                        .documents
+                        .map_or_else(|| "—".to_string(), |count| count.to_string()),
+                    Length::Fixed(90.0),
+                ),
+                cell(size(entry.size), Length::Fixed(100.0)),
+            ],
+            selected,
+            Some(Color::from_rgba8(0x30, 0x8c, 0xc6, 0.35)),
+            Msg::Sessions(Edit::Select(entry.path.clone())),
+        );
         table = table.push(tip_wrap(
             c,
-            mouse_area(
-                container(row![
-                    cell(entry.name.clone(), Length::Fill),
-                    cell(date(entry.modified), Length::Fixed(130.0)),
-                    cell(
-                        entry
-                            .documents
-                            .map_or_else(|| "—".to_string(), |count| count.to_string()),
-                        Length::Fixed(90.0),
-                    ),
-                    cell(size(entry.size), Length::Fixed(100.0)),
-                ])
-                .style(move |_| container::Style {
-                    background: selected
-                        .then_some(Background::Color(Color::from_rgba8(0x30, 0x8c, 0xc6, 0.35))),
-                    ..Default::default()
-                }),
-            )
-            .interaction(iced::mouse::Interaction::Pointer)
-            .on_press(Msg::Sessions(Edit::Select(entry.path.clone())))
-            .on_double_click(Msg::Sessions(Edit::Activate(entry.path.clone())))
-            .into(),
+            mouse_area(row)
+                .on_double_click(Msg::Sessions(Edit::Activate(entry.path.clone())))
+                .into(),
             &row_tip,
         ));
     }

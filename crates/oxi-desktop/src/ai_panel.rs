@@ -1,15 +1,16 @@
 //! AI Assistant (P-01), come `plugins/ai_plugin.py`: dock «AI Assistant»
 //! (Ctrl+Alt+A) con provider Anthropic, OpenAI, Gemini, DeepSeek, Ollama e
-//! llama.cpp; risposta in streaming, «Extended Thinking» con i pensieri in
-//! un riquadro richiudibile, «✏ Inline edit», «▶ System prompt»,
-//! «📄 Chiedi sul file», «✏ Chiedi sulla selezione», azioni rapide e
-//! «Altro ▾», comandi slash (/explain /fix /refactor /doc /test /review
-//! /optimize /file), «+ Contesto», «📎 Allega file» (testo; immagini per
-//! Anthropic e Gemini), «⬇ Al file», «↔ Diff» (Confronta e unisci),
-//! «📄 Nuovo tab», «📋 Copia», «↻ Rigenera», «Pulisci chat», «▶ Invia» /
-//! «⏹ Ferma», stima token e costo, velocità tok/s; «↻» ricarica i modelli
-//! dal provider, «⚙» le chiavi (nel file segreti, 0600), gli URL locali e
-//! il massimo di token.
+//! llama.cpp. La chat è in stile Claude/ChatGPT: header compatto con
+//! provider, modello, ricarica, impostazioni e pulizia; area conversazione
+//! a tutta altezza con stato vuoto e suggerimenti; azioni della risposta
+//! (copia, rigenera, al file, diff, nuovo tab) sotto l'ultima risposta;
+//! composer fisso in basso con contesto, allegati, azioni rapide, stima
+//! token/costo e invio/stop. «Opzioni» raccoglie Extended Thinking,
+//! «Modifica inline» e «Prompt di sistema». Restano pensieri richiudibili,
+//! comandi slash (/explain /fix /refactor /doc /test /review /optimize
+//! /file), allegati di testo/immagini (immagini per Anthropic e Gemini),
+//! «↻» per ricaricare i modelli dal provider e «⚙» per le chiavi (nel file
+//! segreti, 0600), gli URL locali e il massimo di token.
 //!
 //! Meglio di upstream: la risposta Markdown è disegnata con i blocchi di
 //! codice veri (non HTML in un QTextBrowser), la richiesta gira in un
@@ -269,6 +270,7 @@ pub struct Ai {
     fetched: HashMap<&'static str, Vec<String>>,
     pub thinking: bool,
     pub inline: bool,
+    pub options_open: bool,
     pub system_open: bool,
     pub system: String,
     pub input: text_editor::Content,
@@ -308,6 +310,7 @@ pub enum Edit {
     ModelsLoaded(&'static str, Result<Vec<String>, String>),
     Thinking(bool),
     Inline(bool),
+    OptionsToggle,
     SystemToggle,
     System(String),
     AskFile,
@@ -1066,6 +1069,7 @@ pub fn update(state: &mut State, edit: Edit) -> Task<Msg> {
                 String::new()
             };
         }
+        Edit::OptionsToggle => state.ai.options_open = !state.ai.options_open,
         Edit::SystemToggle => state.ai.system_open = !state.ai.system_open,
         Edit::System(value) => {
             state.ai.system = value.clone();
@@ -1334,122 +1338,348 @@ fn token_estimate(ai: &Ai) -> String {
     }
 }
 
+fn ghost_button_style(
+    c: Chrome,
+) -> impl Fn(&iced::Theme, iced::widget::button::Status) -> iced::widget::button::Style {
+    move |_, status| {
+        let dark = color_lum(c.panel) < 0.5;
+        let hover = if dark {
+            Color::from_rgba8(0xff, 0xff, 0xff, 0.08)
+        } else {
+            Color::from_rgba8(0x00, 0x00, 0x00, 0.05)
+        };
+        let pressed = if dark {
+            Color::from_rgba8(0xff, 0xff, 0xff, 0.14)
+        } else {
+            Color::from_rgba8(0x00, 0x00, 0x00, 0.10)
+        };
+        let background = match status {
+            iced::widget::button::Status::Hovered => Some(Background::Color(hover)),
+            iced::widget::button::Status::Pressed => Some(Background::Color(pressed)),
+            _ => None,
+        };
+        iced::widget::button::Style {
+            background,
+            text_color: match status {
+                iced::widget::button::Status::Disabled => c.text_dim,
+                _ => c.text,
+            },
+            border: Border {
+                radius: 6.0.into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+    }
+}
+
+fn suggestion_style(
+    c: Chrome,
+) -> impl Fn(&iced::Theme, iced::widget::button::Status) -> iced::widget::button::Style {
+    move |_, status| {
+        let dark = color_lum(c.panel) < 0.5;
+        let base = if dark {
+            color_mix(c.panel_alt, c.panel, 0.25)
+        } else {
+            Color::WHITE
+        };
+        let hover = if dark {
+            color_mix(base, Color::WHITE, 0.08)
+        } else {
+            color_mix(base, Color::from_rgb8(0x30, 0x8c, 0xc6), 0.10)
+        };
+        let background = match status {
+            iced::widget::button::Status::Hovered => hover,
+            iced::widget::button::Status::Pressed => color_mix(hover, c.text, 0.08),
+            _ => base,
+        };
+        iced::widget::button::Style {
+            background: Some(Background::Color(background)),
+            text_color: c.text,
+            border: Border {
+                color: match status {
+                    iced::widget::button::Status::Hovered => Color::from_rgb8(0x30, 0x8c, 0xc6),
+                    _ => c.border,
+                },
+                width: 1.0,
+                radius: 8.0.into(),
+            },
+            ..Default::default()
+        }
+    }
+}
+
+fn primary_button_style(
+    danger: bool,
+) -> impl Fn(&iced::Theme, iced::widget::button::Status) -> iced::widget::button::Style {
+    move |_, status| {
+        let base = if danger {
+            Color::from_rgb8(0xc0, 0x45, 0x45)
+        } else {
+            Color::from_rgb8(0x30, 0x8c, 0xc6)
+        };
+        let background = match status {
+            iced::widget::button::Status::Hovered => color_mix(base, Color::WHITE, 0.15),
+            iced::widget::button::Status::Pressed => color_mix(base, Color::BLACK, 0.15),
+            iced::widget::button::Status::Disabled => {
+                color_mix(base, Color::from_rgb(0.55, 0.55, 0.55), 0.55)
+            }
+            iced::widget::button::Status::Active => base,
+        };
+        iced::widget::button::Style {
+            background: Some(Background::Color(background)),
+            text_color: Color::WHITE,
+            border: Border {
+                radius: 8.0.into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+    }
+}
+
+fn pick_style(
+    c: Chrome,
+) -> impl Fn(&iced::Theme, iced::widget::pick_list::Status) -> iced::widget::pick_list::Style {
+    move |_, status| {
+        let dark = color_lum(c.panel) < 0.5;
+        let base = if dark {
+            color_mix(c.panel, Color::BLACK, 0.25)
+        } else {
+            Color::WHITE
+        };
+        let hover = if dark {
+            color_mix(base, Color::WHITE, 0.08)
+        } else {
+            color_mix(base, c.text, 0.04)
+        };
+        let background = match status {
+            iced::widget::pick_list::Status::Hovered
+            | iced::widget::pick_list::Status::Opened { .. } => hover,
+            iced::widget::pick_list::Status::Active => base,
+        };
+        iced::widget::pick_list::Style {
+            text_color: c.text,
+            placeholder_color: c.text_dim,
+            handle_color: c.text_dim,
+            background: Background::Color(background),
+            border: Border {
+                color: c.border,
+                width: 1.0,
+                radius: 6.0.into(),
+            },
+        }
+    }
+}
+
+fn composer_editor_style(
+    c: Chrome,
+) -> impl Fn(&iced::Theme, text_editor::Status) -> text_editor::Style {
+    move |_, _| text_editor::Style {
+        background: Background::Color(Color::TRANSPARENT),
+        border: Border {
+            radius: 6.0.into(),
+            ..Default::default()
+        },
+        placeholder: c.text_dim,
+        value: c.text,
+        selection: Color::from_rgba8(0x30, 0x8c, 0xc6, 0.35),
+    }
+}
+
+fn with_tip<'a>(c: Chrome, elem: Element<'a, Msg>, tip: &str) -> Element<'a, Msg> {
+    if tip.is_empty() {
+        return elem;
+    }
+    iced::widget::tooltip(
+        elem,
+        crate::menu_view::tooltip_box(tip, c.panel_alt, c.border, c.text),
+        iced::widget::tooltip::Position::Bottom,
+    )
+    .delay(Duration::from_millis(400))
+    .gap(4)
+    .into()
+}
+
+fn ghost_button<'a>(c: Chrome, label: impl Into<String>, message: Option<Msg>) -> Element<'a, Msg> {
+    let label: String = label.into();
+    let mut button = iced::widget::button(text(label).size(11).color(c.text))
+        .padding(Padding::from([4.0, 8.0]))
+        .style(ghost_button_style(c));
+    if let Some(message) = message {
+        button = button.on_press(message);
+    }
+    button.into()
+}
+
+fn icon_button<'a>(
+    c: Chrome,
+    glyph: &'static str,
+    tip: &'static str,
+    message: Option<Msg>,
+) -> Element<'a, Msg> {
+    let mut button = iced::widget::button(text(glyph).size(14).color(c.text))
+        .padding(Padding::from([4.0, 7.0]))
+        .style(ghost_button_style(c));
+    if let Some(message) = message {
+        button = button.on_press(message);
+    }
+    with_tip(c, button.into(), tip)
+}
+
+fn suggestion_button<'a>(c: Chrome, label: impl Into<String>, message: Msg) -> Element<'a, Msg> {
+    let label: String = label.into();
+    iced::widget::button(
+        container(text(label).size(12).color(c.text))
+            .width(Length::Fill)
+            .align_x(iced::Alignment::Center),
+    )
+    .on_press(message)
+    .padding(Padding::from([8.0, 6.0]))
+    .width(Length::Fill)
+    .style(suggestion_style(c))
+    .into()
+}
+
+fn thoughts_block<'a>(ai: &Ai, c: Chrome) -> Element<'a, Msg> {
+    let mut block = column![ghost_button(
+        c,
+        if ai.thoughts_open {
+            "▼ Pensieri"
+        } else {
+            "▶ Pensieri"
+        },
+        Some(Msg::Ai(Edit::ThoughtsToggle)),
+    )]
+    .spacing(4);
+    if ai.thoughts_open {
+        block = block.push(
+            container(
+                scrollable(
+                    text(ai.thoughts.clone())
+                        .size(11)
+                        .color(c.text_dim)
+                        .font(Font {
+                            style: iced::font::Style::Italic,
+                            ..Font::DEFAULT
+                        }),
+                )
+                .anchor_bottom(),
+            )
+            .height(Length::Fixed(130.0))
+            .width(Length::Fill)
+            .padding(8)
+            .style(move |_| container::Style {
+                background: Some(Background::Color(c.panel_alt)),
+                border: Border {
+                    color: c.border,
+                    width: 1.0,
+                    radius: 6.0.into(),
+                },
+                ..Default::default()
+            }),
+        );
+    }
+    block.into()
+}
+
 pub fn view(state: &State) -> Element<'_, Msg> {
     let ai = &state.ai;
     let c = chrome(state);
     let dark = state.settings.is_dark();
-    let small = |label: &str, message: Option<Msg>| -> Element<'_, Msg> {
-        let mut b = iced::widget::button(text(label.to_string()).size(11))
-            .padding(Padding::from([3.0, 7.0]))
-            .style(chrome_button_style(c, 4.0));
-        if let Some(message) = message {
-            b = b.on_press(message);
-        }
-        b.into()
-    };
+    let theme = if dark { Theme::Dark } else { Theme::Light };
     let running = ai.running.is_some();
+
     let providers: Vec<ProviderChoice> = (0..PROVIDERS.len()).map(ProviderChoice).collect();
     let mut model_list = models(ai);
     if !model_list.contains(&ai.model) {
         model_list.insert(0, ai.model.clone());
     }
-    let top = row![
-        text("Provider:").size(11).color(c.text),
-        iced::widget::pick_list(providers, Some(ProviderChoice(ai.provider)), |p| {
-            Msg::Ai(Edit::Provider(p))
-        })
+    let header = row![
+        iced::widget::pick_list(providers, Some(ProviderChoice(ai.provider)), |p| Msg::Ai(
+            Edit::Provider(p)
+        ),)
         .text_size(11)
-        .width(Length::FillPortion(3)),
-        text("Modello:").size(11).color(c.text),
+        .padding(Padding::from([4.0, 8.0]))
+        .width(Length::FillPortion(2))
+        .style(pick_style(c)),
         iced::widget::pick_list(model_list, Some(ai.model.clone()), |m| Msg::Ai(
             Edit::Model(m)
         ))
         .text_size(11)
-        .width(Length::FillPortion(4)),
-        small("↻", Some(Msg::Ai(Edit::RefreshModels))),
-        small("⚙", Some(Msg::Ai(Edit::SettingsOpen))),
+        .padding(Padding::from([4.0, 8.0]))
+        .width(Length::FillPortion(3))
+        .style(pick_style(c)),
+        icon_button(
+            c,
+            "↻",
+            "Ricarica modelli",
+            Some(Msg::Ai(Edit::RefreshModels))
+        ),
+        icon_button(c, "⚙", "Impostazioni AI", Some(Msg::Ai(Edit::SettingsOpen))),
+        icon_button(c, "＋", "Pulisci chat", Some(Msg::Ai(Edit::Clear))),
     ]
     .spacing(4)
-    .align_y(iced::Alignment::Center);
-    let mut options = row![].spacing(10).align_y(iced::Alignment::Center);
-    if thinking_supported(ai) {
-        options = options.push(
-            iced::widget::checkbox(ai.thinking)
-                .label(crate::i18n::tr("Extended Thinking"))
-                .on_toggle(|on| Msg::Ai(Edit::Thinking(on)))
-                .size(13)
-                .text_size(11),
-        );
-    }
-    options = options.push(
-        iced::widget::checkbox(ai.inline)
-            .label(crate::i18n::tr("✏ Inline edit"))
-            .on_toggle(|on| Msg::Ai(Edit::Inline(on)))
-            .size(13)
-            .text_size(11),
-    );
-    options = options.push(Space::new().width(Length::Fill)).push(small(
-        if ai.system_open {
-            "▼ System prompt"
-        } else {
-            "▶ System prompt"
-        },
-        Some(Msg::Ai(Edit::SystemToggle)),
-    ));
-    let mut body = column![top, options].spacing(6);
-    if ai.system_open {
-        body = body.push(
-            text_input(
-                "Prompt di sistema (opzionale) — es. 'Rispondi sempre in italiano'",
-                &ai.system,
+    .align_y(iced::Alignment::Center)
+    .width(Length::Fill);
+    let mut body = column![header].spacing(8).width(Length::Fill);
+
+    // Conversazione.
+    let mut chat = column![].spacing(12).padding(Padding::from([6.0, 8.0]));
+    if ai.history.is_empty() && ai.thoughts.is_empty() {
+        let welcome = column![
+            text("Come posso aiutarti?")
+                .size(18)
+                .color(c.text)
+                .width(Length::Fill)
+                .align_x(iced::Alignment::Center),
+            text(
+                "Chiedi di spiegare, correggere o riscrivere il codice; allega un file o usa i comandi slash."
             )
-            .on_input(|v| Msg::Ai(Edit::System(v)))
             .size(11)
-            .style(qt_line_edit_style(c)),
-        );
-    }
-    let mut actions = row![
-        small("Chiedi sul file", Some(Msg::Ai(Edit::AskFile))),
-        small(
-            "✏ Chiedi sulla selezione",
-            Some(Msg::Ai(Edit::AskSelection))
-        ),
-    ]
-    .spacing(4);
-    let quick: Vec<Element<'_, Msg>> = (0..4)
-        .map(|i| small(ACTIONS[i].0, (!running).then_some(Msg::Ai(Edit::Action(i)))))
-        .collect();
-    let more = iced::widget::pick_list(
-        (4..ACTIONS.len()).map(MoreChoice).collect::<Vec<_>>(),
-        None::<MoreChoice>,
-        |m| Msg::Ai(Edit::More(m)),
-    )
-    .placeholder("Altro ▾")
-    .text_size(11)
-    .padding(Padding::from([3.0, 6.0]));
-    actions = actions.push(Space::new().width(Length::Fill));
-    body = body.push(actions).push(
-        row(quick)
-            .push(more)
-            .spacing(4)
-            .align_y(iced::Alignment::Center),
-    );
-    // Chat.
-    let theme = if dark { Theme::Dark } else { Theme::Light };
-    let mut chat = column![].spacing(8).padding(Padding {
-        top: 4.0,
-        right: 14.0,
-        bottom: 4.0,
-        left: 4.0,
-    });
-    if ai.history.is_empty() {
+            .color(c.text_dim)
+            .width(Length::Fill)
+            .align_x(iced::Alignment::Center),
+        ]
+        .spacing(4)
+        .width(Length::Fill)
+        .align_x(iced::Alignment::Center);
+        let suggestions = column![
+            row![
+                suggestion_button(c, "📄 Chiedi sul file", Msg::Ai(Edit::AskFile)),
+                suggestion_button(c, "✏ Chiedi sulla selezione", Msg::Ai(Edit::AskSelection)),
+            ]
+            .spacing(6),
+            row![
+                suggestion_button(c, ACTIONS[0].0, Msg::Ai(Edit::Action(0))),
+                suggestion_button(c, ACTIONS[1].0, Msg::Ai(Edit::Action(1))),
+            ]
+            .spacing(6),
+            row![
+                suggestion_button(c, ACTIONS[2].0, Msg::Ai(Edit::Action(2))),
+                suggestion_button(c, ACTIONS[3].0, Msg::Ai(Edit::Action(3))),
+            ]
+            .spacing(6),
+        ]
+        .spacing(6)
+        .width(Length::Fill);
         chat = chat.push(
-            text("Scrivi un messaggio o usa «Chiedi sul file». I comandi /explain /fix /refactor /doc /test /review /optimize /file lavorano sulla selezione.")
-                .size(11)
-                .color(c.text_dim),
+            container(
+                column![welcome, suggestions]
+                    .spacing(16)
+                    .width(Length::Fill)
+                    .align_x(iced::Alignment::Center),
+            )
+            .width(Length::Fill)
+            .padding(Padding::from([20.0, 4.0])),
         );
     }
-    for message in &ai.history {
+    let last_assistant = ai
+        .history
+        .iter()
+        .rposition(|message| message.role == Role::Assistant);
+    let mut thoughts_rendered = false;
+    for (index, message) in ai.history.iter().enumerate() {
         let bubble: Element<'_, Msg> = match message.role {
             Role::User => {
                 let mut shown = message.content.clone();
@@ -1460,94 +1690,170 @@ pub fn view(state: &State) -> Element<'_, Msg> {
                     let names: Vec<&str> = message.images.iter().map(|i| i.name.as_str()).collect();
                     shown.push_str(&format!("\n\nAllegate: {}", names.join(", ")));
                 }
-                container(text(shown).size(12).color(c.text))
-                    .padding(8)
-                    .width(Length::Fill)
+                let bubble = container(text(shown).size(12).color(c.text))
+                    .max_width(320.0)
+                    .padding(Padding::from([8.0, 10.0]))
                     .style(move |_| container::Style {
-                        background: Some(Background::Color(Color::from_rgba8(
-                            0x30, 0x8c, 0xc6, 0.18,
-                        ))),
+                        background: Some(Background::Color(if dark {
+                            Color::from_rgba8(0x30, 0x8c, 0xc6, 0.32)
+                        } else {
+                            Color::from_rgba8(0x30, 0x8c, 0xc6, 0.15)
+                        })),
                         border: Border {
-                            radius: 6.0.into(),
+                            radius: 10.0.into(),
                             ..Default::default()
                         },
                         ..Default::default()
-                    })
+                    });
+                row![Space::new().width(Length::Fill), bubble]
+                    .width(Length::Fill)
                     .into()
             }
-            Role::Assistant => container(
-                markdown::view(message.items.items(), {
-                    let mut settings = markdown::Settings::with_text_size(12, theme.clone());
-                    settings.code_size = 12.0.into();
-                    settings.h1_size = 17.0.into();
-                    settings.h2_size = 15.0.into();
-                    settings.h3_size = 13.0.into();
-                    settings
-                })
-                .map(|url| Msg::Ai(Edit::Link(url))),
+            Role::Assistant => {
+                let is_last = Some(index) == last_assistant;
+                let mut block = column![].spacing(4).width(Length::Fill);
+                block = block.push(
+                    container(
+                        markdown::view(message.items.items(), {
+                            let mut settings =
+                                markdown::Settings::with_text_size(12, theme.clone());
+                            settings.code_size = 12.0.into();
+                            settings.h1_size = 17.0.into();
+                            settings.h2_size = 15.0.into();
+                            settings.h3_size = 13.0.into();
+                            settings
+                        })
+                        .map(|url| Msg::Ai(Edit::Link(url))),
+                    )
+                    .padding(Padding::from([2.0, 4.0]))
+                    .width(Length::Fill),
+                );
+                if is_last && !ai.thoughts.is_empty() {
+                    block = block.push(thoughts_block(ai, c));
+                    thoughts_rendered = true;
+                }
+                if is_last && !running {
+                    block = block.push(
+                        row![
+                            ghost_button(c, "📋 Copia", Some(Msg::Ai(Edit::Copy))),
+                            ghost_button(c, "↻ Rigenera", Some(Msg::Ai(Edit::Regenerate))),
+                            ghost_button(c, "⬇ Al file", Some(Msg::Ai(Edit::ToFile))),
+                            ghost_button(c, "↔ Diff", Some(Msg::Ai(Edit::Diff))),
+                            ghost_button(c, "📄 Nuovo tab", Some(Msg::Ai(Edit::NewTab))),
+                        ]
+                        .spacing(2)
+                        .wrap()
+                        .vertical_spacing(2.0),
+                    );
+                }
+                block.into()
+            }
+            Role::System => container(
+                text(message.content.clone())
+                    .size(11)
+                    .color(Color::from_rgb8(0xe0, 0xa8, 0x00)),
             )
-            .padding(8)
+            .padding(Padding::from([6.0, 8.0]))
             .width(Length::Fill)
             .style(move |_| container::Style {
-                background: Some(Background::Color(c.panel_alt)),
+                background: Some(Background::Color(Color::from_rgba8(0xe0, 0xa8, 0x00, 0.10))),
                 border: Border {
-                    radius: 6.0.into(),
-                    color: c.border,
+                    color: Color::from_rgba8(0xe0, 0xa8, 0x00, 0.35),
                     width: 1.0,
+                    radius: 6.0.into(),
                 },
                 ..Default::default()
             })
             .into(),
-            Role::System => text(message.content.clone())
-                .size(11)
-                .color(Color::from_rgb8(0xe0, 0xa8, 0x00))
-                .into(),
         };
         chat = chat.push(bubble);
     }
+    if !thoughts_rendered && !ai.thoughts.is_empty() {
+        chat = chat.push(thoughts_block(ai, c));
+    }
     body = body.push(
         container(scrollable(chat).anchor_bottom().height(Length::Fill))
-            .height(Length::FillPortion(5))
-            .style(move |_| container::Style {
-                border: Border {
-                    color: c.border,
-                    width: 1.0,
-                    radius: 3.0.into(),
-                },
-                ..Default::default()
-            }),
+            .height(Length::Fill)
+            .width(Length::Fill),
     );
-    if !ai.thoughts.is_empty() {
-        body = body.push(small(
-            if ai.thoughts_open {
-                "▼ Pensieri"
-            } else {
-                "▶ Pensieri"
-            },
-            Some(Msg::Ai(Edit::ThoughtsToggle)),
-        ));
-        if ai.thoughts_open {
-            body =
-                body.push(
-                    container(
-                        scrollable(text(ai.thoughts.clone()).size(11).color(c.text_dim).font(
-                            Font {
-                                style: iced::font::Style::Italic,
-                                ..Font::DEFAULT
-                            },
-                        ))
-                        .anchor_bottom(),
-                    )
-                    .height(Length::FillPortion(2))
-                    .padding(4),
-                );
-        }
+
+    if !ai.status.is_empty() {
+        body = body.push(
+            container(text(ai.status.clone()).size(11).color(c.text_dim))
+                .padding(Padding::from([0.0, 4.0])),
+        );
     }
+
+    // Opzioni avanzate richiudibili.
+    if ai.options_open {
+        let mut options = column![].spacing(8);
+        let mut toggles = row![].spacing(12).align_y(iced::Alignment::Center);
+        if thinking_supported(ai) {
+            toggles = toggles.push(
+                iced::widget::checkbox(ai.thinking)
+                    .label(crate::i18n::tr("Extended Thinking"))
+                    .on_toggle(|on| Msg::Ai(Edit::Thinking(on)))
+                    .size(13)
+                    .text_size(11),
+            );
+        }
+        toggles = toggles.push(
+            iced::widget::checkbox(ai.inline)
+                .label(crate::i18n::tr("Modifica inline"))
+                .on_toggle(|on| Msg::Ai(Edit::Inline(on)))
+                .size(13)
+                .text_size(11),
+        );
+        options = options.push(toggles);
+        options = options.push(ghost_button(
+            c,
+            if ai.system_open {
+                "▼ Prompt di sistema"
+            } else {
+                "▶ Prompt di sistema"
+            },
+            Some(Msg::Ai(Edit::SystemToggle)),
+        ));
+        if ai.system_open {
+            options = options.push(
+                text_input(
+                    "Prompt di sistema (opzionale) — es. 'Rispondi sempre in italiano'",
+                    &ai.system,
+                )
+                .on_input(|v| Msg::Ai(Edit::System(v)))
+                .size(11)
+                .style(qt_line_edit_style(c)),
+            );
+        }
+        if ai.inline {
+            options = options.push(
+                text(
+                    "La risposta sostituirà la selezione nell'editor (o tutto il documento se non c'è selezione).",
+                )
+                .size(10)
+                .color(c.text_dim),
+            );
+        }
+        body = body.push(
+            container(options)
+                .padding(8)
+                .width(Length::Fill)
+                .style(move |_| container::Style {
+                    background: Some(Background::Color(c.panel_alt)),
+                    border: Border {
+                        color: c.border,
+                        width: 1.0,
+                        radius: 8.0.into(),
+                    },
+                    ..Default::default()
+                }),
+        );
+    }
+
+    // Composer fisso in basso.
     let input = text_editor(&ai.input)
         .id(INPUT_ID)
-        .placeholder(
-            "Scrivi un messaggio…  (/explain /fix /refactor /file)  Ctrl+Enter per inviare",
-        )
+        .placeholder("Scrivi un messaggio…")
         .on_action(|action| Msg::Ai(Edit::Input(action)))
         .key_binding(|press| {
             let enter = matches!(press.key, keyboard::Key::Named(Named::Enter));
@@ -1556,58 +1862,102 @@ pub fn view(state: &State) -> Element<'_, Msg> {
             }
             text_editor::Binding::from_key_press(press)
         })
-        .size(12)
-        .height(Length::Fixed(90.0));
-    body = body.push(input);
-    let mut attach_row = row![
-        small("+ Contesto", Some(Msg::Ai(Edit::AddContext))),
-        small("Allega file…", Some(Msg::Ai(Edit::Attach))),
+        .size(13)
+        .padding(Padding::from([4.0, 6.0]))
+        .height(Length::Fixed(72.0))
+        .style(composer_editor_style(c));
+    let mut composer_parts = column![].spacing(4).width(Length::Fill);
+    if !ai.pending_images.is_empty() {
+        composer_parts = composer_parts.push(
+            row![
+                text(format!("{} immagini in coda", ai.pending_images.len()))
+                    .size(10)
+                    .color(c.text_dim),
+                Space::new().width(Length::Fill),
+                ghost_button(c, "Rimuovi", Some(Msg::Ai(Edit::ClearImages))),
+            ]
+            .spacing(4)
+            .align_y(iced::Alignment::Center),
+        );
+    }
+    composer_parts = composer_parts.push(input);
+    let quick_actions = iced::widget::pick_list(
+        (0..ACTIONS.len()).map(MoreChoice).collect::<Vec<_>>(),
+        None::<MoreChoice>,
+        |m| Msg::Ai(Edit::More(m)),
+    )
+    .placeholder("⚡ Azioni")
+    .text_size(11)
+    .padding(Padding::from([4.0, 8.0]))
+    .width(Length::Fixed(112.0))
+    .style(pick_style(c));
+    let mut tools = row![
+        icon_button(
+            c,
+            "＋",
+            "Aggiungi contesto",
+            Some(Msg::Ai(Edit::AddContext))
+        ),
+        icon_button(c, "📎", "Allega file…", Some(Msg::Ai(Edit::Attach))),
+        quick_actions,
     ]
     .spacing(4)
-    .align_y(iced::Alignment::Center);
-    if !ai.pending_images.is_empty() {
-        attach_row = attach_row
-            .push(
-                text(format!("{} immagini in coda", ai.pending_images.len()))
-                    .size(11)
-                    .color(c.text_dim),
-            )
-            .push(small("✕", Some(Msg::Ai(Edit::ClearImages))));
-    }
-    attach_row = attach_row
+    .align_y(iced::Alignment::Center)
+    .width(Length::Fill);
+    let estimate = token_estimate(ai);
+    tools = tools
         .push(Space::new().width(Length::Fill))
-        .push(text(token_estimate(ai)).size(11).color(c.text_dim));
-    body = body.push(attach_row);
-    let has_answer = !running && last_response(ai).is_some();
-    let answer = |edit: Edit| has_answer.then_some(Msg::Ai(edit));
-    body = body.push(
-        row![
-            small("⬇ Al file", answer(Edit::ToFile)),
-            small("↔ Diff", answer(Edit::Diff)),
-            small("Nuovo tab", answer(Edit::NewTab)),
-            small("Copia", answer(Edit::Copy)),
-        ]
-        .spacing(4),
-    );
-    let send_button = if running {
-        small("⏹ Ferma", Some(Msg::Ai(Edit::Stop)))
+        .push(text(estimate).size(10).color(c.text_dim))
+        .push(ghost_button(
+            c,
+            if ai.options_open {
+                "Opzioni ▴"
+            } else {
+                "Opzioni ▾"
+            },
+            Some(Msg::Ai(Edit::OptionsToggle)),
+        ));
+    let send = if running {
+        with_tip(
+            c,
+            iced::widget::button(text("⏹ Ferma").size(12).color(Color::WHITE))
+                .padding(Padding::from([6.0, 12.0]))
+                .style(primary_button_style(true))
+                .on_press(Msg::Ai(Edit::Stop))
+                .into(),
+            "Ferma generazione",
+        )
     } else {
-        small("▶ Invia", Some(Msg::Ai(Edit::Send)))
+        let mut button = iced::widget::button(text("Invia").size(12).color(Color::WHITE))
+            .padding(Padding::from([6.0, 14.0]))
+            .style(primary_button_style(false));
+        if !ai.input.text().trim().is_empty() {
+            button = button.on_press(Msg::Ai(Edit::Send));
+        }
+        with_tip(c, button.into(), "Invia (Ctrl+Invio)")
+    };
+    tools = tools.push(send);
+    composer_parts = composer_parts.push(tools);
+    let composer_bg = if dark {
+        color_mix(c.panel, Color::BLACK, 0.22)
+    } else {
+        Color::WHITE
     };
     body = body.push(
-        row![
-            small(
-                "↻ Rigenera",
-                (!running && !ai.history.is_empty()).then_some(Msg::Ai(Edit::Regenerate))
-            ),
-            small("Pulisci chat", Some(Msg::Ai(Edit::Clear))),
-            Space::new().width(Length::Fill),
-            send_button,
-        ]
-        .spacing(4),
+        container(composer_parts)
+            .padding(Padding::from([6.0, 8.0]))
+            .width(Length::Fill)
+            .style(move |_| container::Style {
+                background: Some(Background::Color(composer_bg)),
+                border: Border {
+                    color: color_mix(c.border, c.text_dim, 0.25),
+                    width: 1.0,
+                    radius: 10.0.into(),
+                },
+                ..Default::default()
+            }),
     );
-    body = body.push(text(ai.status.clone()).size(11).color(c.text_dim));
-    container(body).padding(6).height(Length::Fill).into()
+    container(body).padding(8).height(Length::Fill).into()
 }
 
 pub fn settings_overlay(state: &State) -> Element<'_, Msg> {

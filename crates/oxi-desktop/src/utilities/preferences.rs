@@ -321,28 +321,38 @@ pub(crate) fn view(state: &State) -> Element<'_, Msg> {
     let mut tab_row = row![].spacing(2);
     for (index, name) in tab_names {
         let active = state.settings_tab == index;
-        let bg = if active { c.panel } else { c.tab_idle };
         tab_row = tab_row.push(
-            mouse_area(
+            iced::widget::button(
                 container(text(name).size(12).color(c.text))
                     .align_x(iced::Alignment::Center)
-                    .padding(Padding::from([5.0, 10.0]))
-                    .style(move |_| container::Style {
-                        background: Some(Background::Color(bg)),
-                        border: Border {
-                            color: c.border,
-                            width: 1.0,
-                            radius: iced::border::Radius {
-                                top_left: 6.0,
-                                top_right: 6.0,
-                                bottom_right: 0.0,
-                                bottom_left: 0.0,
-                            },
-                        },
-                        ..Default::default()
-                    }),
+                    .padding(Padding::from([5.0, 10.0])),
             )
-            .on_press(Msg::Preferences(Edit::Tab(index))),
+            .padding(0)
+            .on_press(Msg::Preferences(Edit::Tab(index)))
+            .style(move |_, status| {
+                let bg = if active {
+                    c.panel
+                } else if matches!(status, iced::widget::button::Status::Hovered) {
+                    c.panel_alt
+                } else {
+                    c.tab_idle
+                };
+                iced::widget::button::Style {
+                    background: Some(Background::Color(bg)),
+                    text_color: c.text,
+                    border: Border {
+                        color: c.border,
+                        width: 1.0,
+                        radius: iced::border::Radius {
+                            top_left: 6.0,
+                            top_right: 6.0,
+                            bottom_right: 0.0,
+                            bottom_left: 0.0,
+                        },
+                    },
+                    ..Default::default()
+                }
+            }),
         );
     }
     let mut body = column![].spacing(8);
@@ -935,23 +945,15 @@ pub(crate) fn view(state: &State) -> Element<'_, Msg> {
                                     if disabled { "○" } else { "●" },
                                     Msg::FlPresetToggle(preset.language.clone()),
                                 ),
-                                mouse_area(
+                                list_row_button(
+                                    c,
                                     container(text(label).size(12).color(c.text))
                                         .width(Length::Fill)
-                                        .padding(Padding::from([4.0, 8.0]))
-                                        .style(move |_| container::Style {
-                                            background: selected
-                                                .then_some(Background::Color(c.tab_active)),
-                                            border: Border {
-                                                radius: 4.0.into(),
-                                                ..Default::default()
-                                            },
-                                            ..Default::default()
-                                        }),
-                                )
-                                .on_press(Msg::Preferences(
-                                    Edit::FlPresetSelect(preset.language.clone())
-                                )),
+                                        .padding(Padding::from([4.0, 8.0])),
+                                    selected,
+                                    Some(c.tab_active),
+                                    Msg::Preferences(Edit::FlPresetSelect(preset.language.clone())),
+                                ),
                             ]
                             .spacing(4)
                             .align_y(iced::alignment::Vertical::Center),
@@ -980,26 +982,27 @@ pub(crate) fn view(state: &State) -> Element<'_, Msg> {
                                 crate::outline::kind_label(&pattern.kind)
                             )
                         };
-                        rows = rows.push(
-                            mouse_area(
-                                container(
-                                    row![
-                                        text(if is_hidden { "○" } else { "●" })
-                                            .size(12)
-                                            .color(c.text),
-                                        text(label).size(12).color(c.text),
-                                    ]
-                                    .spacing(8)
-                                    .align_y(iced::alignment::Vertical::Center),
-                                )
-                                .width(Length::Fill)
-                                .padding(Padding::from([4.0, 8.0])),
+                        rows = rows.push(list_row_button(
+                            c,
+                            container(
+                                row![
+                                    text(if is_hidden { "○" } else { "●" })
+                                        .size(12)
+                                        .color(c.text),
+                                    text(label).size(12).color(c.text),
+                                ]
+                                .spacing(8)
+                                .align_y(iced::alignment::Vertical::Center),
                             )
-                            .on_press(Msg::FunctionListToggleKind(
+                            .width(Length::Fill)
+                            .padding(Padding::from([4.0, 8.0])),
+                            false,
+                            None,
+                            Msg::FunctionListToggleKind(
                                 preset.language.clone(),
                                 pattern.kind.clone(),
-                            )),
-                        );
+                            ),
+                        ));
                     }
                     let name = if preset.display_name.is_empty() {
                         preset.language.as_str()

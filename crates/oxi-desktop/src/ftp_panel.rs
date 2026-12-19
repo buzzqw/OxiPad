@@ -895,15 +895,16 @@ pub fn view(state: &State) -> Element<'_, Msg> {
             .spacing(4),
         )
         .padding(Padding::from([2.0, 4.0]))
-        .width(Length::Fill)
-        .style(move |_| container::Style {
-            background: selected
-                .then_some(Background::Color(Color::from_rgba8(0x30, 0x8c, 0xc6, 0.3))),
-            ..Default::default()
-        });
+        .width(Length::Fill);
+        let row = list_row_button(
+            c,
+            line,
+            selected,
+            Some(Color::from_rgba8(0x30, 0x8c, 0xc6, 0.3)),
+            Msg::Ftp(Edit::Select(index)),
+        );
         rows = rows.push(
-            mouse_area(line)
-                .on_press(Msg::Ftp(Edit::Select(index)))
+            mouse_area(row)
                 .on_double_click(Msg::Ftp(Edit::Open(index)))
                 .on_right_press(Msg::Ftp(Edit::Menu(index))),
         );

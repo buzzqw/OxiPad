@@ -298,18 +298,15 @@ pub fn view(state: &State) -> Element<'_, Msg> {
     let mut list = column![];
     for (index, (_, when, kb)) in history.snapshots.iter().enumerate() {
         let selected = index == history.selected;
-        list = list.push(
-            mouse_area(
-                container(text(format!("{when}  ({kb} KB)")).size(12).color(c.text))
-                    .width(Length::Fill)
-                    .padding(Padding::from([3.0, 8.0]))
-                    .style(move |_| container::Style {
-                        background: selected.then_some(Background::Color(c.panel_alt)),
-                        ..Default::default()
-                    }),
-            )
-            .on_press(send(Edit::Select(index))),
-        );
+        list = list.push(list_row_button(
+            c,
+            container(text(format!("{when}  ({kb} KB)")).size(12).color(c.text))
+                .width(Length::Fill)
+                .padding(Padding::from([3.0, 8.0])),
+            selected,
+            None,
+            send(Edit::Select(index)),
+        ));
     }
     let body = row![
         scrollable(list)

@@ -39,8 +39,13 @@ pub(crate) fn breadcrumb_view(state: &State) -> Option<Element<'_, Msg>> {
     }
     for &index in &chain {
         row = row.push(text("›").size(11).color(c.text_dim)).push(
-            mouse_area(text(items[index].name.clone()).size(11).color(c.text))
-                .on_press(Msg::OutlineJumpTo(index)),
+            iced::widget::button(
+                container(text(items[index].name.clone()).size(11).color(c.text))
+                    .padding(Padding::from([1.0, 4.0])),
+            )
+            .on_press(Msg::OutlineJumpTo(index))
+            .padding(0)
+            .style(list_row_style(c, false, None)),
         );
     }
     Some(
@@ -97,9 +102,7 @@ pub(crate) fn latex_structure_view(state: &State) -> Element<'_, Msg> {
             Some((path, line)) => {
                 let tip = format!("Riga {}", line + 1);
                 let element: Element<'_, Msg> = iced::widget::tooltip(
-                    mouse_area(label)
-                        .on_press(Msg::OutlineGoto(path.clone(), *line))
-                        .interaction(iced::mouse::Interaction::Pointer),
+                    list_row_button(c, label, false, None, Msg::OutlineGoto(path.clone(), *line)),
                     menu_view::tooltip_box(&tip, c.panel_alt, c.border, c.text),
                     iced::widget::tooltip::Position::Bottom,
                 )
@@ -195,7 +198,8 @@ pub(crate) fn outline_view(state: &State) -> Element<'_, Msg> {
                     PopupItem::Item("Copia nome".to_string(), Msg::CopyText(item.name.clone())),
                     PopupItem::Item("Aggiorna struttura".to_string(), Msg::OutlineRefresh),
                 ]))
-                .on_enter(Msg::OutlineDragHover(index)),
+                .on_enter(Msg::OutlineDragHover(index))
+                .interaction(iced::mouse::Interaction::Pointer),
                 menu_view::tooltip_box(
                     &outline::kind_label(&item.kind),
                     c.panel_alt,
@@ -309,6 +313,7 @@ pub(crate) fn plugin_panel_rows<'a>(
                             .padding(Padding::from([2.0, 8.0])),
                         )
                         .on_press(Msg::PluginPanelFocus)
+                        .interaction(iced::mouse::Interaction::Pointer)
                         .into(),
                     );
                 }
@@ -382,18 +387,19 @@ pub(crate) fn plugins_view(state: &State) -> Element<'_, Msg> {
                 .width(Length::Fill),
         );
         for command in &manifest.commands {
-            list = list.push(
-                mouse_area(
-                    container(
-                        text(format!("  {}", command.title))
-                            .size(12)
-                            .width(Length::Fill),
-                    )
-                    .padding(Padding::from([3.0, 12.0]))
-                    .width(Length::Fill),
+            list = list.push(list_row_button(
+                c,
+                container(
+                    text(format!("  {}", command.title))
+                        .size(12)
+                        .width(Length::Fill),
                 )
-                .on_press(Msg::RunPlugin(manifest.id.clone(), command.id.clone())),
-            );
+                .padding(Padding::from([3.0, 12.0]))
+                .width(Length::Fill),
+                false,
+                None,
+                Msg::RunPlugin(manifest.id.clone(), command.id.clone()),
+            ));
         }
         for row in plugin_panel_rows(state, &manifest.id, manifest, c) {
             list = list.push(row);
@@ -406,21 +412,19 @@ pub(crate) fn plugins_view(state: &State) -> Element<'_, Msg> {
                 .width(Length::Fill),
         );
         for command in &plugin.manifest.commands {
-            list = list.push(
-                mouse_area(
-                    container(
-                        text(format!("  {}", command.title))
-                            .size(12)
-                            .width(Length::Fill),
-                    )
-                    .padding(Padding::from([3.0, 12.0]))
-                    .width(Length::Fill),
+            list = list.push(list_row_button(
+                c,
+                container(
+                    text(format!("  {}", command.title))
+                        .size(12)
+                        .width(Length::Fill),
                 )
-                .on_press(Msg::RunPlugin(
-                    plugin.manifest.id.clone(),
-                    command.id.clone(),
-                )),
-            );
+                .padding(Padding::from([3.0, 12.0]))
+                .width(Length::Fill),
+                false,
+                None,
+                Msg::RunPlugin(plugin.manifest.id.clone(), command.id.clone()),
+            ));
         }
         for row in plugin_panel_rows(state, &plugin.manifest.id, &plugin.manifest, c) {
             list = list.push(row);
@@ -528,7 +532,8 @@ pub(crate) fn search_view(state: &State) -> Element<'_, Msg> {
                     .padding(Padding::from([5.0, 6.0])),
             );
         }
-        let result = mouse_area(
+        let row_button = list_row_button(
+            c,
             container(
                 text(format!("{}: {}", hit.line, hit.text.trim()))
                     .size(11)
@@ -537,56 +542,69 @@ pub(crate) fn search_view(state: &State) -> Element<'_, Msg> {
             )
             .padding(Padding::from([2.0, 14.0]))
             .width(Length::Fill),
+            false,
+            None,
+            Msg::SearchOpen(hit.path.clone(), hit.line),
+        );
+        let row_tip = format!(
+            "Apre {} alla riga {} e porta il cursore sul risultato; clic destro per le altre azioni.",
+            hit.path.display(),
+            hit.line
+        );
+        let result = iced::widget::tooltip(
+            mouse_area(row_button).on_right_press(Msg::PopupOpen(vec![
+                PopupItem::Item(
+                    "Vai alla riga".to_string(),
+                    Msg::SearchOpen(hit.path.clone(), hit.line),
+                ),
+                PopupItem::Item(
+                    "Copia testo".to_string(),
+                    Msg::CopyText(hit.text.trim().to_string()),
+                ),
+                PopupItem::Item(
+                    "Copia posizione".to_string(),
+                    Msg::CopyText(format!("{}:{}", hit.path.display(), hit.line)),
+                ),
+                PopupItem::Sep,
+                PopupItem::Item(
+                    "Copia tutto".to_string(),
+                    Msg::CopyText(
+                        state
+                            .search_results
+                            .iter()
+                            .map(|h| format!("{}:{}: {}", h.path.display(), h.line, h.text.trim()))
+                            .collect::<Vec<_>>()
+                            .join("\n"),
+                    ),
+                ),
+                PopupItem::Item(
+                    "Copia CSV".to_string(),
+                    Msg::CopyText(
+                        state
+                            .search_results
+                            .iter()
+                            .map(|h| {
+                                format!(
+                                    "{},{},\"{}\"",
+                                    h.path.display(),
+                                    h.line,
+                                    h.text.trim().replace('"', "\"\"")
+                                )
+                            })
+                            .collect::<Vec<_>>()
+                            .join("\n"),
+                    ),
+                ),
+                PopupItem::Item(
+                    "Sostituisci nel file".to_string(),
+                    Msg::SearchReplaceHit(hit.path.clone(), hit.line),
+                ),
+            ])),
+            menu_view::tooltip_box(&row_tip, c.panel_alt, c.border, c.text),
+            iced::widget::tooltip::Position::Top,
         )
-        .on_press(Msg::SearchOpen(hit.path.clone(), hit.line))
-        .on_right_press(Msg::PopupOpen(vec![
-            PopupItem::Item(
-                "Vai alla riga".to_string(),
-                Msg::SearchOpen(hit.path.clone(), hit.line),
-            ),
-            PopupItem::Item(
-                "Copia testo".to_string(),
-                Msg::CopyText(hit.text.trim().to_string()),
-            ),
-            PopupItem::Item(
-                "Copia posizione".to_string(),
-                Msg::CopyText(format!("{}:{}", hit.path.display(), hit.line)),
-            ),
-            PopupItem::Sep,
-            PopupItem::Item(
-                "Copia tutto".to_string(),
-                Msg::CopyText(
-                    state
-                        .search_results
-                        .iter()
-                        .map(|h| format!("{}:{}: {}", h.path.display(), h.line, h.text.trim()))
-                        .collect::<Vec<_>>()
-                        .join("\n"),
-                ),
-            ),
-            PopupItem::Item(
-                "Copia CSV".to_string(),
-                Msg::CopyText(
-                    state
-                        .search_results
-                        .iter()
-                        .map(|h| {
-                            format!(
-                                "{},{},\"{}\"",
-                                h.path.display(),
-                                h.line,
-                                h.text.trim().replace('"', "\"\"")
-                            )
-                        })
-                        .collect::<Vec<_>>()
-                        .join("\n"),
-                ),
-            ),
-            PopupItem::Item(
-                "Sostituisci nel file".to_string(),
-                Msg::SearchReplaceHit(hit.path.clone(), hit.line),
-            ),
-        ]));
+        .delay(std::time::Duration::from_millis(500))
+        .gap(4);
         list = list.push(result);
     }
     if !state.search_note.is_empty() {
@@ -708,7 +726,8 @@ pub(crate) fn spreadsheet_view(state: &State) -> Element<'_, Msg> {
                             ..Default::default()
                         }),
                 )
-                .on_press(Msg::SpreadsheetSelect(row_index, col_index)),
+                .on_press(Msg::SpreadsheetSelect(row_index, col_index))
+                .interaction(iced::mouse::Interaction::Pointer),
             );
         }
         grid = grid.push(line);
@@ -1781,13 +1800,15 @@ pub(crate) fn build_diagnostics_panel(state: &State) -> Element<'_, Msg> {
         };
         let label = format!("{kind}  riga {line}:{column}");
         let row: Element<'_, Msg> = match path.clone() {
-            Some(path) => mouse_area(
+            Some(path) => list_row_button(
+                c,
                 container(text(label).size(10).font(Font::MONOSPACE))
                     .padding(Padding::from([2.0, 10.0]))
                     .width(Length::Fill),
-            )
-            .on_press(Msg::DiagnosticOpen(path, line, column))
-            .into(),
+                false,
+                None,
+                Msg::DiagnosticOpen(path, line, column),
+            ),
             None => container(text(label).size(10).font(Font::MONOSPACE))
                 .padding(Padding::from([2.0, 10.0]))
                 .into(),

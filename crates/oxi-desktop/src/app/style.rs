@@ -70,6 +70,70 @@ pub(crate) fn chrome_button_style(
     }
 }
 
+/// Stile di una riga cliccabile di elenco/pannello: sfondo trasparente
+/// a riposo, evidenziazione al passaggio del mouse, selezione e premuto.
+/// Il cursore a mano arriva dal widget `button`.
+pub(crate) fn list_row_style(
+    c: Chrome,
+    selected: bool,
+    selected_bg: Option<Color>,
+) -> impl Fn(&iced::Theme, iced::widget::button::Status) -> iced::widget::button::Style {
+    let dark = color_lum(c.panel) < 0.5;
+    let base = selected_bg.unwrap_or(c.panel_alt);
+    let hover = if dark {
+        color_mix(c.panel, c.text, 0.12)
+    } else {
+        color_mix(c.panel, c.text, 0.09)
+    };
+    let hover_selected = color_mix(base, c.text, if dark { 0.10 } else { 0.08 });
+    let pressed = color_mix(hover, c.text, if dark { 0.10 } else { 0.06 });
+    move |_, status| {
+        let background = match status {
+            iced::widget::button::Status::Hovered => {
+                if selected {
+                    hover_selected
+                } else {
+                    hover
+                }
+            }
+            iced::widget::button::Status::Pressed => pressed,
+            _ => {
+                if selected {
+                    base
+                } else {
+                    Color::TRANSPARENT
+                }
+            }
+        };
+        iced::widget::button::Style {
+            background: Some(Background::Color(background)),
+            text_color: c.text,
+            border: Border {
+                radius: 4.0.into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+    }
+}
+
+/// Riga cliccabile standard di un elenco: occupa la larghezza, non ha
+/// padding proprio (lo dà il contenuto) e usa [`list_row_style`].
+pub(crate) fn list_row_button<'a>(
+    c: Chrome,
+    content: impl Into<Element<'a, Msg>>,
+    selected: bool,
+    selected_bg: Option<Color>,
+    msg: Msg,
+) -> Element<'a, Msg> {
+    iced::widget::button(content)
+        .on_press(msg)
+        .padding(0)
+        .width(Length::Fill)
+        .style(list_row_style(c, selected, selected_bg))
+        .into()
+}
+
 /// Stile `text_input` Qt6/Fusion: sfondo input (bianco in chiaro,
 /// scurito in scuro), bordo del tema, anello di focus blu accent.
 pub(crate) fn qt_line_edit_style(

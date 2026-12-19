@@ -453,22 +453,21 @@ fn tip<'a>(
 }
 
 fn line_row<'a>(
+    c: Chrome,
     content: String,
     color: Color,
     indent: f32,
     press: Option<Msg>,
     menu: Vec<PopupItem>,
 ) -> Element<'a, Msg> {
-    let mut area = mouse_area(
-        container(text(content).size(12).color(color))
-            .width(Length::Fill)
-            .padding(Padding::from([2.0, 8.0 + indent])),
-    )
-    .on_right_press(Msg::PopupOpen(menu));
-    if let Some(press) = press {
-        area = area.on_press(press);
-    }
-    area.into()
+    let inner = container(text(content).size(12).color(color))
+        .width(Length::Fill)
+        .padding(Padding::from([2.0, 8.0 + indent]));
+    let base: Element<'a, Msg> = match press {
+        Some(press) => list_row_button(c, inner, false, None, press),
+        None => inner.into(),
+    };
+    mouse_area(base).on_right_press(Msg::PopupOpen(menu)).into()
 }
 
 pub fn view(state: &State) -> Element<'_, Msg> {
@@ -564,6 +563,7 @@ pub fn view(state: &State) -> Element<'_, Msg> {
                     list = list.push(tip(
                         c,
                         line_row(
+                            c,
                             row,
                             color,
                             12.0,
@@ -602,6 +602,7 @@ pub fn view(state: &State) -> Element<'_, Msg> {
                     list = list.push(tip(
                         c,
                         line_row(
+                            c,
                             format!("📄  {name}"),
                             c.text,
                             12.0,

@@ -3,9 +3,9 @@
 //! separatori, ripristino, OK/Annulla.
 
 use crate::menu::{self, Action};
-use crate::{Msg, State, text, text_input};
+use crate::{Color, Msg, State, list_row_button, text, text_input};
 use iced::widget::{Space, column, container, mouse_area, row, scrollable};
-use iced::{Background, Border, Element, Length, Padding};
+use iced::{Border, Element, Length, Padding};
 use std::collections::{BTreeMap, HashMap};
 
 pub(crate) const SEPARATOR: &str = "|";
@@ -248,16 +248,12 @@ pub(crate) fn overlay(state: &State) -> Element<'_, Msg> {
     // Dal registro (A-05): chiavi uguali in ogni lingua, etichette tradotte.
     let registry = state.registry();
     let choices = registry.toolbar();
-    let row_of = move |label: Element<'static, Msg>, selected: bool| {
+    let row_of = move |label: Element<'static, Msg>| {
         container(label)
             .width(Length::Fill)
             .padding(Padding::from([3.0, 8.0]))
-            .style(move |_| container::Style {
-                background: selected
-                    .then(|| Background::Color(iced::Color::from_rgba8(0x30, 0x8c, 0xc6, 0.55))),
-                ..Default::default()
-            })
     };
+    let selected_bg = Color::from_rgba8(0x30, 0x8c, 0xc6, 0.55);
     let icon_keys: HashMap<String, &'static str> = choices
         .iter()
         .filter_map(|choice| {
@@ -282,10 +278,15 @@ pub(crate) fn overlay(state: &State) -> Element<'_, Msg> {
             continue;
         }
         let selected = dialog.available.as_deref() == Some(choice.key.as_str());
+        let row = list_row_button(
+            c,
+            row_of(line(&choice.key, &choice.label)),
+            selected,
+            Some(selected_bg),
+            Msg::ToolbarEdit(Edit::PickAvailable(choice.key.clone())),
+        );
         available = available.push(
-            mouse_area(row_of(line(&choice.key, &choice.label), selected))
-                .on_press(Msg::ToolbarEdit(Edit::PickAvailable(choice.key.clone())))
-                .on_double_click(Msg::ToolbarEdit(Edit::AddKey(choice.key.clone()))),
+            mouse_area(row).on_double_click(Msg::ToolbarEdit(Edit::AddKey(choice.key.clone()))),
         );
     }
     let mut current = column![];
@@ -302,11 +303,14 @@ pub(crate) fn overlay(state: &State) -> Element<'_, Msg> {
                 .map_or(key.as_str(), |choice| choice.label.as_str());
             line(key, name)
         };
-        current = current.push(
-            mouse_area(row_of(label, dialog.current == Some(index)))
-                .on_press(Msg::ToolbarEdit(Edit::Press(index)))
-                .on_enter(Msg::ToolbarEdit(Edit::Enter(index))),
+        let row = list_row_button(
+            c,
+            row_of(label),
+            dialog.current == Some(index),
+            Some(selected_bg),
+            Msg::ToolbarEdit(Edit::Press(index)),
         );
+        current = current.push(mouse_area(row).on_enter(Msg::ToolbarEdit(Edit::Enter(index))));
     }
     let list = |rows: iced::widget::Column<'static, Msg>| {
         container(scrollable(rows).height(Length::Fixed(LIST_HEIGHT)))

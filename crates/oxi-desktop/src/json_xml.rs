@@ -688,10 +688,17 @@ pub fn view(state: &State) -> Element<'_, Msg> {
             } else {
                 Color::from_rgb8(0x56, 0x9c, 0xd6)
             };
-            let mut mark = mouse_area(container(text(chevron).size(11)).width(Length::Fixed(12.0)));
-            if parent {
-                mark = mark.on_press(send(Edit::Toggle(index)));
-            }
+            let mark: Element<'_, Msg> = if parent {
+                iced::widget::button(container(text(chevron).size(11)).width(Length::Fixed(12.0)))
+                    .on_press(send(Edit::Toggle(index)))
+                    .padding(0)
+                    .style(list_row_style(c, false, None))
+                    .into()
+            } else {
+                container(text(chevron).size(11))
+                    .width(Length::Fixed(12.0))
+                    .into()
+            };
             let value: Element<'_, Msg> = match &state.json_view.editing {
                 Some((editing, typed)) if *editing == index => text_input("", typed)
                     .id(iced::widget::Id::new(FIELD))
@@ -703,20 +710,25 @@ pub fn view(state: &State) -> Element<'_, Msg> {
                     .width(Length::FillPortion(1))
                     .into(),
                 _ => mouse_area(
-                    container(
-                        text(item.value.clone())
-                            .size(12)
-                            .color(tint(c, item.colour))
-                            .wrapping(iced::widget::text::Wrapping::None),
+                    iced::widget::button(
+                        container(
+                            text(item.value.clone())
+                                .size(12)
+                                .color(tint(c, item.colour))
+                                .wrapping(iced::widget::text::Wrapping::None),
+                        )
+                        .width(Length::Fill)
+                        .clip(true),
                     )
+                    .on_press(send(Edit::Click(index)))
+                    .padding(0)
                     .width(Length::FillPortion(1))
-                    .clip(true),
+                    .style(list_row_style(c, false, None)),
                 )
-                .on_press(send(Edit::Click(index)))
                 .on_double_click(send(Edit::Modify(index)))
                 .into(),
             };
-            let key = mouse_area(
+            let key = iced::widget::button(
                 container(
                     text(item.key.clone())
                         .size(12)
@@ -726,7 +738,10 @@ pub fn view(state: &State) -> Element<'_, Msg> {
                 .width(Length::Fill)
                 .clip(true),
             )
-            .on_press(send(Edit::Click(index)));
+            .on_press(send(Edit::Click(index)))
+            .padding(0)
+            .width(Length::Fill)
+            .style(list_row_style(c, false, None));
             let selected = panel.selected == Some(index);
             list = list.push(
                 container(

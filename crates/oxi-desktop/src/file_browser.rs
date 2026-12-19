@@ -227,29 +227,28 @@ pub fn view(state: &State) -> Element<'_, Msg> {
             line = line.push(icon);
         }
         line = line.push(text(entry.name.clone()).size(12));
-        let item = mouse_area(
-            container(line)
-                .width(Length::Fill)
-                .padding(Padding {
-                    left: 6.0 + entry.depth as f32 * 16.0,
-                    ..Padding::from([3.0, 6.0])
-                })
-                .style(move |_| container::Style {
-                    background: (selected || included).then_some(Background::Color(c.panel_alt)),
-                    ..Default::default()
-                }),
-        )
-        .on_press(if entry.is_dir {
+        let press = if entry.is_dir {
             Msg::FileBrowserToggle(entry.path.clone())
         } else {
             Msg::FileBrowserSelect(entry.path.clone())
-        })
-        .on_double_click(if entry.is_dir {
-            Msg::FileBrowserToggle(entry.path.clone())
-        } else {
-            Msg::FileBrowserOpen(entry.path.clone())
-        })
-        .on_right_press(Msg::PopupOpen(menu(state, Some(&entry.path))));
+        };
+        let row = list_row_button(
+            c,
+            container(line).width(Length::Fill).padding(Padding {
+                left: 6.0 + entry.depth as f32 * 16.0,
+                ..Padding::from([3.0, 6.0])
+            }),
+            selected || included,
+            None,
+            press,
+        );
+        let item = mouse_area(row)
+            .on_double_click(if entry.is_dir {
+                Msg::FileBrowserToggle(entry.path.clone())
+            } else {
+                Msg::FileBrowserOpen(entry.path.clone())
+            })
+            .on_right_press(Msg::PopupOpen(menu(state, Some(&entry.path))));
         list = list.push(item);
     }
 

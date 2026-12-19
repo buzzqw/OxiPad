@@ -621,14 +621,10 @@ pub(crate) fn palette_overlay(state: &State) -> Element<'_, Msg> {
     let mut list = column![].spacing(1);
     for (index, (path, action, shortcut)) in entries.iter().enumerate() {
         let selected = index == state.palette_selection;
-        let background = if selected {
-            if dark {
-                Color::from_rgb(0.20, 0.42, 0.78)
-            } else {
-                Color::from_rgb(0.80, 0.87, 0.98)
-            }
+        let selected_bg = if dark {
+            Color::from_rgb(0.20, 0.42, 0.78)
         } else {
-            Color::TRANSPARENT
+            Color::from_rgb(0.80, 0.87, 0.98)
         };
         let fg = if selected && dark {
             Color::WHITE
@@ -663,16 +659,14 @@ pub(crate) fn palette_overlay(state: &State) -> Element<'_, Msg> {
         .align_y(iced::alignment::Vertical::Center);
         let item = container(row)
             .width(Length::Fill)
-            .padding(Padding::from([5.0, 10.0]))
-            .style(move |_| container::Style {
-                background: Some(Background::Color(background)),
-                border: Border {
-                    radius: 4.0.into(),
-                    ..Default::default()
-                },
-                ..Default::default()
-            });
-        list = list.push(mouse_area(item).on_press(Msg::PaletteRun(action.clone())));
+            .padding(Padding::from([5.0, 10.0]));
+        list = list.push(list_row_button(
+            c,
+            item,
+            selected,
+            Some(selected_bg),
+            Msg::PaletteRun(action.clone()),
+        ));
     }
     if entries.is_empty() {
         list = list.push(
@@ -1050,14 +1044,10 @@ pub(crate) fn goto_anything_overlay(state: &State) -> Element<'_, Msg> {
     let mut list = column![].spacing(1);
     for (index, target) in entries.iter().take(14).enumerate() {
         let selected = index == state.goto_anything_selection;
-        let background = if selected {
-            if dark {
-                Color::from_rgb(0.20, 0.42, 0.78)
-            } else {
-                Color::from_rgb(0.80, 0.87, 0.98)
-            }
+        let selected_bg = if dark {
+            Color::from_rgb(0.20, 0.42, 0.78)
         } else {
-            Color::TRANSPARENT
+            Color::from_rgb(0.80, 0.87, 0.98)
         };
         let fg = if selected && dark {
             Color::WHITE
@@ -1074,16 +1064,14 @@ pub(crate) fn goto_anything_overlay(state: &State) -> Element<'_, Msg> {
                 .color(fg),
         )
         .width(Length::Fill)
-        .padding(Padding::from([5.0, 10.0]))
-        .style(move |_| container::Style {
-            background: Some(Background::Color(background)),
-            border: Border {
-                radius: 4.0.into(),
-                ..Default::default()
-            },
-            ..Default::default()
-        });
-        list = list.push(mouse_area(item).on_press(Msg::GotoAnythingRun(index)));
+        .padding(Padding::from([5.0, 10.0]));
+        list = list.push(list_row_button(
+            c,
+            item,
+            selected,
+            Some(selected_bg),
+            Msg::GotoAnythingRun(index),
+        ));
     }
     if entries.is_empty() {
         list = list.push(

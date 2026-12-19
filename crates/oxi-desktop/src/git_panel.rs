@@ -722,45 +722,44 @@ fn status_view<'a>(
         .align_y(iced::Alignment::Center)
         .padding(Padding::from([0.0, 6.0]));
         let highlight = selected == Some(entry.path.as_str());
+        let row = list_row_button(
+            c,
+            container(line).width(Length::Fill),
+            highlight,
+            Some(c.tab_active),
+            Msg::Git(Edit::Select(path.clone())),
+        );
         list = list.push(
-            mouse_area(
-                container(line)
-                    .width(Length::Fill)
-                    .style(move |_| container::Style {
-                        background: highlight.then_some(Background::Color(c.tab_active)),
-                        ..Default::default()
-                    }),
-            )
-            .on_press(Msg::Git(Edit::Select(path.clone())))
-            .on_double_click(Msg::Git(Edit::OpenFile(path.clone())))
-            .on_right_press(Msg::PopupOpen(vec![
-                PopupItem::Item(
-                    "Aggiungi allo stage".to_string(),
-                    Msg::Git(Edit::Stage(path.clone(), true)),
-                ),
-                PopupItem::Item(
-                    "Rimuovi dallo stage".to_string(),
-                    Msg::Git(Edit::Stage(path.clone(), false)),
-                ),
-                PopupItem::Sep,
-                PopupItem::Item(
-                    "Mostra diff".to_string(),
-                    Msg::Git(Edit::ShowDiff(Some(path.clone()))),
-                ),
-                PopupItem::Item(
-                    "Apri nell'editor".to_string(),
-                    Msg::Git(Edit::OpenFile(path.clone())),
-                ),
-                PopupItem::Item(
-                    "Apri su GitHub/GitLab".to_string(),
-                    Msg::Git(Edit::OpenRemote(path.clone())),
-                ),
-                PopupItem::Sep,
-                PopupItem::Item(
-                    "Annulla modifiche…".to_string(),
-                    Msg::Git(Edit::Discard(path.clone())),
-                ),
-            ])),
+            mouse_area(row)
+                .on_double_click(Msg::Git(Edit::OpenFile(path.clone())))
+                .on_right_press(Msg::PopupOpen(vec![
+                    PopupItem::Item(
+                        "Aggiungi allo stage".to_string(),
+                        Msg::Git(Edit::Stage(path.clone(), true)),
+                    ),
+                    PopupItem::Item(
+                        "Rimuovi dallo stage".to_string(),
+                        Msg::Git(Edit::Stage(path.clone(), false)),
+                    ),
+                    PopupItem::Sep,
+                    PopupItem::Item(
+                        "Mostra diff".to_string(),
+                        Msg::Git(Edit::ShowDiff(Some(path.clone()))),
+                    ),
+                    PopupItem::Item(
+                        "Apri nell'editor".to_string(),
+                        Msg::Git(Edit::OpenFile(path.clone())),
+                    ),
+                    PopupItem::Item(
+                        "Apri su GitHub/GitLab".to_string(),
+                        Msg::Git(Edit::OpenRemote(path.clone())),
+                    ),
+                    PopupItem::Sep,
+                    PopupItem::Item(
+                        "Annulla modifiche…".to_string(),
+                        Msg::Git(Edit::Discard(path.clone())),
+                    ),
+                ])),
         );
     }
     let staged_count = visible.iter().filter(|entry| is_staged(entry)).count();
@@ -789,7 +788,8 @@ fn log_view(panel: &Panel, c: Chrome) -> Element<'_, Msg> {
     // Due righe per commit: il pannello laterale è stretto per quattro
     // colonne (Hash, Data, Autore, Messaggio come upstream).
     let rows = column(panel.log.iter().map(|entry| {
-        mouse_area(
+        list_row_button(
+            c,
             column![
                 row![
                     text(entry.short.clone())
@@ -804,9 +804,10 @@ fn log_view(panel: &Panel, c: Chrome) -> Element<'_, Msg> {
             ]
             .spacing(1)
             .padding(Padding::from([3.0, 8.0])),
+            false,
+            None,
+            Msg::Git(Edit::ShowCommit(entry.hash.clone())),
         )
-        .on_press(Msg::Git(Edit::ShowCommit(entry.hash.clone())))
-        .into()
     }));
     scrollable(rows).height(Length::Fill).into()
 }
@@ -854,7 +855,7 @@ fn branch_view(state: &State, c: Chrome) -> Element<'_, Msg> {
         .unwrap_or_default();
     let list = column(state.git_panel.branches.iter().map(|name| {
         let is_current = *name == current;
-        mouse_area(
+        let row = iced::widget::button(
             container(
                 text(format!("{}{name}", if is_current { "★ " } else { "  " }))
                     .size(11)
@@ -867,12 +868,17 @@ fn branch_view(state: &State, c: Chrome) -> Element<'_, Msg> {
             .padding(Padding::from([2.0, 8.0]))
             .width(Length::Fill),
         )
-        .on_double_click(Msg::GitCheckout(name.clone()))
-        .on_right_press(Msg::PopupOpen(vec![PopupItem::Item(
-            "Checkout".to_string(),
-            Msg::GitCheckout(name.clone()),
-        )]))
-        .into()
+        .on_press(Msg::Nothing)
+        .padding(0)
+        .width(Length::Fill)
+        .style(list_row_style(c, is_current, Some(c.tab_active)));
+        mouse_area(row)
+            .on_double_click(Msg::GitCheckout(name.clone()))
+            .on_right_press(Msg::PopupOpen(vec![PopupItem::Item(
+                "Checkout".to_string(),
+                Msg::GitCheckout(name.clone()),
+            )]))
+            .into()
     }));
     column![
         scrollable(list).height(Length::Fill),

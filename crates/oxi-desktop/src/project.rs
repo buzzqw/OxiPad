@@ -417,22 +417,22 @@ pub fn view(state: &State) -> Element<'_, Msg> {
                 file: Option<&Path>|
      -> Element<'_, Msg> {
         let active = project.selected == Some(selected);
-        mouse_area(
+        let row = list_row_button(
+            c,
             container(text(content).size(12))
                 .width(Length::Fill)
                 .padding(Padding {
                     left: 8.0 + depth,
                     ..Padding::from([3.0, 8.0])
-                })
-                .style(move |_| container::Style {
-                    background: active.then_some(Background::Color(c.panel_alt)),
-                    ..Default::default()
                 }),
-        )
-        .on_press(Msg::Project(press))
-        .on_double_click(Msg::Project(double))
-        .on_right_press(Msg::PopupOpen(menu(Some(selected), file)))
-        .into()
+            active,
+            None,
+            Msg::Project(press),
+        );
+        mouse_area(row)
+            .on_double_click(Msg::Project(double))
+            .on_right_press(Msg::PopupOpen(menu(Some(selected), file)))
+            .into()
     };
     let mut list = column![].spacing(0);
     for (index, group) in project.data.groups.iter().enumerate() {

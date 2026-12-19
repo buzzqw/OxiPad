@@ -380,16 +380,15 @@ pub(crate) fn view(state: &State) -> Element<'_, Msg> {
             .width(Length::Fixed(160.0)),
         ]
         .spacing(8);
-        let entry = mouse_area(
+        let entry = list_row_button(
+            c,
             container(line)
                 .padding(Padding::from([3.0, 6.0]))
-                .width(Length::Fill)
-                .style(move |_| container::Style {
-                    background: selected.then_some(Background::Color(selected_bg)),
-                    ..Default::default()
-                }),
-        )
-        .on_press(Msg::Keybinding(Edit::Select(index)));
+                .width(Length::Fill),
+            selected,
+            Some(selected_bg),
+            Msg::Keybinding(Edit::Select(index)),
+        );
         rows = rows.push(entry);
     }
     let panel = container(

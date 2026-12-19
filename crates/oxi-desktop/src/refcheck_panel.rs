@@ -25,28 +25,29 @@ pub fn view(state: &State) -> Element<'_, Msg> {
         let where_text = file.as_ref().map_or_else(String::new, |path| {
             format!("{}:{}", path.display(), line + 1)
         });
-        list = list.push(
-            mouse_area(
-                container(
-                    row![
-                        text(kind.clone())
-                            .size(12)
-                            .color(c.text_dim)
-                            .width(Length::Fixed(150.0)),
-                        text(key.clone())
-                            .size(13)
-                            .color(c.text)
-                            .font(Font::MONOSPACE)
-                            .width(Length::Fill),
-                        text(where_text).size(11).color(c.text_dim),
-                    ]
-                    .spacing(8),
-                )
-                .padding(Padding::from([4.0, 8.0]))
-                .width(Length::Fill),
+        list = list.push(list_row_button(
+            c,
+            container(
+                row![
+                    text(kind.clone())
+                        .size(12)
+                        .color(c.text_dim)
+                        .width(Length::Fixed(150.0)),
+                    text(key.clone())
+                        .size(13)
+                        .color(c.text)
+                        .font(Font::MONOSPACE)
+                        .width(Length::Fill),
+                    text(where_text).size(11).color(c.text_dim),
+                ]
+                .spacing(8),
             )
-            .on_press(Msg::RefCheckGoto(index)),
-        );
+            .padding(Padding::from([4.0, 8.0]))
+            .width(Length::Fill),
+            false,
+            None,
+            Msg::RefCheckGoto(index),
+        ));
     }
     column![
         text("Controllo riferimenti LaTeX").size(18).color(c.text),

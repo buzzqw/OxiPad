@@ -1093,7 +1093,7 @@ With tokens configured, you can create Pull Requests (GitHub) and Merge Requests
 
 ## 11. Side and Bottom Panels
 
-All panels dock to any of the four areas (left/right/top/bottom) and can be tabbed with each other: drag a panel title (or tab) to an edge/centre drop target — the drag is transacted, with snapshot cancel via `Esc`/right-click — or use the ▲▼◀▶ buttons in the panel header. The layout persists in the session. Every panel can also be **detached into its own OS window** ("Detach into window" in the header/tab context menu): the detached window shows only that panel — handy on a second monitor — and its header button (or closing the window) puts the panel back where it was. Every panel can also **float inside the main window**: drag its tab/title into the middle of the editor and release (or choose **Floating** in the header/tab context menu). The floating panel is dragged by its whole header; dragging it towards an edge lights the magnetic drop strip and docks it into that area on release (full height left/right, full width top/bottom); **Return to dock** in its header puts it back. Positions persist in `view/floating_panels` (detached windows in `view/detached_panels`); floating and detached are mutually exclusive. The Find panel uses its own floating mode (`find/floating`, section 4), and the incremental `Ctrl+F` bar is a draggable overlay whose position is remembered (`search/incremental_pos`). The left column holds 12 tabs (File, Structure, Plugins, Search in Files, Project, Include, Git, JSON/XML Structure, Hex Viewer, Web Search, AI Assistant, FTP/SFTP/SMB Navigator); the bottom panel holds Build, Terminal, Clipboard and Data (CSV). The bottom area is placed under the editor only, while left and right areas run the full height of the central row, so a side Preview panel extends down to the bottom edge.
+All panels dock to any of the four areas (left/right/top/bottom) and can be tabbed with each other: drag a panel title (or tab) to an edge/centre drop target — the drag is transacted, with snapshot cancel via `Esc`/right-click — or use the ▲▼◀▶ buttons in the panel header. The layout persists in the session. Every panel can also be **detached into its own OS window** ("Detach into window" in the header/tab context menu): the detached window shows only that panel — handy on a second monitor — and its header button (or closing the window) puts the panel back where it was. Every panel can also **float inside the main window**: drag its tab/title into the middle of the editor and release (or choose **Floating** in the header/tab context menu). The floating panel is dragged by its whole header; dragging it towards an edge lights the magnetic drop strip and docks it into that area on release (full height left/right, full width top/bottom); **Return to dock** in its header puts it back. Positions persist in `view/floating_panels` (detached windows in `view/detached_panels`); floating and detached are mutually exclusive. The Find panel uses its own floating mode (`find/floating`, section 4), and the incremental `Ctrl+F` bar is a draggable overlay whose position is remembered (`search/incremental_pos`). The left column holds 12 tabs (File, Structure, Plugins, Search in Files, Project, Include, Git, JSON/XML Structure, Hex Viewer, Web Search, AI Assistant, FTP/SFTP/SMB Navigator); the bottom panel holds Build, Terminal, Clipboard and Data (CSV). The bottom area is placed under the editor only, while left and right areas run the full height of the central row, so a side Preview panel extends down to the bottom edge. Clickable rows in panels and forms (search results, occurrences, references, history, file/project/git lists, presets, palette entries) show a hand cursor and highlight on hover, with a tooltip describing the click action where useful.
 
 ### File Browser (`Ctrl+Shift+E`)
 Left panel with the directory structure. Double-click a file to open it in the editor.
@@ -1722,7 +1722,7 @@ Current LSP limits: inlay hints are rendered as end-of-line annotations rather t
 
 ## 21. AI Assistant
 
-The AI Assistant plugin (activatable from Plugin Manager) adds a dock panel with AI chat.
+The AI Assistant plugin (activatable from Plugin Manager) adds a chat-first dock panel: a compact header with provider, model and icon buttons, the conversation filling the panel, and a fixed composer at the bottom.
 
 **Open:** `Ctrl+Alt+A` or menu Plugins → AI Assistant.
 
@@ -1739,43 +1739,51 @@ The AI Assistant plugin (activatable from Plugin Manager) adds a dock panel with
 
 > **Note for Anthropic:** a *Claude Pro* subscription (claude.ai) gives access to the web chat. The API requires separate credit from console.anthropic.com.
 
-> **Dynamic model list:** for cloud providers and local servers, the model combo updates automatically by querying the API when the provider is selected. The **↻** button forces a manual refresh. If the provider is unreachable, the default static list is shown.
+> **Dynamic model list:** for cloud providers and local servers, the model combo updates automatically by querying the API when the provider is selected. The **↻** button in the header forces a manual refresh. If the provider is unreachable, the default static list is shown.
 
 ### Configuration
 
 1. Open the panel with `Ctrl+Alt+A`
-2. Click **⚙** to open settings
+2. Click **⚙** in the header to open settings
 3. Paste the API key for the desired provider
-4. Select provider and model; the combo updates automatically with models available for the inserted key
+4. Select provider and model from the two header selectors; the model list updates automatically with models available for the inserted key
+
+### Layout
+
+- **Header:** provider selector, model selector, **↻** reload models, **⚙** AI settings, and **＋** clear chat.
+- **Conversation:** fills the panel; user messages are right-aligned bubbles, assistant answers use real Markdown rendering, and warnings appear as banners. With an empty chat a welcome screen offers starter suggestions (ask about file/selection, Explain, Refactor, Docstring, Fix bug).
+- **Latest answer actions:** **📋 Copy**, **↻ Regenerate**, **⬇ To file**, **↔ Diff**, and **📄 New tab** appear directly under the latest assistant answer.
+- **Composer:** fixed at the bottom with the message box, **＋** add context, **📎** attach file, **⚡ Actions** quick-action menu, token/cost estimate, **Options ▾**, and the **Send** / **⏹ Stop** button. `Ctrl+Enter` sends.
 
 ### Usage
 
 | Action | How |
 |---|---|
-| Ask about current file | **📄 Ask about file** button |
-| Ask about selection | Select text → **✏ Ask about selection** |
-| Quick actions | Explain / Refactor / Docstring / Fix bug buttons |
+| Ask about current file | Empty-state **📄 Ask about file** suggestion, context menu, or **＋** in the composer to add the document |
+| Ask about selection | Select text → **✏ Ask about selection** suggestion or context menu |
+| Quick actions | Starter cards in the empty chat or **⚡ Actions** in the composer (Explain, Refactor, Docstring, Fix bug, Optimize, Unit tests, Review, Translate comments) |
 | Context menu | Right-click in editor → 🤖 Ask AI |
-| System prompt | Click **▶ System prompt** to customize behavior |
-| Extended Thinking | Available on reasoning-capable models, including Claude Opus and DeepSeek V4 Pro |
-| Send message | `Ctrl+Enter` or ▶ Send button |
-| Attachments | Attach text files or images from the panel buttons (image support depends on the provider) |
-| Slash commands | Use the quick commands available in the chat field |
-| Response | Stop streaming, regenerate the response, or view the token estimate |
+| Options | **Options ▾** above the composer: Extended Thinking, Inline edit, System prompt |
+| System prompt | Open **Options ▾** → **▶ System prompt** to customize behavior |
+| Extended Thinking | Available on reasoning-capable models, including Claude Opus and DeepSeek V4 Pro; enable it in **Options ▾** |
+| Send message | `Ctrl+Enter` or **Send** button; while streaming the button becomes **⏹ Stop** |
+| Attachments | **📎** button in the composer attaches text files or images (image support depends on the provider); queued images can be removed above the message box |
+| Slash commands | `/explain /fix /refactor /doc /test /review /optimize /file` in the message box |
+| Response | Status line shows elapsed time, token usage, cost and speed; copy, regenerate, apply or diff the latest answer from the buttons under it |
 
 ### Editor Interaction
 
 | Element | Function |
 |---|---|
-| **✏ Inline edit** *(checkbox)* | If active, after sending the AI response replaces the selected text in the editor (or the entire file if nothing is selected) |
-| **⬇ To file** *(button)* | Applies the last AI response to the active editor; if the response contains a code block, it is extracted automatically |
-| **📄 New tab** *(button)* | Opens the last AI response in a new empty tab |
-| **📋 Copy** *(button)* | Copies the original Markdown response, preserving code, LaTeX, indentation, and line breaks |
-| **Diff** | Shows changes before applying a response to the editor |
+| **Inline edit** *(Options ▾ checkbox)* | If active, after sending the AI response replaces the selected text in the editor (or the entire file if nothing is selected) |
+| **⬇ To file** *(under the latest answer)* | Applies the last AI response to the active editor; if the response contains a code block, it is extracted automatically |
+| **📄 New tab** *(under the latest answer)* | Opens the last AI response in a new empty tab |
+| **📋 Copy** *(under the latest answer)* | Copies the original Markdown response, preserving code, LaTeX, indentation, and line breaks |
+| **↔ Diff** *(under the latest answer)* | Shows changes before applying a response to the editor |
 
 ### Thoughts Panel
 
-When using Extended Thinking (Anthropic) or an Ollama model with `<think>` tags, a collapsible **Thoughts** panel appears automatically above the response. The panel hides automatically with "Clear chat".
+When using Extended Thinking (Anthropic) or an Ollama model with `<think>` tags, a collapsible **Thoughts** entry appears under the latest answer and expands into an italic transcript. It hides automatically with "Clear chat".
 
 ### Streaming
 

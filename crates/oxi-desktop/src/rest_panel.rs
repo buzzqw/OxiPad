@@ -1630,21 +1630,16 @@ fn sidebar(state: &State) -> Element<'_, Msg> {
     let c = chrome(state);
     let rest = &state.rest;
     let item = |label: Element<'static, Msg>, selected: bool, indent: f32, sel: Msg, menu: Msg| {
-        mouse_area(
+        let row = list_row_button(
+            c,
             container(label)
                 .padding(Padding::from([2.0, 4.0]).left(4.0 + indent))
-                .width(Length::Fill)
-                .style(move |_| container::Style {
-                    background: selected.then_some(Background::Color(Color { a: 0.3, ..ACCENT })),
-                    border: Border {
-                        radius: 3.0.into(),
-                        ..Default::default()
-                    },
-                    ..Default::default()
-                }),
-        )
-        .on_press(sel)
-        .on_right_press(menu)
+                .width(Length::Fill),
+            selected,
+            Some(Color { a: 0.3, ..ACCENT }),
+            sel,
+        );
+        mouse_area(row).on_right_press(menu)
     };
     let request_label = |r: &Request| -> Element<'static, Msg> {
         row![
@@ -1705,25 +1700,26 @@ fn sidebar(state: &State) -> Element<'_, Msg> {
     }
     let mut history = column![].spacing(1);
     for (i, r) in rest.data.history.iter().enumerate() {
-        history = history.push(
-            mouse_area(
-                container(
-                    row![
-                        text(r.method.clone())
-                            .size(10)
-                            .color(method_color(&r.method))
-                            .width(Length::Fixed(44.0))
-                            .font(iced::Font::MONOSPACE),
-                        text(r.url.clone()).size(11).color(c.text_dim),
-                    ]
-                    .spacing(4),
-                )
-                .padding(Padding::from([1.0, 8.0]))
-                .width(Length::Fill),
+        let row = list_row_button(
+            c,
+            container(
+                row![
+                    text(r.method.clone())
+                        .size(10)
+                        .color(method_color(&r.method))
+                        .width(Length::Fixed(44.0))
+                        .font(iced::Font::MONOSPACE),
+                    text(r.url.clone()).size(11).color(c.text_dim),
+                ]
+                .spacing(4),
             )
-            .on_press(Msg::Rest(Edit::HistoryLoad(i)))
-            .on_right_press(Msg::Rest(Edit::HistoryMenu(i))),
+            .padding(Padding::from([1.0, 8.0]))
+            .width(Length::Fill),
+            false,
+            None,
+            Msg::Rest(Edit::HistoryLoad(i)),
         );
+        history = history.push(mouse_area(row).on_right_press(Msg::Rest(Edit::HistoryMenu(i))));
     }
     let mut col = column![
         row![
@@ -2370,22 +2366,15 @@ pub fn dialog_overlay(state: &State) -> Element<'_, Msg> {
         } => {
             let mut names = column![].spacing(2);
             for (i, env) in envs.iter().enumerate() {
-                names = names.push(
-                    mouse_area(
-                        container(text(env.name.clone()).size(12).color(c.text))
-                            .padding(Padding::from([3.0, 6.0]))
-                            .width(Length::Fill)
-                            .style({
-                                let on = i == *selected;
-                                move |_| container::Style {
-                                    background: on
-                                        .then_some(Background::Color(Color { a: 0.3, ..ACCENT })),
-                                    ..Default::default()
-                                }
-                            }),
-                    )
-                    .on_press(Msg::Rest(Edit::EnvPick(i))),
-                );
+                names = names.push(list_row_button(
+                    c,
+                    container(text(env.name.clone()).size(12).color(c.text))
+                        .padding(Padding::from([3.0, 6.0]))
+                        .width(Length::Fill),
+                    i == *selected,
+                    Some(Color { a: 0.3, ..ACCENT }),
+                    Msg::Rest(Edit::EnvPick(i)),
+                ));
             }
             let left = column![
                 scrollable(names).height(Length::Fill),

@@ -1474,20 +1474,20 @@ fn row_view<'a>(state: &'a State, c: Chrome, r: Row) -> Element<'a, Msg> {
         Row::Hit(..) => Msg::Pq(Edit::Activate(r)),
         _ => Msg::Pq(Edit::Toggle(r)),
     };
-    mouse_area(
+    let row = list_row_button(
+        c,
         container(content)
             .height(Length::Fixed(ROW_H))
             .width(Length::Fill)
             .padding(Padding::from([1.0, 4.0]))
-            .clip(true)
-            .style(move |_| container::Style {
-                background: selected.then_some(Background::Color(Color { a: 0.3, ..ACCENT })),
-                ..Default::default()
-            }),
-    )
-    .on_press(press)
-    .on_right_press(Msg::Pq(Edit::Menu(r)))
-    .into()
+            .clip(true),
+        selected,
+        Some(Color { a: 0.3, ..ACCENT }),
+        press,
+    );
+    mouse_area(row)
+        .on_right_press(Msg::Pq(Edit::Menu(r)))
+        .into()
 }
 
 fn tree(state: &State, c: Chrome) -> Element<'_, Msg> {

@@ -491,26 +491,35 @@ fn line_color(line: &str, c: Chrome) -> Color {
 
 /// Linguetta con etichetta dinamica (per «Errori (N)»), come `panel_tab`.
 fn tab(label: String, active: bool, message: Msg, c: Chrome) -> Element<'static, Msg> {
-    let background = if active { c.tab_active } else { c.bar };
-    mouse_area(
-        container(text(label).size(12).color(c.text))
-            .padding(Padding::from([4.0, 10.0]))
-            .style(move |_| container::Style {
-                background: Some(Background::Color(background)),
-                border: Border {
-                    color: if active { c.border } else { Color::TRANSPARENT },
-                    width: 1.0,
-                    radius: iced::border::Radius {
-                        top_left: 0.0,
-                        top_right: 0.0,
-                        bottom_right: 6.0,
-                        bottom_left: 6.0,
-                    },
-                },
-                ..Default::default()
-            }),
+    iced::widget::button(
+        container(text(label).size(12).color(c.text)).padding(Padding::from([4.0, 10.0])),
     )
     .on_press(message)
+    .padding(0)
+    .style(move |_, status| {
+        let background = if active {
+            c.tab_active
+        } else if matches!(status, iced::widget::button::Status::Hovered) {
+            c.panel_alt
+        } else {
+            c.bar
+        };
+        iced::widget::button::Style {
+            background: Some(Background::Color(background)),
+            text_color: c.text,
+            border: Border {
+                color: if active { c.border } else { Color::TRANSPARENT },
+                width: 1.0,
+                radius: iced::border::Radius {
+                    top_left: 0.0,
+                    top_right: 0.0,
+                    bottom_right: 6.0,
+                    bottom_left: 6.0,
+                },
+            },
+            ..Default::default()
+        }
+    })
     .into()
 }
 
@@ -880,7 +889,9 @@ fn errors_view(state: &State) -> Element<'_, Msg> {
             });
         list = list.push(match diagnostic_path(state, diagnostic) {
             Some(path) => Element::from(
-                mouse_area(line_view).on_press(Msg::DiagnosticOpen(path, line, column_no)),
+                mouse_area(line_view)
+                    .on_press(Msg::DiagnosticOpen(path, line, column_no))
+                    .interaction(iced::mouse::Interaction::Pointer),
             ),
             None => line_view.into(),
         });
@@ -941,24 +952,22 @@ fn task_view(state: &State) -> Element<'_, Msg> {
     }
     for (index, (name, command)) in state.build_tasks.iter().enumerate() {
         let chosen = task.command == *command;
-        list = list.push(
-            mouse_area(
-                container(
-                    text(name.clone())
-                        .size(11)
-                        .font(Font::MONOSPACE)
-                        .color(c.text),
-                )
-                .padding(Padding::from([1.0, 6.0]))
-                .width(Length::Fill)
-                .style(move |_| container::Style {
-                    background: chosen.then_some(Background::Color(c.tab_active)),
-                    ..Default::default()
-                }),
+        let row = list_row_button(
+            c,
+            container(
+                text(name.clone())
+                    .size(11)
+                    .font(Font::MONOSPACE)
+                    .color(c.text),
             )
-            .on_press(Msg::BuildPanel(Edit::TaskPick(index)))
-            .on_double_click(Msg::BuildPanel(Edit::TaskRunPicked(index))),
+            .padding(Padding::from([1.0, 6.0]))
+            .width(Length::Fill),
+            chosen,
+            Some(c.tab_active),
+            Msg::BuildPanel(Edit::TaskPick(index)),
         );
+        list =
+            list.push(mouse_area(row).on_double_click(Msg::BuildPanel(Edit::TaskRunPicked(index))));
     }
     let shown = terminal_display_text(&task.output);
     let lines: Vec<&str> = shown.lines().collect();
@@ -1028,9 +1037,13 @@ fn debug_variable_rows<'a>(
             .padding(Padding::from([1.0, 4.0]))
             .width(Length::Fill);
         let element: Element<'a, Msg> = if variable.reference > 0 {
-            mouse_area(content)
-                .on_press(Msg::DapToggleVariable(variable.reference))
-                .into()
+            list_row_button(
+                c,
+                content,
+                false,
+                None,
+                Msg::DapToggleVariable(variable.reference),
+            )
         } else {
             content.into()
         };
@@ -1133,7 +1146,13 @@ fn test_view(state: &State) -> Element<'_, Msg> {
         )
         .padding(Padding::from([2.0, 8.0]))
         .width(Length::Fill);
-        list = list.push(mouse_area(row_content).on_press(Msg::TestRunItem(index)));
+        list = list.push(list_row_button(
+            c,
+            row_content,
+            false,
+            None,
+            Msg::TestRunItem(index),
+        ));
     }
     column![
         controls,
@@ -1245,23 +1264,20 @@ fn debug_view(state: &State) -> Element<'_, Msg> {
                 |path| format!("{}:{}", path.display(), frame.line),
             );
             let selected = session.selected_frame == Some(index);
-            frames = frames.push(
-                mouse_area(
-                    container(
-                        text(format!("{}  —  {location}", frame.name))
-                            .size(11)
-                            .font(Font::MONOSPACE)
-                            .color(c.text),
-                    )
-                    .padding(Padding::from([2.0, 8.0]))
-                    .width(Length::Fill)
-                    .style(move |_| container::Style {
-                        background: selected.then_some(Background::Color(c.tab_active)),
-                        ..Default::default()
-                    }),
+            frames = frames.push(list_row_button(
+                c,
+                container(
+                    text(format!("{}  —  {location}", frame.name))
+                        .size(11)
+                        .font(Font::MONOSPACE)
+                        .color(c.text),
                 )
-                .on_press(Msg::DapSelectFrame(index)),
-            );
+                .padding(Padding::from([2.0, 8.0]))
+                .width(Length::Fill),
+                selected,
+                Some(c.tab_active),
+                Msg::DapSelectFrame(index),
+            ));
         }
     }
     let mut variables = column![].spacing(0);

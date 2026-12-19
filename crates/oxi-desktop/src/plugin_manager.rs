@@ -499,33 +499,28 @@ pub fn overlay(state: &State) -> Element<'_, Msg> {
             .width(width)
             .padding(Padding::from([4.0, 6.0]))
         };
-        table = table.push(
-            mouse_area(
-                container(row![
-                    cell(entry.name.clone(), Length::Fill),
-                    cell(entry.version.clone(), Length::Fixed(80.0)),
-                    container(
-                        text(if enabled { "✓" } else { "✗" })
-                            .size(12)
-                            .color(if enabled {
-                                Color::from_rgb8(0x4c, 0xaf, 0x50)
-                            } else {
-                                Color::from_rgb8(0xe0, 0x5a, 0x4f)
-                            })
-                    )
-                    .width(Length::Fixed(80.0))
-                    .center_x(Length::Fixed(80.0))
-                    .padding(Padding::from([4.0, 6.0])),
-                ])
-                .style(move |_| container::Style {
-                    background: selected
-                        .then_some(Background::Color(Color::from_rgba8(0x30, 0x8c, 0xc6, 0.35))),
-                    ..Default::default()
-                }),
-            )
-            .interaction(iced::mouse::Interaction::Pointer)
-            .on_press(Msg::PluginManager(Edit::Select(entry.id.clone()))),
-        );
+        table = table.push(list_row_button(
+            c,
+            row![
+                cell(entry.name.clone(), Length::Fill),
+                cell(entry.version.clone(), Length::Fixed(80.0)),
+                container(
+                    text(if enabled { "✓" } else { "✗" })
+                        .size(12)
+                        .color(if enabled {
+                            Color::from_rgb8(0x4c, 0xaf, 0x50)
+                        } else {
+                            Color::from_rgb8(0xe0, 0x5a, 0x4f)
+                        })
+                )
+                .width(Length::Fixed(80.0))
+                .center_x(Length::Fixed(80.0))
+                .padding(Padding::from([4.0, 6.0])),
+            ],
+            selected,
+            Some(Color::from_rgba8(0x30, 0x8c, 0xc6, 0.35)),
+            Msg::PluginManager(Edit::Select(entry.id.clone())),
+        ));
     }
     let current = ui
         .selected
