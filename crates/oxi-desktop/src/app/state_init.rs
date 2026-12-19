@@ -591,6 +591,7 @@ impl State {
                 state.panels.split_open = false;
             }
         }
+        ai_panel::ensure_loaded(&mut state);
         state.sync_file_browser_root();
         if let Some(dir) = first_dir {
             state.file_browser_root = dir;

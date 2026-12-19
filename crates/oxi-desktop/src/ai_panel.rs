@@ -282,6 +282,8 @@ pub struct Ai {
     generation: u64,
     pub status: String,
     loaded: bool,
+    /// Impronta dell'ultimo contesto di file allegato alla chat.
+    file_ctx: Option<u64>,
 }
 
 #[derive(Debug, Clone)]
@@ -573,7 +575,7 @@ fn thinking_supported(ai: &Ai) -> bool {
 }
 
 /// Carica provider, modello e system prompt salvati (la prima volta).
-fn ensure_loaded(state: &mut State) {
+pub(crate) fn ensure_loaded(state: &mut State) {
     if state.ai.loaded {
         return;
     }
@@ -623,16 +625,19 @@ fn set_input(ai: &mut Ai, value: &str) {
 }
 
 /// Voci del menu contestuale e pulsanti: contesto nella casella o invio.
+/// Contesto «Chiedi sul file»: nome, linguaggio e contenuto del file attivo.
+fn file_context(state: &State) -> Option<String> {
+    let (language, code) = code_of(state, 10_000, false)?;
+    let name = crate::active_path(state)
+        .and_then(|path| path.file_name().map(|n| n.to_string_lossy().into_owned()))
+        .unwrap_or_else(|| "file".to_string());
+    Some(format!("File: {name}\n\n```{language}\n{code}\n```\n\n"))
+}
+
 pub fn ask_about_file(state: &mut State) -> Task<Msg> {
     let open = open(state);
-    if let Some((language, code)) = code_of(state, 10_000, false) {
-        let name = crate::active_path(state)
-            .and_then(|path| path.file_name().map(|n| n.to_string_lossy().into_owned()))
-            .unwrap_or_else(|| "file".to_string());
-        set_input(
-            &mut state.ai,
-            &format!("File: {name}\n\n```{language}\n{code}\n```\n\n"),
-        );
+    if let Some(context) = file_context(state) {
+        set_input(&mut state.ai, &context);
     }
     open
 }
@@ -700,6 +705,20 @@ fn send(state: &mut State) -> Task<Msg> {
         }
         if let Some(prompt) = slash_command(state, &text) {
             text = prompt;
+        }
+    } else if !text.contains("```") {
+        // Finché l'utente non dice altrimenti si lavora sul file attivo
+        // («Chiedi sul file»): lo si allega al primo messaggio e di nuovo
+        // solo se il file è cambiato o è stato modificato.
+        if let Some(context) = file_context(state) {
+            use std::hash::{Hash, Hasher};
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            context.hash(&mut hasher);
+            let fingerprint = hasher.finish();
+            if state.ai.file_ctx != Some(fingerprint) {
+                state.ai.file_ctx = Some(fingerprint);
+                text = format!("{context}{text}");
+            }
         }
     }
     let p = provider(&state.ai);
@@ -1196,6 +1215,7 @@ pub fn update(state: &mut State, edit: Edit) -> Task<Msg> {
             }
             let ai = &mut state.ai;
             ai.history.clear();
+            ai.file_ctx = None;
             ai.thoughts.clear();
             ai.pending_images.clear();
             ai.status.clear();

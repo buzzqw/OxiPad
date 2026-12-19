@@ -1726,6 +1726,8 @@ The AI Assistant plugin (activatable from Plugin Manager) adds a chat-first dock
 
 **Open:** `Ctrl+Alt+A` or menu Plugins → AI Assistant.
 
+The last provider and model you chose are remembered and restored when OxiPad restarts, even if the panel was already open. If you type a message without picking any of the suggestions under *How can I help?*, it is treated as **Ask about the file**: the active file is attached as context (unless the message already contains a code block or is a slash command). Until you say otherwise the chat keeps working on that file: it is attached to the first message and again only when you switch file or edit it; **Clear chat** resets this. The full conversation history is always sent to the model.
+
 ### Supported Providers
 
 | Provider | Main Models | API Key |
