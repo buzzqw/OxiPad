@@ -956,6 +956,232 @@ pub fn ai_overview(root: &Path) -> String {
     out
 }
 
+/// Comando git proposto dall'AI, già validato.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AiCommand {
+    /// Argomenti dopo `git` (nessuna shell di mezzo).
+    pub args: Vec<String>,
+    /// Vero se può modificare il repository: richiede conferma.
+    pub write: bool,
+    /// Vero se può perdere lavoro (force, reset, clean…).
+    pub danger: bool,
+}
+
+impl AiCommand {
+    /// Il comando come lo si scriverebbe nel terminale.
+    pub fn line(&self) -> String {
+        let quoted: Vec<String> = self
+            .args
+            .iter()
+            .map(|a| {
+                if a.is_empty() || a.contains(char::is_whitespace) {
+                    format!("\"{}\"", a.replace('"', "\\\""))
+                } else {
+                    a.clone()
+                }
+            })
+            .collect();
+        format!("git {}", quoted.join(" "))
+    }
+}
+
+/// Righe di comando nei blocchi di codice `git`/`bash`/`sh` di una risposta.
+pub fn parse_git_blocks(reply: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut lang: Option<String> = None;
+    for line in reply.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("```") {
+            lang = match lang {
+                Some(_) => None,
+                None => Some(rest.trim().to_ascii_lowercase()),
+            };
+            continue;
+        }
+        let Some(kind) = &lang else { continue };
+        if !matches!(kind.as_str(), "git" | "bash" | "sh" | "shell" | "console") {
+            continue;
+        }
+        let command = trimmed.strip_prefix("$ ").unwrap_or(trimmed).trim();
+        if command.is_empty() || command.starts_with('#') {
+            continue;
+        }
+        let command = match command.strip_prefix("git ") {
+            Some(rest) => rest,
+            None if kind == "git" => command,
+            None => continue,
+        };
+        if out.len() < 8 {
+            out.push(command.trim().to_string());
+        }
+    }
+    out
+}
+
+/// Separa gli argomenti come una shell semplice (apici singoli e doppi).
+pub fn split_args(line: &str) -> Result<Vec<String>, String> {
+    let mut args = Vec::new();
+    let mut current = String::new();
+    let mut in_token = false;
+    let mut quote: Option<char> = None;
+    for ch in line.chars() {
+        match quote {
+            Some(q) if ch == q => quote = None,
+            Some(_) => current.push(ch),
+            None => match ch {
+                '\'' | '"' => {
+                    quote = Some(ch);
+                    in_token = true;
+                }
+                c if c.is_whitespace() => {
+                    if in_token {
+                        args.push(std::mem::take(&mut current));
+                        in_token = false;
+                    }
+                }
+                ';' | '|' | '&' | '<' | '>' | '`' | '$' => {
+                    return Err("un solo comando git per riga, senza pipe o redirezioni".into());
+                }
+                c => {
+                    current.push(c);
+                    in_token = true;
+                }
+            },
+        }
+    }
+    if quote.is_some() {
+        return Err("apice non chiuso".into());
+    }
+    if in_token {
+        args.push(current);
+    }
+    Ok(args)
+}
+
+/// Valida un comando dell'AI e dice se è di sola lettura, se scrive o se è rifiutato.
+pub fn classify_ai_command(line: &str) -> Result<AiCommand, String> {
+    let args = split_args(line)?;
+    let Some(sub) = args.first().map(String::as_str) else {
+        return Err("comando vuoto".into());
+    };
+    if sub.starts_with('-') {
+        return Err("opzioni globali (-c, -C, --git-dir…) non ammesse".into());
+    }
+    let rest = &args[1..];
+    let has = |names: &[&str]| {
+        rest.iter().any(|a| {
+            names
+                .iter()
+                .any(|n| a == n || (n.starts_with("--") && a.starts_with(&format!("{n}="))))
+        })
+    };
+    if has(&[
+        "--output",
+        "--upload-pack",
+        "--receive-pack",
+        "--exec",
+        "--open-files-in-pager",
+        "--interactive",
+        "--ext-diff",
+        "--textconv",
+    ]) {
+        return Err("opzione non ammessa (scrive file, esegue programmi o è interattiva)".into());
+    }
+    let only = |allowed: &[&str]| rest.iter().all(|a| allowed.contains(&a.as_str()));
+    let (write, mut danger) = match sub {
+        "status" | "log" | "show" | "diff" | "ls-files" | "ls-tree" | "rev-parse" | "rev-list"
+        | "blame" | "cat-file" | "check-ignore" | "describe" | "shortlog" | "merge-base"
+        | "grep" | "name-rev" | "show-ref" | "ls-remote" | "diff-tree" | "diff-index"
+        | "for-each-ref" | "count-objects" | "whatchanged" | "var" => (false, false),
+        "reflog" => (
+            rest.iter()
+                .any(|a| matches!(a.as_str(), "expire" | "delete")),
+            false,
+        ),
+        "branch" => (
+            !(rest.is_empty()
+                || only(&[
+                    "-a",
+                    "-r",
+                    "-v",
+                    "-vv",
+                    "--list",
+                    "-l",
+                    "--show-current",
+                    "--merged",
+                    "--no-merged",
+                    "--all",
+                    "--remotes",
+                    "--verbose",
+                ])),
+            has(&["-D", "--force", "-f"]),
+        ),
+        "remote" => (
+            !(rest.is_empty() || only(&["-v", "--verbose"]) || rest[0] == "show"),
+            has(&["remove", "rm"]),
+        ),
+        "tag" => (
+            !(rest.is_empty() || has(&["-l", "--list"])),
+            has(&["-d", "--delete", "-f", "--force"]),
+        ),
+        "config" => (
+            !has(&["--get", "--get-all", "--get-regexp", "--list", "-l"]),
+            false,
+        ),
+        "stash" => (
+            !matches!(rest.first().map(String::as_str), Some("list" | "show")),
+            matches!(rest.first().map(String::as_str), Some("drop" | "clear")),
+        ),
+        "add" | "mv" | "commit" | "switch" | "merge" | "cherry-pick" | "revert" | "fetch"
+        | "pull" | "am" | "apply" => (true, false),
+        "restore" | "rm" | "reset" | "checkout" | "rebase" | "clean" | "push" => (true, true),
+        other => return Err(format!("sottocomando «{other}» non ammesso")),
+    };
+    if write && sub == "add" && has(&["-i", "-p", "--patch", "-e", "--edit"]) {
+        return Err("modalità interattiva non ammessa".into());
+    }
+    if write && sub == "rebase" && has(&["-i"]) {
+        return Err("rebase interattivo non ammesso".into());
+    }
+    danger |= has(&["--force", "-f", "--force-with-lease", "--hard", "--delete"]);
+    Ok(AiCommand {
+        args,
+        write,
+        danger: write && danger,
+    })
+}
+
+/// Esegue un comando già validato; restituisce stdout+stderr (troncato).
+pub fn run_ai_command(root: &Path, command: &AiCommand) -> Result<String, String> {
+    let output = Command::new("git")
+        .args(&command.args)
+        .current_dir(root)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_EDITOR", "true")
+        .env("GIT_PAGER", "cat")
+        .env("GIT_SEQUENCE_EDITOR", "true")
+        .output()
+        .map_err(|error| format!("git non disponibile: {error}"))?;
+    let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if !stderr.trim().is_empty() {
+        if !text.is_empty() && !text.ends_with('\n') {
+            text.push('\n');
+        }
+        text.push_str(stderr.trim_end());
+    }
+    let text: String = text.chars().take(6000).collect();
+    if output.status.success() {
+        Ok(text)
+    } else {
+        Err(format!(
+            "{}\n(uscito con {})",
+            text.trim_end(),
+            output.status
+        ))
+    }
+}
+
 /// Diff di un file o del repository, del worktree o dello stage.
 pub fn diff(root: &Path, path: Option<&str>, staged: bool) -> Result<String, String> {
     let mut args = vec!["diff"];
@@ -1569,5 +1795,28 @@ mod action_tests {
         assert!(parse_conflicts("niente\nqui\n").is_empty());
         // Un `<<<<<<<` senza chiusura non è un blocco.
         assert!(parse_conflicts("<<<<<<< A\nx\n").is_empty());
+    }
+
+    #[test]
+    fn ai_git_blocks_and_classification() {
+        let reply = "ok\n```git\nstatus --short\ncommit -m \"a b\"\n```\n```bash\n# c\ngit log -3\nls\n```\n```rust\ngit x\n```";
+        assert_eq!(
+            parse_git_blocks(reply),
+            vec!["status --short", "commit -m \"a b\"", "log -3"]
+        );
+        assert!(!classify_ai_command("status -sb").unwrap().write);
+        assert!(!classify_ai_command("branch -a").unwrap().write);
+        assert!(classify_ai_command("branch nuova").unwrap().write);
+        assert!(classify_ai_command("push --force").unwrap().danger);
+        let commit = classify_ai_command("commit -m \"due parole\"").unwrap();
+        assert!(commit.write && !commit.danger);
+        assert_eq!(commit.args[2], "due parole");
+        assert!(classify_ai_command("-c core.sshCommand=x fetch").is_err());
+        assert!(classify_ai_command("log --output=x").is_err());
+        assert!(classify_ai_command("status; rm -rf /").is_err());
+        assert!(classify_ai_command("filter-branch").is_err());
+        assert!(classify_ai_command("add -p").is_err());
+        assert!(classify_ai_command("config --get user.name").is_ok_and(|c| !c.write));
+        assert!(classify_ai_command("config user.name x").is_ok_and(|c| c.write));
     }
 }

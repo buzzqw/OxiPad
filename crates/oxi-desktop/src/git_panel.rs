@@ -154,6 +154,8 @@ pub enum Edit {
     ToggleOps,
     /// Selezione/scorrimento nel registro; le modifiche vengono ignorate.
     OpsAction(text_editor::Action),
+    /// Copia tutto il registro negli appunti.
+    CopyOps,
     ConfirmAccept,
     ConfirmCancel,
     PendingLoaded(Option<gitview::Pending>),
@@ -190,7 +192,7 @@ pub enum Edit {
     CredentialsCancel,
 }
 
-fn root(state: &State) -> Option<PathBuf> {
+pub(crate) fn root(state: &State) -> Option<PathBuf> {
     state
         .git_tab_snapshot
         .as_ref()
@@ -448,6 +450,13 @@ fn ai_context(state: &State) -> Option<String> {
     }
     out.push_str(&related_files_context(state, &root, &entries));
     out.push_str(
+        "\nPuoi chiedermi di eseguire comandi git scrivendoli in blocchi ```git (un comando \
+         per riga, senza il prefisso «git»; niente pipe). Quelli di sola lettura (status, log, \
+         show, diff, ls-files, branch -a…) li eseguo subito e ti rimando l'output; quelli che \
+         modificano il repository li eseguo solo dopo conferma dell'utente. Prima di proporre \
+         comandi che scrivono, verifica lo stato con quelli di lettura.\n",
+    );
+    out.push_str(
         "\nSpiegami in breve la causa e dammi i passi (comandi git esatti) per risolvere \
          senza perdere lavoro. Se ci sono conflitti, per ogni blocco scrivi la versione \
          unita corretta in un blocco di codice.",
@@ -513,7 +522,11 @@ fn related_files_context(state: &State, root: &Path, entries: &[gitview::RepoEnt
 /// «Chiedi all'AI»: apre il pannello AI con errore e contesto già scritti.
 fn ask_ai(state: &mut State) -> Task<Msg> {
     match ai_context(state) {
-        Some(text) => crate::ai_panel::prefill(state, &text),
+        Some(text) => {
+            state.ai.git_agent = true;
+            state.ai.git_pending.clear();
+            crate::ai_panel::prefill(state, &text)
+        }
         None => {
             state.status = "Nessun repository Git per questa cartella".to_string();
             Task::none()
@@ -925,6 +938,11 @@ pub fn update(state: &mut State, edit: Edit) -> Task<Msg> {
                 state.git_panel.hover_branch = None;
             }
         }
+        Edit::CopyOps => {
+            let all = state.git_panel.ops_view.text();
+            state.status = "Git: registro copiato negli appunti".to_string();
+            return iced::clipboard::write(all);
+        }
         Edit::OpsAction(action) => {
             if !action.is_edit() {
                 state.git_panel.ops_view.perform(action);
@@ -1266,6 +1284,12 @@ pub fn view(state: &State) -> Element<'_, Msg> {
         .map(|(tab, label)| panel_tab(label, panel.tab == *tab, Msg::Git(Edit::Tab(*tab)), c))
         .collect();
     tab_items.push(Space::new().width(Length::Fill).into());
+    tab_items.push(dynamic_button_enabled(
+        c,
+        "📋 Copia",
+        !panel.ops.is_empty(),
+        Msg::Git(Edit::CopyOps),
+    ));
     tab_items.push(dynamic_button(
         c,
         if panel.ops_collapsed {

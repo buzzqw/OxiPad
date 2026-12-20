@@ -284,6 +284,12 @@ pub struct Ai {
     loaded: bool,
     /// Impronta dell'ultimo contesto di file allegato alla chat.
     file_ctx: Option<u64>,
+    /// Chat nata dal pannello Git: l'AI può proporre comandi git.
+    pub git_agent: bool,
+    /// Comandi che modificano il repository, in attesa di conferma.
+    pub git_pending: Vec<gitview::AiCommand>,
+    /// Giri automatici di comandi di sola lettura dall'ultimo messaggio dell'utente.
+    git_rounds: u8,
 }
 
 #[derive(Debug, Clone)]
@@ -335,6 +341,12 @@ pub enum Edit {
     Regenerate,
     Clear,
     ThoughtsToggle,
+    /// Esito dei comandi git di sola lettura eseguiti per l'AI.
+    GitReadDone(String),
+    /// Esegue il comando in attesa con questo indice (dopo conferma).
+    GitRun(usize),
+    GitRunDone(String, Result<String, String>),
+    GitDismiss(usize),
     Link(String),
     SettingsOpen,
     SettingsKey(usize, String),
@@ -994,6 +1006,64 @@ fn finish(state: &mut State) {
     }
 }
 
+/// Dopo la risposta di una chat Git: i comandi di sola lettura partono subito
+/// e il loro esito torna all'AI; quelli che scrivono aspettano la conferma.
+fn git_followup(state: &mut State) -> Task<Msg> {
+    if !state.ai.git_agent {
+        return Task::none();
+    }
+    let Some(reply) = last_response(&state.ai).map(str::to_string) else {
+        return Task::none();
+    };
+    let mut reads = Vec::new();
+    for line in gitview::parse_git_blocks(&reply) {
+        match gitview::classify_ai_command(&line) {
+            Ok(command) if command.write => {
+                if !state.ai.git_pending.contains(&command) {
+                    state.ai.git_pending.push(command);
+                }
+            }
+            Ok(command) => reads.push(command),
+            Err(error) => push_system(
+                &mut state.ai,
+                format!("⚠ Comando git rifiutato «git {line}»: {error}"),
+            ),
+        }
+    }
+    if reads.is_empty() {
+        return Task::none();
+    }
+    let Some(root) = crate::git_panel::root(state) else {
+        return Task::none();
+    };
+    if state.ai.git_rounds >= 5 {
+        push_system(
+            &mut state.ai,
+            "⚠ Troppi giri automatici di comandi git: scrivi un messaggio per continuare.",
+        );
+        return Task::none();
+    }
+    state.ai.git_rounds += 1;
+    state.ai.status = "⟳ Eseguo comandi git di sola lettura…".into();
+    Task::perform(
+        async move {
+            let mut out =
+                String::from("Esito dei comandi git di sola lettura che hai chiesto:\n```\n");
+            for command in &reads {
+                let (Ok(text) | Err(text)) = gitview::run_ai_command(&root, command);
+                out.push_str(&format!(
+                    "$ {}\n{}\n",
+                    command.line(),
+                    text.trim_end().replace("```", "’’’")
+                ));
+            }
+            out.push_str("```\n");
+            out
+        },
+        |out| Msg::Ai(Edit::GitReadDone(out)),
+    )
+}
+
 fn on_event(state: &mut State, event: Stream) -> Task<Msg> {
     let ai = &mut state.ai;
     match event {
@@ -1032,7 +1102,10 @@ fn on_event(state: &mut State, event: Stream) -> Task<Msg> {
             }
         }
         Stream::Note(note) => push_system(ai, note),
-        Stream::Done => finish(state),
+        Stream::Done => {
+            finish(state);
+            return git_followup(state);
+        }
         Stream::Error(error) => {
             push_system(ai, format!("❌ {error}"));
             ai.running = None;
@@ -1126,7 +1199,48 @@ pub fn update(state: &mut State, edit: Edit) -> Task<Msg> {
             state.ai.input.perform(action);
             state.set_editor_keyboard(false);
         }
-        Edit::Send => return send(state),
+        Edit::Send => {
+            state.ai.git_rounds = 0;
+            return send(state);
+        }
+        Edit::GitReadDone(output) => {
+            set_input(&mut state.ai, &output);
+            return send(state);
+        }
+        Edit::GitRun(index) => {
+            if index < state.ai.git_pending.len()
+                && let Some(root) = crate::git_panel::root(state)
+            {
+                let command = state.ai.git_pending.remove(index);
+                let line = command.line();
+                crate::git_panel::log_line(state, None, line.clone());
+                return Task::perform(
+                    async move { gitview::run_ai_command(&root, &command) },
+                    move |result| Msg::Ai(Edit::GitRunDone(line.clone(), result)),
+                );
+            }
+        }
+        Edit::GitRunDone(line, result) => {
+            let (Ok(shown) | Err(shown)) = &result;
+            let verdict = if result.is_ok() {
+                "riuscito"
+            } else {
+                "fallito"
+            };
+            set_input(
+                &mut state.ai,
+                &format!(
+                    "Ho eseguito `{line}` ({verdict}). Output:\n```\n{}\n```\n",
+                    shown.trim()
+                ),
+            );
+            return crate::git_panel::update(state, crate::git_panel::Edit::Done(line, result));
+        }
+        Edit::GitDismiss(index) => {
+            if index < state.ai.git_pending.len() {
+                state.ai.git_pending.remove(index);
+            }
+        }
         Edit::Stop => {
             if let Some(running) = state.ai.running.take() {
                 running.cancel.store(true, Ordering::Relaxed);
@@ -1223,6 +1337,8 @@ pub fn update(state: &mut State, edit: Edit) -> Task<Msg> {
             let ai = &mut state.ai;
             ai.history.clear();
             ai.file_ctx = None;
+            ai.git_agent = false;
+            ai.git_pending.clear();
             ai.thoughts.clear();
             ai.pending_images.clear();
             ai.status.clear();
@@ -1902,6 +2018,26 @@ pub fn view(state: &State) -> Element<'_, Msg> {
                     .color(c.text_dim),
                 Space::new().width(Length::Fill),
                 ghost_button(c, "Rimuovi", Some(Msg::Ai(Edit::ClearImages))),
+            ]
+            .spacing(4)
+            .align_y(iced::Alignment::Center),
+        );
+    }
+    for (index, command) in ai.git_pending.iter().enumerate() {
+        let label = format!(
+            "{}{}",
+            if command.danger { "⚠ " } else { "" },
+            command.line()
+        );
+        composer_parts = composer_parts.push(
+            row![
+                text(label)
+                    .size(11)
+                    .font(iced::Font::MONOSPACE)
+                    .color(if command.danger { c.danger } else { c.text })
+                    .width(Length::Fill),
+                ghost_button(c, "▶ Esegui", Some(Msg::Ai(Edit::GitRun(index)))),
+                ghost_button(c, "✕", Some(Msg::Ai(Edit::GitDismiss(index)))),
             ]
             .spacing(4)
             .align_y(iced::Alignment::Center),
