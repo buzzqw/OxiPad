@@ -138,6 +138,57 @@ pub fn toggle_math_delimiters(
     line_index: usize,
     column: usize,
 ) -> Option<SelectionEdit> {
+    // Le regex non devono scorrere un documento da megabyte a ogni chiamata:
+    // si lavora sul paragrafo attorno al cursore.
+    let (start, end, first_line) = math_window(text, line_index);
+    let mut edit = toggle_math_delimiters_in(&text[start..end], line_index - first_line, column)?;
+    edit.start_line += first_line;
+    edit.end_line += first_line;
+    Some(edit)
+}
+
+/// Righe di contorno cercate al massimo attorno al cursore.
+const MATH_WINDOW_LINES: usize = 200;
+
+/// Finestra di testo attorno alla riga `line`: `(byte iniziale, byte finale,
+/// prima riga)`. Si ferma alle righe vuote (una formula non le attraversa) e
+/// a `MATH_WINDOW_LINES` righe per lato.
+fn math_window(text: &str, line: usize) -> (usize, usize, usize) {
+    let mut lines: Vec<(usize, usize)> = Vec::new();
+    let first_wanted = line.saturating_sub(MATH_WINDOW_LINES);
+    let mut offset = 0usize;
+    for (index, piece) in text.split_inclusive('\n').enumerate() {
+        if index > line + MATH_WINDOW_LINES {
+            break;
+        }
+        if index >= first_wanted {
+            lines.push((offset, offset + piece.len()));
+        }
+        offset += piece.len();
+    }
+    let blank = |&(a, b): &(usize, usize)| text[a..b].trim().is_empty();
+    let Some(current) = line.checked_sub(first_wanted).filter(|&i| i < lines.len()) else {
+        return (0, 0, line);
+    };
+    if blank(&lines[current]) {
+        return (lines[current].0, lines[current].1, line);
+    }
+    let mut top = current;
+    while top > 0 && !blank(&lines[top - 1]) {
+        top -= 1;
+    }
+    let mut bottom = current;
+    while bottom + 1 < lines.len() && !blank(&lines[bottom + 1]) {
+        bottom += 1;
+    }
+    (lines[top].0, lines[bottom].1, first_wanted + top)
+}
+
+fn toggle_math_delimiters_in(
+    text: &str,
+    line_index: usize,
+    column: usize,
+) -> Option<SelectionEdit> {
     if text.is_empty() {
         return None;
     }
@@ -241,6 +292,17 @@ pub fn toggle_math_delimiters(
 /// (offset in caratteri), la più piccola fra i delimitatori noti.
 /// `None` se il punto non è dentro nessuna formula.
 pub fn extract_math_at(text: &str, char_offset: usize) -> Option<String> {
+    let cursor = char_to_byte(text, char_offset)?;
+    let line = text[..cursor].matches('\n').count();
+    let (start, end, _) = math_window(text, line);
+    if cursor < start || cursor > end {
+        return None;
+    }
+    let relative = text[start..cursor].chars().count();
+    extract_math_at_in(&text[start..end], relative)
+}
+
+fn extract_math_at_in(text: &str, char_offset: usize) -> Option<String> {
     if text.is_empty() {
         return None;
     }
@@ -763,5 +825,21 @@ mod tests {
         assert_eq!(extract_section_block(src, 1), None);
         assert_eq!(insert_section_block(dst, 99, &block), None);
         assert_eq!(insert_section_block(dst, 0, ""), None);
+    }
+
+    #[test]
+    fn math_toggle_is_local_on_huge_documents() {
+        let filler = "Testo $a$ e \\(b\\) con è accentata % commento\n\n";
+        let mut text = filler.repeat(40_000);
+        text.push_str("riga $x+1$ fine\n\nultimo\n");
+        let line = text.matches('\n').count() - 3;
+        let started = std::time::Instant::now();
+        let edit = toggle_math_delimiters(&text, line, 8).expect("formula trovata");
+        assert!(started.elapsed().as_secs() < 2, "troppo lento");
+        assert_eq!(edit.replacement, "\\(x+1\\)");
+        assert_eq!((edit.start_line, edit.start_column), (line, 5));
+        assert_eq!((edit.end_line, edit.end_column), (line, 10));
+        let offset = text.chars().count() - "fine\n\nultimo\n".chars().count() - 3;
+        assert_eq!(extract_math_at(&text, offset).as_deref(), Some("x+1"));
     }
 }
