@@ -157,6 +157,10 @@ pub fn auxiliary_command(kind: &str, base: &Path) -> Option<BuildCommand> {
                 named("nls"),
             ],
         }),
+        "biber" | "bibtex" => Some(BuildCommand {
+            program: kind.to_string(),
+            args: vec![stem],
+        }),
         _ => None,
     }
 }
@@ -501,6 +505,15 @@ mod tests {
             crate::profiles::detect_bib_backend("\\usepackage{biblatex}\n"),
             "biber"
         );
+    }
+
+    #[test]
+    fn bibliography_tools_take_the_document_stem() {
+        for tool in ["biber", "bibtex"] {
+            let command = auxiliary_command(tool, Path::new("/tmp/out/main")).unwrap();
+            assert_eq!(command.program, tool);
+            assert_eq!(command.args, vec!["main".to_string()]);
+        }
     }
 
     #[test]

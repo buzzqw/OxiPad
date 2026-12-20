@@ -1416,6 +1416,19 @@ when enabled, source commands are detected and the sequence is run as:
 LaTeX → makeindex/makeglossaries/nomencl → LaTeX finale
 ```
 
+**Bibliography on Compile (`F6`).** When the profile runs the engine directly
+(for example `LaTeX (pdflatex)`, not `latexmk`), the same toggle also processes
+the bibliography: after the first pass, if the document uses `biblatex` with
+Biber (a `.bcf` file was produced) or classic BibTeX (`\bibdata` in the `.aux`),
+OxiPad runs `biber`/`bibtex` and then the engine again, so citations are
+resolved without switching to `F7`. The automatic re-runs that follow do not
+repeat the bibliography step. `F7` (Build) still relies on `latexmk`.
+
+**Reference check.** *LaTeX Reference Check…* lists undefined references,
+undefined citations (a `\cite` key missing from every `.bib`/`\bibitem`),
+duplicate labels and unused labels; undefined citations are also underlined in
+the editor.
+
 The **LaTeX recipes** dialog selects the active LaTeX profile and displays its
 commands and pipeline. It is a compatibility layer over the existing global
 and project profiles, so existing `.notepadpq-build.json` and build settings

@@ -136,11 +136,8 @@ impl State {
                     });
                 }
             }
-            for item in &index.references {
-                if item.kind == "citation"
-                    && !index.bibtex_keys.contains(&item.key)
-                    && same_file(&item.file)
-                {
+            for item in &index.citation_occurrences {
+                if !index.bibtex_keys.contains(&item.key) && same_file(&item.file) {
                     diags.push(oxi_editor::Diagnostic {
                         start: item.start as u64,
                         end: item.end as u64,
@@ -342,8 +339,8 @@ impl State {
                     item.line as u64,
                 ));
             }
-            for item in &index.references {
-                if item.kind == "citation" && !index.bibtex_keys.contains(&item.key) {
+            for item in &index.citation_occurrences {
+                if !index.bibtex_keys.contains(&item.key) {
                     items.push((
                         "Citazione non definita".to_string(),
                         item.key.clone(),

@@ -129,6 +129,9 @@ pub struct CustomDeclaration {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CitationOccurrence {
     pub key: String,
+    /// Character offsets of the key in the source.
+    pub start: usize,
+    pub end: usize,
     pub line: usize,
     pub column: usize,
     pub file: Option<PathBuf>,
@@ -392,6 +395,8 @@ impl LatexIndex {
                 index.citation_references.insert(occurrence.key.clone());
                 index.citation_occurrences.push(CitationOccurrence {
                     key: occurrence.key,
+                    start: occurrence.start,
+                    end: occurrence.end,
                     line: source.line_for_offset(occurrence.start),
                     column: occurrence.column,
                     file: source.path.clone(),

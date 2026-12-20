@@ -2811,9 +2811,9 @@ fn prepare_build(state: &State, path: &Path, action: BuildAction) -> Result<Prep
             .then(|| launch_command(text.trim(), &context, latex, cfg!(windows)))
     };
     let mut env = build_env(&profile, &context);
-    if let Some(backend) = bib_backend {
+    if let Some(backend) = &bib_backend {
         env.push(("OXIPAD_BIB_BACKEND".to_string(), backend.clone()));
-        env.push(("NOTEPADPQ_BIB_BACKEND".to_string(), backend));
+        env.push(("NOTEPADPQ_BIB_BACKEND".to_string(), backend.clone()));
     }
     let aux_base = match &effective_output_dir {
         Some(out_dir) => match root.file_stem() {
@@ -2822,12 +2822,31 @@ fn prepare_build(state: &State, path: &Path, action: BuildAction) -> Result<Prep
         },
         None => aux::auxiliary_base(&root),
     };
-    let aux_tools =
+    let mut aux_tools =
         if latex && action == BuildAction::Build && state.settings.latex_auxiliary_auto() {
             oxi_build::diagnostics::detect_latex_auxiliary_tools(&text)
         } else {
             Vec::new()
         };
+    // Compila (F6) con il motore lanciato direttamente: nessuno esegue
+    // biber/bibtex e le citazioni restano `[?]`. Al primo passaggio, se il
+    // motore ha prodotto la bibliografia da elaborare, la si esegue e si
+    // ripete il motore; le riesecuzioni automatiche non la ripetono.
+    if latex
+        && action == BuildAction::Compile
+        && pipeline_cmds.is_empty()
+        && state.build_reruns == 0
+        && state.settings.latex_auxiliary_auto()
+        && !["latexmk", "tectonic", "arara"]
+            .iter()
+            .any(|tool| command.to_ascii_lowercase().contains(tool))
+    {
+        match bib_backend.as_deref() {
+            Some("biber") => aux_tools.push("biber"),
+            Some("bibtex") => aux_tools.push("bibtex"),
+            _ => {}
+        }
+    }
     Ok(PreparedBuild {
         pre_hook: hook(&profile.pre_hook),
         post_hook: hook(&profile.post_hook),

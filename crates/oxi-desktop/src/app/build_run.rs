@@ -302,8 +302,10 @@ pub(crate) fn finish_build(
     }
     state.refresh_file_browser();
     if let Some(attempt) = rerun_wanted(state, succeeded) {
-        let task = start_build_mode(state, BuildMode::Compile);
+        // Prima dell'avvio: la preparazione distingue il primo passaggio
+        // dalle riesecuzioni (la bibliografia si elabora solo al primo).
         state.build_reruns = attempt;
+        let task = start_build_mode(state, BuildMode::Compile);
         append_build_output(
             state,
             &format!("Riferimenti cambiati: rieseguo LaTeX ({attempt}/{MAX_AUTO_RERUNS})…\n"),
@@ -604,10 +606,24 @@ pub(crate) fn start_build_mode(state: &mut State, mode: BuildMode) -> Task<Msg> 
                 }
                 ok
             };
+            let mut aux_ran = false;
             for kind in &aux_tools {
+                // biber/bibtex servono solo se il motore ha prodotto il file
+                // da elaborare (`.bcf`, o `\\bibdata` nell'`.aux`).
+                let sibling = |extension: &str| format!("{}.{extension}", base.display());
+                let needed = match *kind {
+                    "biber" => Path::new(&sibling("bcf")).exists(),
+                    "bibtex" => fs::read_to_string(sibling("aux"))
+                        .is_ok_and(|aux| aux.contains("\\bibdata")),
+                    _ => true,
+                };
+                if !needed {
+                    continue;
+                }
                 let Some(tool) = oxi_build::auxiliary_command(kind, &base) else {
                     continue;
                 };
+                aux_ran = true;
                 let tool = LaunchCommand {
                     program: tool.program,
                     args: tool.args,
@@ -620,7 +636,7 @@ pub(crate) fn start_build_mode(state: &mut State, mode: BuildMode) -> Task<Msg> 
                     append_output(&mut output, tool_output);
                 }
             }
-            if pipeline.is_empty() && !aux_tools.is_empty() {
+            if pipeline.is_empty() && aux_ran {
                 let second = run_one(plan.clone())?;
                 append_output(&mut output, second);
             }
