@@ -13,6 +13,18 @@ pub(crate) enum BuildMode {
     Build,
 }
 
+/// biblatex chiede di eseguire BibTeX/Biber, non un altro passaggio del
+/// motore: ripetere solo il motore non risolve nulla e può lasciare il
+/// documento in un ciclo di riferimenti indefiniti.
+fn bibliography_tool_needed(output: &str) -> bool {
+    use std::sync::LazyLock;
+    static RE: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r"(?i)Please\s+(?:\(re\)\s*|re)?run\s+(?:BibTeX|Biber)")
+            .expect("espressione costante")
+    });
+    RE.is_match(output)
+}
+
 /// Il log chiede un altro passaggio e il motore non lo fa da sé
 /// (`core/build_manager.py`).
 pub(crate) fn needs_rerun(command: &str, output: &str) -> bool {
@@ -29,7 +41,9 @@ pub(crate) fn needs_rerun(command: &str, output: &str) -> bool {
         )
         .expect("espressione costante")
     });
-    drives_engine_directly(command, &ENGINES) && HINT.is_match(output)
+    drives_engine_directly(command, &ENGINES)
+        && !bibliography_tool_needed(output)
+        && HINT.is_match(output)
 }
 
 fn drives_engine_directly(command: &str, engines: &regex::Regex) -> bool {
@@ -51,7 +65,9 @@ pub(crate) fn undefined_refs_on_first_pass(command: &str, output: &str) -> bool 
         )
         .expect("espressione costante")
     });
-    drives_engine_directly(command, &ENGINES) && output.contains("There were undefined references")
+    drives_engine_directly(command, &ENGINES)
+        && !bibliography_tool_needed(output)
+        && output.contains("There were undefined references")
 }
 
 /// Numero massimo di ripetizioni automatiche.
@@ -331,28 +347,67 @@ pub(crate) fn finish_build(
     task
 }
 
+fn read_log_tail(path: &Path) -> Option<String> {
+    let bytes = fs::read(path).ok()?;
+    let tail = bytes.len().saturating_sub(65_536);
+    Some(String::from_utf8_lossy(&bytes[tail..]).into_owned())
+}
+
 /// Il prossimo tentativo di riesecuzione, se la build appena finita lo vuole.
 pub(crate) fn rerun_wanted(state: &State, succeeded: bool) -> Option<u8> {
     (state.settings.auto_rerun() && succeeded && state.build_reruns < MAX_AUTO_RERUNS)
         .then(|| {
-            // La coda dell'output o, se troncata, quella del `.log`.
-            let log = active_path(state)
-                .and_then(|path| fs::read(path.with_extension("log")).ok())
-                .map(|bytes| {
-                    let tail = bytes.len().saturating_sub(65_536);
-                    String::from_utf8_lossy(&bytes[tail..]).into_owned()
-                })
-                .unwrap_or_default();
-            needs_rerun(&state.build_command_line, &state.build_output)
-                || needs_rerun(&state.build_command_line, &log)
+            // Preferisce il `.log` dell'ultimo passaggio: l'output combinato
+            // contiene anche i passaggi intermedi (e i loro avvisi ormai
+            // superati) e gli strumenti ausiliari.
+            let log = match &state.build_log_path {
+                Some(path) => read_log_tail(path).unwrap_or_default(),
+                None => active_path(state)
+                    .and_then(|path| read_log_tail(&path.with_extension("log")))
+                    .unwrap_or_default(),
+            };
+            let output = if log.is_empty() {
+                state.build_output.as_str()
+            } else {
+                log.as_str()
+            };
+            needs_rerun(&state.build_command_line, output)
                 || (state.build_reruns == 0
-                    && (undefined_refs_on_first_pass(
-                        &state.build_command_line,
-                        &state.build_output,
-                    ) || undefined_refs_on_first_pass(&state.build_command_line, &log)))
+                    && undefined_refs_on_first_pass(&state.build_command_line, output))
         })
         .filter(|wanted| *wanted)
         .map(|_| state.build_reruns + 1)
+}
+
+/// Aggiunge la cartella del documento alle ricerche di BibTeX/Biber: con
+/// una `output_directory` (o il ramdisk) i `.bib` restano nella cartella
+/// sorgente mentre `.aux`/`.bcf` stanno nella cartella di output.
+pub(crate) fn environment_with_bibliography_paths(
+    env: &[(String, String)],
+    source_dir: &Path,
+) -> Vec<(String, String)> {
+    let separator = if cfg!(windows) { ';' } else { ':' };
+    let mut result = env.to_vec();
+    for key in ["BIBINPUTS", "BSTINPUTS"] {
+        let existing = result
+            .iter()
+            .rev()
+            .find(|(name, _)| name == key)
+            .map(|(_, value)| value.clone())
+            .or_else(|| std::env::var(key).ok())
+            .unwrap_or_default();
+        result.retain(|(name, _)| name != key);
+        let mut value = source_dir.display().to_string();
+        value.push(separator);
+        if !existing.is_empty() {
+            value.push_str(&existing);
+            if !existing.ends_with(separator) {
+                value.push(separator);
+            }
+        }
+        result.push((key.to_string(), value));
+    }
+    result
 }
 
 pub(crate) fn start_build_mode(state: &mut State, mode: BuildMode) -> Task<Msg> {
@@ -439,6 +494,7 @@ pub(crate) fn start_build_mode(state: &mut State, mode: BuildMode) -> Task<Msg> 
             format!("$ {}\n", plan.display())
         };
         state.build_command_line = plan.display();
+        state.build_log_path = None;
         state.build_output_lines = state.build_output.matches('\n').count();
         state.build_log_follow = true;
         return Task::batch([
@@ -497,6 +553,8 @@ pub(crate) fn start_build_mode(state: &mut State, mode: BuildMode) -> Task<Msg> 
             .collect::<Vec<_>>()
             .join(" && ")
     };
+    state.build_log_path = matches!(extension.as_str(), "tex" | "ltx" | "latex")
+        .then(|| prepared.base.with_extension("log"));
     let mut header = if prepared.pipeline.is_empty() {
         format!(
             "$ {}  [{}: {}]\n",
@@ -546,7 +604,10 @@ pub(crate) fn start_build_mode(state: &mut State, mode: BuildMode) -> Task<Msg> 
                 aux_tools,
                 ..
             } = prepared;
-            let run_in = |launch: LaunchCommand, cwd: &Path| -> Result<ProcessOutput, String> {
+            let run_in = |launch: LaunchCommand,
+                          cwd: &Path,
+                          env: &[(String, String)]|
+             -> Result<ProcessOutput, String> {
                 let program = launch.program.clone();
                 process::run_streaming_with_env(
                     &launch.program,
@@ -554,20 +615,23 @@ pub(crate) fn start_build_mode(state: &mut State, mode: BuildMode) -> Task<Msg> 
                     Some(cwd),
                     timeout,
                     &cancel,
-                    &env,
+                    env,
                     &mut |line: &str| {
                         let _ = sender.unbounded_send(BuildEvent::Partial(line.to_string()));
                     },
                 )
                 .map_err(|error| format!("{program}: {error}"))
             };
-            let run_one = |launch: LaunchCommand| run_in(launch, &work_dir);
+            let run_one = |launch: LaunchCommand| run_in(launch, &work_dir, &env);
             // Gli ausiliari lavorano dove stanno i loro file (anche nella
             // cartella di output), e li ricevono per nome.
             let aux_dir = base
                 .parent()
                 .filter(|parent| !parent.as_os_str().is_empty())
                 .map_or_else(|| dir.clone(), Path::to_path_buf);
+            // BibTeX/Biber cercano i database `.bib` e i `.bst` nella
+            // cartella sorgente, non in quella di output/ramdisk.
+            let aux_env = environment_with_bibliography_paths(&env, &dir);
             let mut output = ProcessOutput {
                 program: plan.program.clone(),
                 args: plan.args.clone(),
@@ -632,7 +696,12 @@ pub(crate) fn start_build_mode(state: &mut State, mode: BuildMode) -> Task<Msg> 
                 };
                 // Un tool assente non deve interrompere la build: la seconda
                 // passata del motore riporta comunque lo stato reale.
-                if let Ok(tool_output) = run_in(tool, &aux_dir) {
+                let tool_env = if matches!(*kind, "bibtex" | "biber") {
+                    &aux_env
+                } else {
+                    &env
+                };
+                if let Ok(tool_output) = run_in(tool, &aux_dir, tool_env) {
                     append_output(&mut output, tool_output);
                 }
             }

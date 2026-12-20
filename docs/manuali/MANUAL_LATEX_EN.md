@@ -307,6 +307,14 @@ Configure an explicit pipeline in the profile when a project needs several
 named indexes or a custom processor order. The LaTeX menu can insert `\makeindex`, `\makeglossaries`
 and `\makenomenclature`.
 
+When **Compile** (`F6`) runs the engine directly with the automatic auxiliary
+tools enabled, OxiPad also runs BibTeX or Biber after the first pass when a
+`.bcf` file or `\bibdata` in the `.aux` requests it, then repeats the engine.
+The bibliography tools look for `.bib`/`.bst` files in the document folder even
+when the profile uses a separate output directory or the RAM disk. Automatic
+re-runs do not repeat the bibliography step and do not loop when biblatex asks
+to re-run BibTeX/Biber. **Build** (`F7`) still uses `latexmk`.
+
 ### Build output and errors
 
 Build output is parsed into navigable diagnostics. Click an error or warning to

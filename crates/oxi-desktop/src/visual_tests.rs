@@ -1302,6 +1302,52 @@ fn latex_reruns_only_when_asked_and_needed() {
         "pdflatex doc.tex",
         "all good"
     ));
+    // biblatex chiede BibTeX/Biber, non un altro passaggio del motore: non
+    // deve innescare riesecuzioni inutili.
+    let biblatex_bibtex = "LaTeX Warning: There were undefined references.\n\
+Package biblatex Warning: Please (re)run BibTeX on the file(s):\n\
+(biblatex)                \"doc\"\n\
+(biblatex)                and rerun LaTeX afterwards.";
+    assert!(!needs_rerun("xelatex doc.tex", biblatex_bibtex));
+    assert!(!undefined_refs_on_first_pass(
+        "xelatex doc.tex",
+        biblatex_bibtex
+    ));
+    let biblatex_biber = "Package biblatex Warning: Please (re)run Biber on the file(s):\n\
+(biblatex)                and rerun LaTeX afterwards.";
+    assert!(!needs_rerun("pdflatex doc.tex", biblatex_biber));
+}
+
+#[test]
+fn bibliography_tools_search_the_document_directory() {
+    let env = vec![
+        ("BIBINPUTS".to_string(), "/extra".to_string()),
+        ("KEEP".to_string(), "1".to_string()),
+    ];
+    let result = environment_with_bibliography_paths(&env, Path::new("/docs"));
+    let separator = if cfg!(windows) { ';' } else { ':' };
+    let value = |key: &str| {
+        result
+            .iter()
+            .find(|(name, _)| name == key)
+            .map(|(_, value)| value.as_str())
+            .unwrap()
+    };
+    assert_eq!(
+        value("BIBINPUTS"),
+        format!("/docs{separator}/extra{separator}")
+    );
+    let bst = value("BSTINPUTS");
+    assert!(bst.starts_with(&format!("/docs{separator}")), "{bst}");
+    assert!(bst.ends_with(separator), "{bst}");
+    assert_eq!(value("KEEP"), "1");
+    assert_eq!(
+        result
+            .iter()
+            .filter(|(name, _)| name == "BIBINPUTS")
+            .count(),
+        1
+    );
 }
 
 /// Editor a colonne col dialogo dell'upstream, anteprima compresa.

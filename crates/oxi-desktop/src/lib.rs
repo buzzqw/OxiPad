@@ -2162,6 +2162,8 @@ struct State {
     build_profile_used: Option<BuildProfile>,
     /// Comando dell'ultima compilazione e ripetizioni automatiche fatte.
     build_command_line: String,
+    /// `.log` dell'ultimo passaggio LaTeX (nella directory di output/ramdisk).
+    build_log_path: Option<PathBuf>,
     build_reruns: u8,
     /// Impostazioni e larghezza pannello all'apertura delle Preferenze.
     settings_backup: Option<Box<(AppSettings, u16)>>,

@@ -356,6 +356,7 @@ impl State {
             build_running: false,
             build_profile_used: None,
             build_command_line: String::new(),
+            build_log_path: None,
             build_reruns: 0,
             settings_backup: None,
             mono_fonts: Vec::new(),

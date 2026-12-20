@@ -1421,8 +1421,12 @@ LaTeX → makeindex/makeglossaries/nomencl → LaTeX finale
 the bibliography: after the first pass, if the document uses `biblatex` with
 Biber (a `.bcf` file was produced) or classic BibTeX (`\bibdata` in the `.aux`),
 OxiPad runs `biber`/`bibtex` and then the engine again, so citations are
-resolved without switching to `F7`. The automatic re-runs that follow do not
-repeat the bibliography step. `F7` (Build) still relies on `latexmk`.
+resolved without switching to `F7`. The bibliography tools also search the
+document folder for `.bib`/`.bst` files when the profile writes auxiliary files
+to a separate output directory or RAM disk. The automatic re-runs that follow
+do not repeat the bibliography step, and stop instead of looping when
+`biblatex` reports that BibTeX/Biber must be re-run. `F7` (Build) still relies
+on `latexmk`.
 
 **Reference check.** *LaTeX Reference Check…* lists undefined references,
 undefined citations (a `\cite` key missing from every `.bib`/`\bibitem`),
