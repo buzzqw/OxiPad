@@ -641,24 +641,21 @@ fn attention_banner<'a>(state: &'a State, c: Chrome) -> Option<Element<'a, Msg>>
     let mut buttons = row![].spacing(4);
     if panel.pending.is_some() {
         buttons = buttons
-            .push(dynamic_button_enabled(
+            .push(tip(
                 c,
-                "Continua",
-                idle,
-                Msg::Git(Edit::ContinuePending),
+                dynamic_button_enabled(c, "Continua", idle, Msg::Git(Edit::ContinuePending)),
+                "Conclude il merge con un commit o prosegue il rebase",
             ))
-            .push(dynamic_button_enabled(
+            .push(tip(
                 c,
-                "Annulla",
-                idle,
-                Msg::Git(Edit::AbortPending),
+                dynamic_button_enabled(c, "Annulla", idle, Msg::Git(Edit::AbortPending)),
+                "Annulla il merge o il rebase in corso (chiede conferma)",
             ));
     }
-    buttons = buttons.push(dynamic_button_enabled(
+    buttons = buttons.push(tip(
         c,
-        "✨ Chiedi all'AI",
-        idle,
-        Msg::Git(Edit::AskAi),
+        dynamic_button_enabled(c, "✨ Chiedi all'AI", idle, Msg::Git(Edit::AskAi)),
+        "Apre il pannello AI con errore, stato del repository e file coinvolti già scritti; l'AI può anche eseguire comandi git (quelli che scrivono solo dopo la tua conferma)",
     ));
     Some(
         column![text(label).size(11).color(color), buttons.wrap()]
@@ -1232,8 +1229,16 @@ pub fn view(state: &State) -> Element<'_, Msg> {
         text(repo_label).size(11).color(c.text).width(Length::Fill),
         // Clic sulla branch: cambio rapido (menu delle branch).
         mouse_area(text(branch_label).size(11).color(c.info)).on_press(Msg::GitBranchMenu),
-        dynamic_button(c, "Repo…", Msg::Git(Edit::ChooseRepo)),
-        dynamic_button_enabled(c, "↻", !busy, Msg::GitRefresh),
+        tip(
+            c,
+            dynamic_button(c, "Repo…", Msg::Git(Edit::ChooseRepo)),
+            "Sceglie la cartella del repository Git da usare"
+        ),
+        tip(
+            c,
+            dynamic_button_enabled(c, "↻", !busy, Msg::GitRefresh),
+            "Rilegge lo stato del repository"
+        ),
     ]
     .spacing(4)
     .align_y(iced::Alignment::Center)
@@ -1252,11 +1257,31 @@ pub fn view(state: &State) -> Element<'_, Msg> {
         .into();
     };
     let actions = row![
-        dynamic_button_enabled(c, "↓ Pull", !busy, Msg::Git(Edit::Pull)),
-        dynamic_button_enabled(c, "✓ Commit", !busy, Msg::Git(Edit::Commit)),
-        dynamic_button_enabled(c, "↑ Push", !busy, Msg::Git(Edit::Push)),
-        dynamic_button_enabled(c, "≡ Stash", !busy, Msg::Git(Edit::Stash)),
-        dynamic_button_enabled(c, "⋯", !busy, Msg::GitActionsMenu),
+        tip(
+            c,
+            dynamic_button_enabled(c, "↓ Pull", !busy, Msg::Git(Edit::Pull)),
+            "Scarica e integra le modifiche dal remoto (git pull)"
+        ),
+        tip(
+            c,
+            dynamic_button_enabled(c, "✓ Commit", !busy, Msg::Git(Edit::Commit)),
+            "Apre il dialogo di commit con i file da includere"
+        ),
+        tip(
+            c,
+            dynamic_button_enabled(c, "↑ Push", !busy, Msg::Git(Edit::Push)),
+            "Pubblica i commit locali sul remoto (git push)"
+        ),
+        tip(
+            c,
+            dynamic_button_enabled(c, "≡ Stash", !busy, Msg::Git(Edit::Stash)),
+            "Mette da parte le modifiche locali (git stash)"
+        ),
+        tip(
+            c,
+            dynamic_button_enabled(c, "⋯", !busy, Msg::GitActionsMenu),
+            "Altre azioni Git (stash pop, annulla ultimo commit, …)"
+        ),
     ]
     .spacing(4)
     .padding(Padding::from([0.0, 6.0]))
@@ -1281,23 +1306,44 @@ pub fn view(state: &State) -> Element<'_, Msg> {
     // window IDE, con il registro operazioni comprimibile a destra.
     let mut tab_items: Vec<Element<'_, Msg>> = TABS
         .iter()
-        .map(|(tab, label)| panel_tab(label, panel.tab == *tab, Msg::Git(Edit::Tab(*tab)), c))
+        .map(|(tab, label)| {
+            let hint = match tab {
+                Tab::Status => "File modificati, in stage e non tracciati",
+                Tab::Log => "Cronologia dei commit",
+                Tab::Diff => "Differenze del file selezionato",
+                Tab::Branch => "Branche locali e remote: cambio, merge, rebase…",
+                Tab::Config => "Identità, credenziali e configurazione locale",
+            };
+            tip(
+                c,
+                panel_tab(label, panel.tab == *tab, Msg::Git(Edit::Tab(*tab)), c),
+                hint,
+            )
+        })
         .collect();
     tab_items.push(Space::new().width(Length::Fill).into());
-    tab_items.push(dynamic_button_enabled(
+    tab_items.push(tip(
         c,
-        "📋 Copia",
-        !panel.ops.is_empty(),
-        Msg::Git(Edit::CopyOps),
+        dynamic_button_enabled(
+            c,
+            "📋 Copia",
+            !panel.ops.is_empty(),
+            Msg::Git(Edit::CopyOps),
+        ),
+        "Copia negli appunti tutto il registro delle operazioni",
     ));
-    tab_items.push(dynamic_button(
+    tab_items.push(tip(
         c,
-        if panel.ops_collapsed {
-            "▸ Log"
-        } else {
-            "▾ Log"
-        },
-        Msg::Git(Edit::ToggleOps),
+        dynamic_button(
+            c,
+            if panel.ops_collapsed {
+                "▸ Log"
+            } else {
+                "▾ Log"
+            },
+            Msg::Git(Edit::ToggleOps),
+        ),
+        "Mostra o nasconde il registro delle operazioni",
     ));
     let tabs = row(tab_items)
         .spacing(2)
@@ -1362,8 +1408,16 @@ fn status_view<'a>(
             .padding(Padding::from([0.0, 6.0]))
             .width(Length::Fill),
         row![
-            dynamic_button_enabled(c, "Stage all", !busy, Msg::Git(Edit::StageAll)),
-            dynamic_button_enabled(c, "Unstage all", !busy, Msg::Git(Edit::UnstageAll)),
+            tip(
+                c,
+                dynamic_button_enabled(c, "Stage all", !busy, Msg::Git(Edit::StageAll)),
+                "Aggiunge allo stage tutti i file modificati"
+            ),
+            tip(
+                c,
+                dynamic_button_enabled(c, "Unstage all", !busy, Msg::Git(Edit::UnstageAll)),
+                "Toglie dallo stage tutti i file"
+            ),
         ]
         .spacing(4)
         .padding(Padding::from([0.0, 6.0])),
@@ -1430,11 +1484,15 @@ fn status_view<'a>(
                     ..Default::default()
                 });
             let line = row![
-                dynamic_button_enabled(
+                tip(
                     c,
-                    if staged_entry { "☑" } else { "☐" },
-                    !busy,
-                    Msg::Git(Edit::Stage(path.clone(), !staged_entry)),
+                    dynamic_button_enabled(
+                        c,
+                        if staged_entry { "☑" } else { "☐" },
+                        !busy,
+                        Msg::Git(Edit::Stage(path.clone(), !staged_entry)),
+                    ),
+                    "Aggiunge o toglie il file dallo stage",
                 ),
                 badge,
                 text(entry.path.clone())
@@ -1455,11 +1513,15 @@ fn status_view<'a>(
             .padding(Padding::from([0.0, 6.0]));
             let conflict = gitview::is_conflict(entry);
             let line = if conflict {
-                line.push(dynamic_button_enabled(
+                line.push(tip(
                     c,
-                    "Risolvi…",
-                    !busy,
-                    Msg::Git(Edit::ConflictOpen(path.clone())),
+                    dynamic_button_enabled(
+                        c,
+                        "Risolvi…",
+                        !busy,
+                        Msg::Git(Edit::ConflictOpen(path.clone())),
+                    ),
+                    "Apre il risolutore dei conflitti per questo file",
                 ))
             } else {
                 line
@@ -1562,16 +1624,24 @@ fn log_view(panel: &Panel, c: Chrome) -> Element<'_, Msg> {
 
 fn diff_view(panel: &Panel, c: Chrome) -> Element<'_, Msg> {
     let top = row![
-        dynamic_button(
+        tip(
             c,
-            if panel.diff_staged {
-                "☑ Staged"
-            } else {
-                "☐ Staged"
-            },
-            Msg::Git(Edit::DiffStaged(!panel.diff_staged)),
+            dynamic_button(
+                c,
+                if panel.diff_staged {
+                    "☑ Staged"
+                } else {
+                    "☐ Staged"
+                },
+                Msg::Git(Edit::DiffStaged(!panel.diff_staged)),
+            ),
+            "Mostra le modifiche in stage invece di quelle ancora da aggiungere",
         ),
-        dynamic_button(c, "Aggiorna diff", Msg::Git(Edit::ShowDiff(None))),
+        tip(
+            c,
+            dynamic_button(c, "Aggiorna diff", Msg::Git(Edit::ShowDiff(None))),
+            "Ricalcola le differenze"
+        ),
     ]
     .spacing(4)
     .padding(Padding::from([0.0, 6.0]));
@@ -1659,7 +1729,11 @@ fn branch_row<'a>(
     // Il pulsante ⋯ compare solo sulla riga sotto il puntatore (o sulla
     // branca corrente): meno rumore nel pannello stretto.
     let action: Element<'a, Msg> = if (hovered || info.current) && !busy {
-        dynamic_button(c, "⋯", Msg::PopupOpen(items))
+        tip(
+            c,
+            dynamic_button(c, "⋯", Msg::PopupOpen(items)),
+            "Azioni sulla branca (cambia, merge, rebase, elimina…)",
+        )
     } else {
         Space::new()
             .width(Length::Fixed(22.0))
@@ -1770,8 +1844,16 @@ fn branch_view(state: &State, c: Chrome) -> Element<'_, Msg> {
             .padding(Padding::from([0.0, 6.0]))
             .width(Length::Fill),
         row![
-            dynamic_button_enabled(c, "Nuova branca", !busy, Msg::GitNewBranchPrompt),
-            dynamic_button_enabled(c, "↻ Fetch", !busy, Msg::Git(Edit::Fetch)),
+            tip(
+                c,
+                dynamic_button_enabled(c, "Nuova branca", !busy, Msg::GitNewBranchPrompt),
+                "Crea una nuova branca a partire da quella corrente"
+            ),
+            tip(
+                c,
+                dynamic_button_enabled(c, "↻ Fetch", !busy, Msg::Git(Edit::Fetch)),
+                "Scarica i riferimenti dal remoto senza toccare i file (git fetch)"
+            ),
         ]
         .spacing(4)
         .padding(Padding::from([0.0, 6.0])),
@@ -1798,7 +1880,11 @@ fn config_view(panel: &Panel, c: Chrome) -> Element<'_, Msg> {
     column![
         small(format!("Nome: {}", dash(name)), c),
         small(format!("Email: {}", dash(email)), c),
-        dynamic_button(c, "Configura utente e token…", Msg::Git(Edit::Credentials)),
+        tip(
+            c,
+            dynamic_button(c, "Configura utente e token…", Msg::Git(Edit::Credentials)),
+            "Imposta nome, email e token di accesso al remoto"
+        ),
         dynamic_button(
             c,
             "Apri cartella repository",
@@ -1815,6 +1901,18 @@ fn config_view(panel: &Panel, c: Chrome) -> Element<'_, Msg> {
     ]
     .spacing(6)
     .padding(Padding::from([4.0, 8.0]))
+    .into()
+}
+
+/// Pulsante con tooltip esplicativo.
+fn tip<'a>(c: Chrome, element: Element<'a, Msg>, hint: &str) -> Element<'a, Msg> {
+    iced::widget::tooltip(
+        element,
+        crate::menu_view::tooltip_box(hint, c.panel_alt, c.border, c.text),
+        iced::widget::tooltip::Position::Bottom,
+    )
+    .delay(std::time::Duration::from_millis(400))
+    .gap(4)
     .into()
 }
 
@@ -1948,20 +2046,32 @@ pub fn conflict_overlay(state: &State) -> Element<'_, Msg> {
                 ]
                 .spacing(8),
                 row![
-                    dynamic_button(
+                    tip(
                         c,
-                        "Tieni mio",
-                        Msg::Git(Edit::ConflictResolve(index, gitview::Resolution::Ours))
+                        dynamic_button(
+                            c,
+                            "Tieni mio",
+                            Msg::Git(Edit::ConflictResolve(index, gitview::Resolution::Ours)),
+                        ),
+                        "Tiene la versione del tuo ramo per questo blocco",
                     ),
-                    dynamic_button(
+                    tip(
                         c,
-                        "Tieni loro",
-                        Msg::Git(Edit::ConflictResolve(index, gitview::Resolution::Theirs))
+                        dynamic_button(
+                            c,
+                            "Tieni loro",
+                            Msg::Git(Edit::ConflictResolve(index, gitview::Resolution::Theirs)),
+                        ),
+                        "Tiene la versione in arrivo per questo blocco",
                     ),
-                    dynamic_button(
+                    tip(
                         c,
-                        "Entrambi",
-                        Msg::Git(Edit::ConflictResolve(index, gitview::Resolution::Both))
+                        dynamic_button(
+                            c,
+                            "Entrambi",
+                            Msg::Git(Edit::ConflictResolve(index, gitview::Resolution::Both)),
+                        ),
+                        "Tiene entrambe le versioni, la tua prima",
                     ),
                 ]
                 .spacing(6),
@@ -2014,7 +2124,11 @@ pub fn conflict_overlay(state: &State) -> Element<'_, Msg> {
             .color(c.text_dim)
             .into()
     } else {
-        dynamic_button(c, "✨ Risolvi con AI", Msg::Git(Edit::ConflictAiResolve))
+        tip(
+            c,
+            dynamic_button(c, "✨ Risolvi con AI", Msg::Git(Edit::ConflictAiResolve)),
+            "Chiede all'AI di proporre il file già unito",
+        )
     };
     let save: Element<'_, Msg> = if dialog.hunks.is_empty() && dialog.ai_proposal.is_none() {
         settings_button(c, "Salva e segna risolto", Msg::Git(Edit::ConflictSave))
@@ -2042,19 +2156,35 @@ pub fn conflict_overlay(state: &State) -> Element<'_, Msg> {
             .color(c.text_dim),
             body,
             row![
-                dynamic_button(
+                tip(
                     c,
-                    "Tutti miei",
-                    Msg::Git(Edit::ConflictAll(gitview::Resolution::Ours))
+                    dynamic_button(
+                        c,
+                        "Tutti miei",
+                        Msg::Git(Edit::ConflictAll(gitview::Resolution::Ours)),
+                    ),
+                    "Tiene la tua versione in tutti i blocchi",
                 ),
-                dynamic_button(
+                tip(
                     c,
-                    "Tutti loro",
-                    Msg::Git(Edit::ConflictAll(gitview::Resolution::Theirs))
+                    dynamic_button(
+                        c,
+                        "Tutti loro",
+                        Msg::Git(Edit::ConflictAll(gitview::Resolution::Theirs)),
+                    ),
+                    "Tiene la versione in arrivo in tutti i blocchi",
                 ),
                 ai_row,
-                dynamic_button(c, "Chiedi nel pannello AI", Msg::Git(Edit::ConflictAi)),
-                dynamic_button(c, "Apri nell'editor", Msg::Git(Edit::ConflictEditor)),
+                tip(
+                    c,
+                    dynamic_button(c, "Chiedi nel pannello AI", Msg::Git(Edit::ConflictAi)),
+                    "Apre il pannello AI con il conflitto già scritto"
+                ),
+                tip(
+                    c,
+                    dynamic_button(c, "Apri nell'editor", Msg::Git(Edit::ConflictEditor)),
+                    "Apre il file in conflitto nell'editor per risolverlo a mano"
+                ),
             ]
             .spacing(6)
             .wrap(),
