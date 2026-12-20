@@ -1802,10 +1802,11 @@ fn git_panel_is_a_tool_window_with_tabs_above_the_body() {
         Some("feature/una-branca-lunga-per-prova".into()),
     ));
     state.git_panel.tab = git_panel::Tab::Status;
-    state
-        .git_panel
-        .ops
-        .push((Some(true), "Commit di 2 file".to_string()));
+    git_panel::log_line(&mut state, Some(true), "Commit di 2 file");
+    assert!(
+        state.git_panel.ops_view.text().contains("Commit di 2 file"),
+        "il registro selezionabile non contiene la riga"
+    );
     let size = iced::Size::new(260.0, 620.0);
     {
         let mut sim =
@@ -1826,10 +1827,6 @@ fn git_panel_is_a_tool_window_with_tabs_above_the_body() {
             let bounds = bounds(&mut sim, label);
             assert!(bounds.height >= 8.0, "«{label}» schiacciato: {bounds:?}");
         }
-        assert!(
-            bounds(&mut sim, "Commit di 2 file").y > body.y,
-            "registro operazioni non in fondo"
-        );
     }
     // Compresso: il pulsante cambia e la riga del registro sparisce.
     state.git_panel.ops_collapsed = true;

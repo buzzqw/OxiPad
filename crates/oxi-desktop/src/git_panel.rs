@@ -61,6 +61,8 @@ pub struct Panel {
     pub ops: Vec<(Option<bool>, String)>,
     /// Registro operazioni compresso (tool window compatta).
     pub ops_collapsed: bool,
+    /// Copia selezionabile del registro (sola lettura), per selezionare e copiare.
+    pub ops_view: text_editor::Content,
     /// Branca sotto il puntatore (mostra il pulsante ⋯ solo su hover).
     pub hover_branch: Option<String>,
     /// Conferma in attesa per un'azione distruttiva.
@@ -150,6 +152,8 @@ pub enum Edit {
     BranchOp(BranchOp, String),
     HoverBranch(String, bool),
     ToggleOps,
+    /// Selezione/scorrimento nel registro; le modifiche vengono ignorate.
+    OpsAction(text_editor::Action),
     ConfirmAccept,
     ConfirmCancel,
     PendingLoaded(Option<gitview::Pending>),
@@ -212,6 +216,18 @@ pub fn log_line(state: &mut State, ok: Option<bool>, line: impl Into<String>) {
     state.git_panel.ops.push((ok, line));
     let excess = state.git_panel.ops.len().saturating_sub(100);
     state.git_panel.ops.drain(..excess);
+    let text = state
+        .git_panel
+        .ops
+        .iter()
+        .map(|(_, line)| line.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    state.git_panel.ops_view = text_editor::Content::with_text(&text);
+    state
+        .git_panel
+        .ops_view
+        .perform(text_editor::Action::Move(text_editor::Motion::DocumentEnd));
 }
 
 /// Dati della scheda corrente (log, branch, config) dopo un aggiornamento.
@@ -380,6 +396,26 @@ fn ai_context(state: &State) -> Option<String> {
         Some(gitview::Pending::Rebase) => out.push_str("\nC'è un rebase in corso, non concluso.\n"),
         None => {}
     }
+    let overview = gitview::ai_overview(&root);
+    if !overview.is_empty() {
+        out.push('\n');
+        out.push_str(&overview);
+    }
+    let recent: Vec<&str> = state
+        .git_panel
+        .ops
+        .iter()
+        .rev()
+        .take(8)
+        .map(|(_, line)| line.as_str())
+        .collect();
+    if !recent.is_empty() {
+        out.push_str("\nRegistro operazioni Git (dalla più recente):\n");
+        for line in recent {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
     out.push_str("\nStato (git status):\n");
     for entry in entries.iter().take(40) {
         out.push_str(&format!(
@@ -410,12 +446,68 @@ fn ai_context(state: &State) -> Option<String> {
             out.push_str(&block);
         }
     }
+    out.push_str(&related_files_context(state, &root, &entries));
     out.push_str(
         "\nSpiegami in breve la causa e dammi i passi (comandi git esatti) per risolvere \
          senza perdere lavoro. Se ci sono conflitti, per ogni blocco scrivi la versione \
          unita corretta in un blocco di codice.",
     );
     Some(out)
+}
+
+/// File rilevanti per l'errore: quelli citati nel messaggio, il file selezionato
+/// nel pannello e quello aperto nell'editor, con diff e contenuto (limitati).
+fn related_files_context(state: &State, root: &Path, entries: &[gitview::RepoEntry]) -> String {
+    let error = state
+        .git_panel
+        .last_error
+        .as_ref()
+        .map(|(what, error)| format!("{what}\n{error}"))
+        .unwrap_or_default();
+    let mut paths: Vec<String> = Vec::new();
+    let mut add = |path: String| {
+        if !path.is_empty() && !paths.contains(&path) {
+            paths.push(path);
+        }
+    };
+    if let Some(selected) = &state.git_panel.selected {
+        add(selected.clone());
+    }
+    if let Some(active) = active_path(state)
+        && let Ok(relative) = active.strip_prefix(root)
+    {
+        add(relative.to_string_lossy().replace('\\', "/"));
+    }
+    for entry in entries {
+        if error.contains(entry.path.as_str()) {
+            add(entry.path.clone());
+        }
+    }
+    let mut out = String::new();
+    let mut budget = 12_000usize;
+    for path in paths.iter().take(5) {
+        let tracked = entries.iter().any(|e| &e.path == path);
+        let mut block = format!("\nFile coinvolto: {path}\n");
+        if tracked
+            && let Ok(diff) = gitview::diff(root, Some(path), false)
+            && !diff.trim().is_empty()
+        {
+            let diff: String = diff.chars().take(3000).collect();
+            block.push_str(&format!("Diff non in stage:\n```diff\n{diff}\n```\n"));
+        }
+        if let Ok(text) = std::fs::read_to_string(root.join(path)) {
+            let text: String = text.chars().take(4000).collect();
+            block.push_str(&format!("Contenuto:\n```\n{text}\n```\n"));
+        } else {
+            block.push_str("(file non testuale o non leggibile: contenuto omesso)\n");
+        }
+        if block.len() > budget {
+            break;
+        }
+        budget -= block.len();
+        out.push_str(&block);
+    }
+    out
 }
 
 /// «Chiedi all'AI»: apre il pannello AI con errore e contesto già scritti.
@@ -833,6 +925,11 @@ pub fn update(state: &mut State, edit: Edit) -> Task<Msg> {
                 state.git_panel.hover_branch = None;
             }
         }
+        Edit::OpsAction(action) => {
+            if !action.is_edit() {
+                state.git_panel.ops_view.perform(action);
+            }
+        }
         Edit::ToggleOps => state.git_panel.ops_collapsed = !state.git_panel.ops_collapsed,
         Edit::ConfirmCancel => {
             state.git_panel.confirm = None;
@@ -1200,22 +1297,12 @@ pub fn view(state: &State) -> Element<'_, Msg> {
     if !panel.ops_collapsed {
         root = root.push(
             container(
-                scrollable(
-                    column(panel.ops.iter().rev().take(20).map(|(ok, line)| {
-                        let color = match ok {
-                            Some(true) => c.success,
-                            Some(false) => c.danger,
-                            None => c.text_dim,
-                        };
-                        text(line.clone())
-                            .size(10)
-                            .font(Font::MONOSPACE)
-                            .color(color)
-                            .into()
-                    }))
-                    .spacing(1),
-                )
-                .height(Length::Fixed(80.0)),
+                text_editor(&panel.ops_view)
+                    .on_action(|action| Msg::Git(Edit::OpsAction(action)))
+                    .size(10)
+                    .font(Font::MONOSPACE)
+                    .padding(Padding::from([2.0, 4.0]))
+                    .height(Length::Fixed(90.0)),
             )
             .padding(Padding::from([2.0, 6.0]))
             .width(Length::Fill),

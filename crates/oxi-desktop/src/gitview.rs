@@ -925,6 +925,37 @@ pub fn show(root: &Path, hash: &str) -> Result<String, String> {
     git_ok(root, &["show", "--stat", "--format=fuller", hash])
 }
 
+/// Contesto del repository per l'AI: traccia/upstream, remoti e ultimi commit.
+pub fn ai_overview(root: &Path) -> String {
+    let mut out = String::new();
+    if let Ok(text) = git_ok(
+        root,
+        &["status", "--short", "--branch", "--untracked-files=no"],
+    ) && let Some(line) = text.lines().next()
+    {
+        out.push_str(&format!("Branca/upstream: {line}\n"));
+    }
+    if let Ok(text) = git_ok(root, &["remote", "-v"])
+        && !text.trim().is_empty()
+    {
+        out.push_str(&format!("Remoti:\n{}\n", text.trim_end()));
+    }
+    if let Ok(text) = git_ok(root, &["log", "-8", "--format=%h %s (%an, %ar)"])
+        && !text.trim().is_empty()
+    {
+        out.push_str(&format!("Ultimi commit:\n{}\n", text.trim_end()));
+    }
+    if let Ok(text) = git_ok(root, &["log", "@{upstream}..HEAD", "--format=%h %s"])
+        && !text.trim().is_empty()
+    {
+        out.push_str(&format!(
+            "Commit locali non ancora pubblicati:\n{}\n",
+            text.trim_end()
+        ));
+    }
+    out
+}
+
 /// Diff di un file o del repository, del worktree o dello stage.
 pub fn diff(root: &Path, path: Option<&str>, staged: bool) -> Result<String, String> {
     let mut args = vec!["diff"];
