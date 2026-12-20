@@ -624,6 +624,13 @@ fn set_input(ai: &mut Ai, value: &str) {
         .perform(text_editor::Action::Move(text_editor::Motion::DocumentEnd));
 }
 
+/// Apre il pannello AI con `text` già nella casella (da inviare a mano).
+pub fn prefill(state: &mut State, text: &str) -> Task<Msg> {
+    let open = open(state);
+    set_input(&mut state.ai, text);
+    open
+}
+
 /// Voci del menu contestuale e pulsanti: contesto nella casella o invio.
 /// Contesto «Chiedi sul file»: nome, linguaggio e contenuto del file attivo.
 fn file_context(state: &State) -> Option<String> {

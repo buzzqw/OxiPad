@@ -542,11 +542,11 @@ impl AppSettings {
     }
 
     pub fn latex_auxiliary_auto(&self) -> bool {
-        self.build_flag("build/latex_auxiliary_auto", false)
+        self.build_flag("build/latex_auxiliary_auto", true)
     }
 
     pub fn toggle_latex_auxiliary_auto(&mut self) -> bool {
-        self.toggle_build_flag("build/latex_auxiliary_auto", false)
+        self.toggle_build_flag("build/latex_auxiliary_auto", true)
     }
 
     pub fn latex_auto_clean_retry(&self) -> bool {

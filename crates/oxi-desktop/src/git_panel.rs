@@ -46,11 +46,31 @@ pub struct Panel {
     pub diff_staged: bool,
     /// (ambito, testo) dell'ultimo diff.
     pub diff: Option<(String, String)>,
-    pub branches: Vec<String>,
+    pub branches: Vec<gitview::BranchInfo>,
+    /// Filtro di ricerca sull'elenco delle branche.
+    pub branch_filter: String,
+    /// Branca su cui agisce il prompt aperto (rinomina / nuova da…).
+    pub branch_target: String,
+    /// Merge o rebase lasciato a metà.
+    pub pending: Option<gitview::Pending>,
+    /// Ultima operazione fallita: (operazione, errore), per «Chiedi all'AI».
+    pub last_error: Option<(String, String)>,
     pub identity: (String, String),
     pub local_config: String,
     /// Registro operazioni: (esito, riga); `None` = in corso.
     pub ops: Vec<(Option<bool>, String)>,
+}
+
+/// Risolutore di conflitti di un file: testo corrente e blocchi ancora aperti.
+pub struct ConflictDialog {
+    pub path: String,
+    pub text: String,
+    pub hunks: Vec<gitview::ConflictHunk>,
+    /// Richiesta all'AI in corso.
+    pub ai_busy: bool,
+    pub ai_status: String,
+    /// File già unito proposto dall'AI, da accettare o scartare.
+    pub ai_proposal: Option<String>,
 }
 
 /// Dialogo di commit: messaggio e file da includere.
@@ -69,6 +89,19 @@ pub struct Credentials {
     pub github: String,
     pub gitlab: String,
     pub reveal: bool,
+}
+
+/// Azioni sulla singola branca (menu contestuale della vista Branch).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BranchOp {
+    Checkout,
+    CheckoutRemote,
+    NewFrom,
+    Merge,
+    Rebase,
+    Rename,
+    Delete,
+    ForceDelete,
 }
 
 #[derive(Debug, Clone)]
@@ -92,7 +125,25 @@ pub enum Edit {
     ShowDiff(Option<String>),
     DiffStaged(bool),
     DiffLoaded(String, Result<String, String>),
-    BranchesLoaded(Vec<String>),
+    BranchesLoaded(Vec<gitview::BranchInfo>),
+    BranchFilter(String),
+    BranchOp(BranchOp, String),
+    PendingLoaded(Option<gitview::Pending>),
+    AbortPending,
+    ContinuePending,
+    AskAi,
+    Fetch,
+    ConflictOpen(String),
+    ConflictResolve(usize, gitview::Resolution),
+    ConflictAll(gitview::Resolution),
+    ConflictSave,
+    ConflictAi,
+    ConflictAiResolve,
+    ConflictAiDone(Result<String, String>),
+    ConflictAiAccept,
+    ConflictAiDiscard,
+    ConflictEditor,
+    ConflictClose,
     ConfigLoaded(String, String, String),
     Commit,
     CommitOpen(Vec<String>),
@@ -144,11 +195,17 @@ pub fn refresh_tab(state: &State) -> Task<Msg> {
     let Some(root) = root(state) else {
         return Task::none();
     };
-    match state.git_panel.tab {
+    // Merge/rebase a metà: il banner è visibile in ogni scheda.
+    let pending_root = root.clone();
+    let pending = Task::perform(
+        async move { gitview::pending_operation(&pending_root) },
+        |pending| Msg::Git(Edit::PendingLoaded(pending)),
+    );
+    let tab = match state.git_panel.tab {
         Tab::Log => Task::perform(async move { gitview::log(&root, 60) }, |result| {
             Msg::Git(Edit::LogLoaded(result))
         }),
-        Tab::Branch => Task::perform(async move { gitview::local_branches(&root) }, |list| {
+        Tab::Branch => Task::perform(async move { gitview::branches_detailed(&root) }, |list| {
             Msg::Git(Edit::BranchesLoaded(list))
         }),
         Tab::Config => Task::perform(
@@ -166,7 +223,8 @@ pub fn refresh_tab(state: &State) -> Task<Msg> {
             diff_task(root, path, state.git_panel.diff_staged)
         }
         Tab::Status => Task::none(),
-    }
+    };
+    Task::batch([tab, pending])
 }
 
 fn diff_task(root: PathBuf, path: Option<String>, staged: bool) -> Task<Msg> {
@@ -196,6 +254,266 @@ fn run(
     Task::perform(async move { operation(&root) }, move |result| {
         Msg::Git(Edit::Done(what.clone(), result))
     })
+}
+
+/// Azione su una branca: quelle che servono un nome chiedono un prompt.
+fn branch_op(state: &mut State, op: BranchOp, name: String) -> Task<Msg> {
+    state.popup_menu = None;
+    match op {
+        BranchOp::Checkout => run(state, &format!("Checkout {name}"), move |root| {
+            gitview::checkout_branch(root, &name).map(|()| String::new())
+        }),
+        BranchOp::CheckoutRemote => run(state, &format!("Checkout {name}"), move |root| {
+            gitview::checkout_remote(root, &name)
+        }),
+        BranchOp::Merge => run(
+            state,
+            &format!("Merge {name} nella branca corrente"),
+            move |root| gitview::merge_branch(root, &name),
+        ),
+        BranchOp::Rebase => run(state, &format!("Rebase su {name}"), move |root| {
+            gitview::rebase_onto(root, &name)
+        }),
+        BranchOp::Delete => run(state, &format!("Elimina {name}"), move |root| {
+            gitview::delete_branch(root, &name, false)
+        }),
+        BranchOp::ForceDelete => run(state, &format!("Elimina {name} (forzato)"), move |root| {
+            gitview::delete_branch(root, &name, true)
+        }),
+        BranchOp::Rename | BranchOp::NewFrom => {
+            let rename = op == BranchOp::Rename;
+            state.git_panel.branch_target = name.clone();
+            state.prompt = Some(Prompt {
+                title: if rename {
+                    format!("Rinomina la branca {name}")
+                } else {
+                    format!("Nuova branca da {name}")
+                },
+                hint: "Nome della branca".to_string(),
+                value: if rename { name } else { String::new() },
+                kind: if rename {
+                    PromptKind::GitRenameBranch
+                } else {
+                    PromptKind::GitNewBranchFrom
+                },
+            });
+            state.set_editor_keyboard(false);
+            operation::focus(PROMPT_INPUT)
+        }
+    }
+}
+
+/// Conferma dei prompt «Rinomina» e «Nuova branca da…».
+pub fn finish_branch_prompt(state: &mut State, rename: bool, value: String) -> Task<Msg> {
+    let target = std::mem::take(&mut state.git_panel.branch_target);
+    let value = value.trim().to_string();
+    if rename {
+        run(
+            state,
+            &format!("Rinomina {target} in {value}"),
+            move |root| gitview::rename_branch(root, &target, &value),
+        )
+    } else {
+        run(
+            state,
+            &format!("Nuova branca {value} da {target}"),
+            move |root| gitview::new_branch_from(root, &value, &target),
+        )
+    }
+}
+
+/// Testo per l'AI: errore, stato del repository e blocchi in conflitto.
+fn ai_context(state: &State) -> Option<String> {
+    let (root, entries, branch) = state.git_tab_snapshot.clone()?;
+    let mut out = format!(
+        "Sto usando Git nel repository «{}» (branca {}).\n",
+        root.file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
+        branch.unwrap_or_else(|| "?".to_string())
+    );
+    match &state.git_panel.last_error {
+        Some((what, error)) => {
+            out.push_str(&format!(
+                "L'operazione «{what}» è fallita con questo errore:\n{error}\n"
+            ));
+        }
+        None => out.push_str("Ho un problema con lo stato del repository.\n"),
+    }
+    match state.git_panel.pending {
+        Some(gitview::Pending::Merge) => out.push_str("\nC'è un merge in corso, non concluso.\n"),
+        Some(gitview::Pending::Rebase) => out.push_str("\nC'è un rebase in corso, non concluso.\n"),
+        None => {}
+    }
+    out.push_str("\nStato (git status):\n");
+    for entry in entries.iter().take(40) {
+        out.push_str(&format!(
+            "{}{} {}\n",
+            entry.staged, entry.unstaged, entry.path
+        ));
+    }
+    let mut budget = 5000usize;
+    for entry in entries.iter().filter(|e| gitview::is_conflict(e)).take(4) {
+        let Ok(text) = std::fs::read_to_string(root.join(&entry.path)) else {
+            continue;
+        };
+        for hunk in gitview::parse_conflicts(&text).iter().take(6) {
+            let block = format!(
+                "\nConflitto in {} (righe {}–{}):\n<<<<<<< {}\n{}=======\n{}>>>>>>> {}\n",
+                entry.path,
+                hunk.start + 1,
+                hunk.end + 1,
+                hunk.ours_label,
+                hunk.ours.concat(),
+                hunk.theirs.concat(),
+                hunk.theirs_label
+            );
+            if block.len() > budget {
+                break;
+            }
+            budget -= block.len();
+            out.push_str(&block);
+        }
+    }
+    out.push_str(
+        "\nSpiegami in breve la causa e dammi i passi (comandi git esatti) per risolvere \
+         senza perdere lavoro. Se ci sono conflitti, per ogni blocco scrivi la versione \
+         unita corretta in un blocco di codice.",
+    );
+    Some(out)
+}
+
+/// «Chiedi all'AI»: apre il pannello AI con errore e contesto già scritti.
+fn ask_ai(state: &mut State) -> Task<Msg> {
+    match ai_context(state) {
+        Some(text) => crate::ai_panel::prefill(state, &text),
+        None => {
+            state.status = "Nessun repository Git per questa cartella".to_string();
+            Task::none()
+        }
+    }
+}
+
+/// Risposta dell'AI → file unito, o errore se non è utilizzabile.
+fn clean_ai_resolution(reply: &str, original: &str) -> Result<String, String> {
+    let code = crate::ai_panel::extract_code_block(reply);
+    let mut code = if code.trim().is_empty() {
+        reply.to_string()
+    } else {
+        code
+    };
+    if code.trim().is_empty() {
+        return Err("risposta vuota".to_string());
+    }
+    if !gitview::parse_conflicts(&code).is_empty()
+        || code
+            .lines()
+            .any(|line| line.starts_with("<<<<<<<") || line.starts_with(">>>>>>>"))
+    {
+        return Err("la proposta contiene ancora marcatori di conflitto: scartata".to_string());
+    }
+    if original.ends_with('\n') && !code.ends_with('\n') {
+        code.push('\n');
+    }
+    Ok(code)
+}
+
+/// «Risolvi con AI»: manda il file in conflitto al modello e riceve il file unito.
+fn conflict_ai_resolve(state: &mut State) -> Task<Msg> {
+    let Some(dialog) = &mut state.git_conflict else {
+        return Task::none();
+    };
+    if dialog.ai_busy {
+        return Task::none();
+    }
+    if dialog.text.chars().count() > 60_000 {
+        dialog.ai_status = "File troppo grande per l'AI (oltre 60000 caratteri).".into();
+        return Task::none();
+    }
+    let prompt = format!(
+        "File: {}\n\n```\n{}\n```",
+        dialog.path,
+        dialog.text.trim_end_matches('\n')
+    );
+    let system = "You resolve git merge conflicts. You receive one file that contains conflict \
+        markers (<<<<<<<, =======, >>>>>>>). Return the complete merged file with every conflict \
+        resolved, keeping the intent of both sides when they are compatible. Never leave conflict \
+        markers. Reply with ONLY the full file content inside a single fenced code block, with no \
+        commentary.";
+    let request = match crate::ai_panel::one_shot(state, system, &prompt) {
+        Ok(request) => request,
+        Err(error) => {
+            if let Some(dialog) = &mut state.git_conflict {
+                dialog.ai_status = error;
+            }
+            return Task::none();
+        }
+    };
+    if let Some(dialog) = &mut state.git_conflict {
+        dialog.ai_busy = true;
+        dialog.ai_proposal = None;
+        dialog.ai_status = "⟳ L'AI sta risolvendo il conflitto…".into();
+    }
+    let (sender, receiver) = futures::channel::oneshot::channel();
+    std::thread::spawn(move || {
+        let reply = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+        let sink = reply.clone();
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let result = crate::ai_panel::stream(&request, &cancel, move |event| {
+            if let crate::ai_panel::Stream::Text(chunk) = event {
+                sink.lock().expect("testo").push_str(&chunk);
+            }
+        })
+        .map(|()| reply.lock().expect("testo").clone());
+        let _ = sender.send(result);
+    });
+    Task::perform(receiver, |result| {
+        Msg::Git(Edit::ConflictAiDone(
+            result.unwrap_or_else(|_| Err("interrotto".to_string())),
+        ))
+    })
+}
+
+/// Banner di merge/rebase a metà o di ultimo errore, con le azioni utili.
+fn attention_banner<'a>(state: &'a State, c: Chrome) -> Option<Element<'a, Msg>> {
+    let panel = &state.git_panel;
+    let conflicts = state
+        .git_tab_snapshot
+        .as_ref()
+        .map_or(0, |(_, entries, _)| {
+            entries.iter().filter(|e| gitview::is_conflict(e)).count()
+        });
+    let (label, color) = match panel.pending {
+        Some(gitview::Pending::Merge) => (
+            format!("⚠ Merge in corso — {conflicts} file in conflitto"),
+            Color::from_rgb8(0xe0, 0x9a, 0x3a),
+        ),
+        Some(gitview::Pending::Rebase) => (
+            format!("⚠ Rebase in corso — {conflicts} file in conflitto"),
+            Color::from_rgb8(0xe0, 0x9a, 0x3a),
+        ),
+        None if panel.last_error.is_some() => (
+            "✕ Ultima operazione Git fallita".to_string(),
+            Color::from_rgb8(0xe0, 0x6c, 0x75),
+        ),
+        None => return None,
+    };
+    let mut buttons = row![].spacing(4);
+    if panel.pending.is_some() {
+        buttons = buttons
+            .push(dynamic_button(
+                c,
+                "Continua",
+                Msg::Git(Edit::ContinuePending),
+            ))
+            .push(dynamic_button(c, "Annulla", Msg::Git(Edit::AbortPending)));
+    }
+    buttons = buttons.push(dynamic_button(c, "✨ Chiedi all'AI", Msg::Git(Edit::AskAi)));
+    Some(
+        column![text(label).size(11).color(color), buttons.wrap()]
+            .spacing(4)
+            .padding(Padding::from([4.0, 8.0]))
+            .into(),
+    )
 }
 
 pub fn update(state: &mut State, edit: Edit) -> Task<Msg> {
@@ -273,6 +591,7 @@ pub fn update(state: &mut State, edit: Edit) -> Task<Msg> {
         Edit::Done(what, result) => {
             match result {
                 Ok(output) => {
+                    state.git_panel.last_error = None;
                     let detail = output.trim();
                     if detail.is_empty() {
                         log_line(state, Some(true), what);
@@ -280,7 +599,10 @@ pub fn update(state: &mut State, edit: Edit) -> Task<Msg> {
                         log_line(state, Some(true), format!("{what}\n{detail}"));
                     }
                 }
-                Err(error) => log_line(state, Some(false), format!("{what}: {error}")),
+                Err(error) => {
+                    state.git_panel.last_error = Some((what.clone(), error.clone()));
+                    log_line(state, Some(false), format!("{what}: {error}"));
+                }
             }
             return Task::batch([update_main(state, Msg::GitRefresh), refresh_tab(state)]);
         }
@@ -331,6 +653,129 @@ pub fn update(state: &mut State, edit: Edit) -> Task<Msg> {
             Err(error) => log_line(state, Some(false), format!("Diff: {error}")),
         },
         Edit::BranchesLoaded(list) => state.git_panel.branches = list,
+        Edit::ConflictOpen(path) => {
+            let Some(root) = root(state) else {
+                return Task::none();
+            };
+            let text = std::fs::read_to_string(root.join(&path)).unwrap_or_default();
+            let hunks = gitview::parse_conflicts(&text);
+            if hunks.is_empty() {
+                log_line(
+                    state,
+                    Some(false),
+                    format!(
+                        "{path}: nessun marcatore di conflitto nel file (conflitto di \
+                         cancellazione o già risolto): usa Stage o «Annulla modifiche»"
+                    ),
+                );
+                return Task::none();
+            }
+            state.git_conflict = Some(ConflictDialog {
+                path,
+                text,
+                hunks,
+                ai_busy: false,
+                ai_status: String::new(),
+                ai_proposal: None,
+            });
+            state.set_editor_keyboard(false);
+        }
+        Edit::ConflictResolve(index, choice) => {
+            if let Some(dialog) = &mut state.git_conflict
+                && let Some(hunk) = dialog.hunks.get(index)
+            {
+                dialog.text = gitview::resolve_hunk(&dialog.text, hunk, choice);
+                dialog.hunks = gitview::parse_conflicts(&dialog.text);
+            }
+        }
+        Edit::ConflictAll(choice) => {
+            if let Some(dialog) = &mut state.git_conflict {
+                dialog.text = gitview::resolve_all(&dialog.text, choice);
+                dialog.hunks = gitview::parse_conflicts(&dialog.text);
+            }
+        }
+        Edit::ConflictSave => {
+            let Some(dialog) = &state.git_conflict else {
+                return Task::none();
+            };
+            if !dialog.hunks.is_empty() {
+                state.status = format!("Restano {} blocchi da risolvere", dialog.hunks.len());
+                return Task::none();
+            }
+            let (path, text) = (dialog.path.clone(), dialog.text.clone());
+            let Some(root) = root(state) else {
+                return Task::none();
+            };
+            if let Err(error) = std::fs::write(root.join(&path), text) {
+                log_line(
+                    state,
+                    Some(false),
+                    format!("{path}: scrittura non riuscita: {error}"),
+                );
+                return Task::none();
+            }
+            state.git_conflict = None;
+            state.set_editor_keyboard(true);
+            return run(state, &format!("Segna risolto {path}"), move |root| {
+                gitview::stage_path(root, Path::new(&path), true).map(|()| String::new())
+            });
+        }
+        Edit::ConflictAi => {
+            state.git_conflict = None;
+            state.set_editor_keyboard(true);
+            return ask_ai(state);
+        }
+        Edit::ConflictAiResolve => return conflict_ai_resolve(state),
+        Edit::ConflictAiDone(result) => {
+            if let Some(dialog) = &mut state.git_conflict {
+                dialog.ai_busy = false;
+                match result.and_then(|reply| clean_ai_resolution(&reply, &dialog.text)) {
+                    Ok(text) => {
+                        dialog.ai_status =
+                            "Proposta pronta: controllala prima di accettare.".into();
+                        dialog.ai_proposal = Some(text);
+                    }
+                    Err(error) => dialog.ai_status = format!("AI: {error}"),
+                }
+            }
+        }
+        Edit::ConflictAiAccept => {
+            if let Some(dialog) = &mut state.git_conflict
+                && let Some(text) = dialog.ai_proposal.take()
+            {
+                dialog.hunks = gitview::parse_conflicts(&text);
+                dialog.text = text;
+                dialog.ai_status = "Proposta dell'AI applicata.".into();
+            }
+        }
+        Edit::ConflictAiDiscard => {
+            if let Some(dialog) = &mut state.git_conflict {
+                dialog.ai_proposal = None;
+                dialog.ai_status.clear();
+            }
+        }
+        Edit::ConflictEditor => {
+            let Some(dialog) = state.git_conflict.take() else {
+                return Task::none();
+            };
+            state.set_editor_keyboard(true);
+            if let Some(root) = root(state) {
+                return update_main(state, Msg::ProjectOpen(root.join(dialog.path)));
+            }
+        }
+        Edit::ConflictClose => {
+            state.git_conflict = None;
+            state.set_editor_keyboard(true);
+        }
+        Edit::BranchFilter(value) => state.git_panel.branch_filter = value,
+        Edit::PendingLoaded(pending) => state.git_panel.pending = pending,
+        Edit::AbortPending => return run(state, "Annulla merge/rebase", gitview::abort_pending),
+        Edit::ContinuePending => {
+            return run(state, "Continua merge/rebase", gitview::continue_pending);
+        }
+        Edit::BranchOp(op, name) => return branch_op(state, op, name),
+        Edit::AskAi => return ask_ai(state),
+        Edit::Fetch => return run(state, "Fetch", gitview::fetch),
         Edit::ConfigLoaded(name, email, config) => {
             state.git_panel.identity = (name, email);
             state.git_panel.local_config = config;
@@ -612,6 +1057,8 @@ pub fn view(state: &State) -> Element<'_, Msg> {
     .padding(Padding::from([0.0, 6.0]))
     .wrap()
     .vertical_spacing(4.0);
+    let banner: Element<'_, Msg> = attention_banner(state, c)
+        .unwrap_or_else(|| Space::new().height(Length::Fixed(0.0)).into());
     let body: Element<'_, Msg> = match panel.tab {
         Tab::Status => status_view(state, entries, c),
         Tab::Log => log_view(panel, c),
@@ -644,6 +1091,7 @@ pub fn view(state: &State) -> Element<'_, Msg> {
     column![
         header,
         actions,
+        banner,
         container(body).height(Length::Fill),
         tabs,
         container(ops)
@@ -716,11 +1164,27 @@ fn status_view<'a>(
                 .font(Font::MONOSPACE)
                 .color(c.text)
                 .width(Length::Fill),
-            text(label).size(10).color(c.text_dim),
+            text(if gitview::is_conflict(entry) {
+                String::new()
+            } else {
+                label
+            })
+            .size(10)
+            .color(c.text_dim),
         ]
         .spacing(4)
         .align_y(iced::Alignment::Center)
         .padding(Padding::from([0.0, 6.0]));
+        let conflict = gitview::is_conflict(entry);
+        let line = if conflict {
+            line.push(dynamic_button(
+                c,
+                "Risolvi…",
+                Msg::Git(Edit::ConflictOpen(path.clone())),
+            ))
+        } else {
+            line
+        };
         let highlight = selected == Some(entry.path.as_str());
         let row = list_row_button(
             c,
@@ -731,7 +1195,11 @@ fn status_view<'a>(
         );
         list = list.push(
             mouse_area(row)
-                .on_double_click(Msg::Git(Edit::OpenFile(path.clone())))
+                .on_double_click(if conflict {
+                    Msg::Git(Edit::ConflictOpen(path.clone()))
+                } else {
+                    Msg::Git(Edit::OpenFile(path.clone()))
+                })
                 .on_right_press(Msg::PopupOpen(vec![
                     PopupItem::Item(
                         "Aggiungi allo stage".to_string(),
@@ -847,45 +1315,183 @@ fn diff_view(panel: &Panel, c: Chrome) -> Element<'_, Msg> {
     .into()
 }
 
-fn branch_view(state: &State, c: Chrome) -> Element<'_, Msg> {
-    let current = state
-        .git_tab_snapshot
-        .as_ref()
-        .and_then(|(_, _, branch)| branch.clone())
-        .unwrap_or_default();
-    let list = column(state.git_panel.branches.iter().map(|name| {
-        let is_current = *name == current;
-        let row = iced::widget::button(
-            container(
-                text(format!("{}{name}", if is_current { "★ " } else { "  " }))
-                    .size(11)
-                    .color(if is_current {
-                        Color::from_rgb8(0x7e, 0xc8, 0xe3)
-                    } else {
-                        c.text
-                    }),
-            )
-            .padding(Padding::from([2.0, 8.0]))
-            .width(Length::Fill),
+fn branch_row<'a>(info: &gitview::BranchInfo, c: Chrome) -> Element<'a, Msg> {
+    let accent = Color::from_rgb8(0x7e, 0xc8, 0xe3);
+    let mut head = row![
+        text(if info.current { "★" } else { " " })
+            .size(11)
+            .color(accent),
+        text(info.name.clone())
+            .size(11)
+            .color(if info.current { accent } else { c.text }),
+    ]
+    .spacing(6)
+    .align_y(iced::Alignment::Center);
+    if info.ahead > 0 {
+        head = head.push(
+            text(format!("↑{}", info.ahead))
+                .size(10)
+                .color(Color::from_rgb8(0x56, 0xbd, 0x5b)),
+        );
+    }
+    if info.behind > 0 {
+        head = head.push(
+            text(format!("↓{}", info.behind))
+                .size(10)
+                .color(Color::from_rgb8(0xe0, 0x9a, 0x3a)),
+        );
+    }
+    if info.gone {
+        head = head.push(
+            text("✕ remoto assente")
+                .size(10)
+                .color(Color::from_rgb8(0xe0, 0x6c, 0x75)),
+        );
+    }
+    let mut detail = info.subject.clone();
+    if !info.date.is_empty() {
+        detail = format!("{detail} · {}", info.date);
+    }
+    if !info.upstream.is_empty() && !info.remote {
+        detail = format!("→ {} · {detail}", info.upstream);
+    }
+    let main = iced::widget::button(
+        container(
+            column![
+                head,
+                text(detail)
+                    .size(10)
+                    .color(c.text_dim)
+                    .wrapping(iced::widget::text::Wrapping::None)
+            ]
+            .spacing(1),
         )
-        .on_press(Msg::Nothing)
-        .padding(0)
+        .padding(Padding::from([3.0, 8.0]))
         .width(Length::Fill)
-        .style(list_row_style(c, is_current, Some(c.tab_active)));
-        mouse_area(row)
-            .on_double_click(Msg::GitCheckout(name.clone()))
-            .on_right_press(Msg::PopupOpen(vec![PopupItem::Item(
-                "Checkout".to_string(),
-                Msg::GitCheckout(name.clone()),
-            )]))
-            .into()
-    }));
+        .clip(true),
+    )
+    .on_press(Msg::Nothing)
+    .padding(0)
+    .width(Length::Fill)
+    .style(list_row_style(c, info.current, Some(c.tab_active)));
+    let items = branch_menu(info);
+    let default = if info.remote {
+        BranchOp::CheckoutRemote
+    } else {
+        BranchOp::Checkout
+    };
+    row![
+        mouse_area(main)
+            .on_double_click(Msg::Git(Edit::BranchOp(default, info.name.clone())))
+            .on_right_press(Msg::PopupOpen(items.clone())),
+        dynamic_button(c, "⋯", Msg::PopupOpen(items)),
+    ]
+    .spacing(2)
+    .align_y(iced::Alignment::Center)
+    .into()
+}
+
+/// Voci del menu di una branca, come nel popup «Git Branches» di IntelliJ.
+fn branch_menu(info: &gitview::BranchInfo) -> Vec<PopupItem> {
+    let op = |label: &str, op: BranchOp| {
+        PopupItem::Item(
+            label.to_string(),
+            Msg::Git(Edit::BranchOp(op, info.name.clone())),
+        )
+    };
+    let mut items = Vec::new();
+    if info.remote {
+        items.push(op(
+            "Checkout (crea branca locale)",
+            BranchOp::CheckoutRemote,
+        ));
+        items.push(op("Nuova branca da qui…", BranchOp::NewFrom));
+        items.push(PopupItem::Sep);
+        items.push(op("Unisci nella branca corrente", BranchOp::Merge));
+        items.push(op(
+            "Rebase della branca corrente su questa",
+            BranchOp::Rebase,
+        ));
+    } else if info.current {
+        items.push(op("Nuova branca da qui…", BranchOp::NewFrom));
+        items.push(op("Rinomina…", BranchOp::Rename));
+    } else {
+        items.push(op("Checkout", BranchOp::Checkout));
+        items.push(op("Nuova branca da qui…", BranchOp::NewFrom));
+        items.push(PopupItem::Sep);
+        items.push(op("Unisci nella branca corrente", BranchOp::Merge));
+        items.push(op(
+            "Rebase della branca corrente su questa",
+            BranchOp::Rebase,
+        ));
+        items.push(PopupItem::Sep);
+        items.push(op("Rinomina…", BranchOp::Rename));
+        items.push(op("Elimina", BranchOp::Delete));
+        items.push(op("Elimina (forza)", BranchOp::ForceDelete));
+    }
+    items
+}
+
+fn branch_view(state: &State, c: Chrome) -> Element<'_, Msg> {
+    let panel = &state.git_panel;
+    let needle = panel.branch_filter.trim().to_lowercase();
+    let shown = |info: &&gitview::BranchInfo| {
+        needle.is_empty() || info.name.to_lowercase().contains(&needle)
+    };
+    let local: Vec<&gitview::BranchInfo> = panel
+        .branches
+        .iter()
+        .filter(|b| !b.remote)
+        .filter(shown)
+        .collect();
+    let remote: Vec<&gitview::BranchInfo> = panel
+        .branches
+        .iter()
+        .filter(|b| b.remote)
+        .filter(shown)
+        .collect();
+    let filter = text_input("Cerca una branca…", &panel.branch_filter)
+        .on_input(|value| Msg::Git(Edit::BranchFilter(value)))
+        .padding(Padding::from([3.0, 6.0]))
+        .size(11);
+    let section = |title: String| {
+        container(text(title).size(10).color(c.text_dim)).padding(Padding::from([6.0, 8.0]))
+    };
+    let mut list = column![].spacing(1);
+    list = list.push(section(format!("LOCALI ({})", local.len())));
+    for info in &local {
+        list = list.push(branch_row(info, c));
+    }
+    list = list.push(section(format!("REMOTE ({})", remote.len())));
+    for info in &remote {
+        list = list.push(branch_row(info, c));
+    }
+    if local.is_empty() && remote.is_empty() {
+        list = list.push(
+            container(
+                text("Nessuna branca corrisponde")
+                    .size(11)
+                    .color(c.text_dim),
+            )
+            .padding(Padding::from([4.0, 8.0])),
+        );
+    }
     column![
+        container(filter)
+            .padding(Padding::from([0.0, 6.0]))
+            .width(Length::Fill),
+        row![
+            dynamic_button(c, "Nuova branca", Msg::GitNewBranchPrompt),
+            dynamic_button(c, "↻ Fetch", Msg::Git(Edit::Fetch)),
+        ]
+        .spacing(4)
+        .padding(Padding::from([0.0, 6.0])),
         scrollable(list).height(Length::Fill),
-        row![dynamic_button(c, "Nuova branch", Msg::GitNewBranchPrompt)]
-            .padding(Padding::from([0.0, 6.0])),
-        container(small("Doppio clic = checkout".to_string(), c))
-            .padding(Padding::from([0.0, 8.0])),
+        container(small(
+            "Doppio clic = checkout · ⋯ o clic destro = altre azioni".to_string(),
+            c
+        ))
+        .padding(Padding::from([0.0, 8.0])),
     ]
     .spacing(4)
     .into()
@@ -988,6 +1594,195 @@ pub fn commit_overlay(state: &State) -> Element<'_, Msg> {
     .padding(Padding::from(20))
     .style(move |_| overlay_style(c, dark));
     centered(panel, Msg::Git(Edit::CommitCancel))
+}
+
+/// Risolutore di conflitti: i blocchi «mio» / «loro» con le scelte rapide.
+pub fn conflict_overlay(state: &State) -> Element<'_, Msg> {
+    let c = chrome(state);
+    let dark = state.settings.is_dark();
+    let Some(dialog) = &state.git_conflict else {
+        return Space::new().into();
+    };
+    let ours_color = Color::from_rgb8(0x56, 0xbd, 0x5b);
+    let theirs_color = Color::from_rgb8(0x7e, 0xc8, 0xe3);
+    let code = |lines: &[String], color: Color| {
+        container(
+            text(if lines.is_empty() {
+                "(vuoto)".to_string()
+            } else {
+                lines.concat().trim_end_matches(['\n', '\r']).to_string()
+            })
+            .size(11)
+            .font(Font::MONOSPACE)
+            .color(c.text),
+        )
+        .padding(Padding::from([4.0, 6.0]))
+        .width(Length::FillPortion(1))
+        .style(move |_| container::Style {
+            background: Some(Background::Color(Color { a: 0.14, ..color })),
+            border: iced::Border {
+                color: Color { a: 0.5, ..color },
+                width: 1.0,
+                radius: 3.0.into(),
+            },
+            ..Default::default()
+        })
+    };
+    let mut hunks = column![].spacing(10);
+    for (index, hunk) in dialog.hunks.iter().enumerate() {
+        let label = |what: &str, name: &str, color: Color| {
+            text(format!("{what}: {name}")).size(10).color(color)
+        };
+        hunks = hunks.push(
+            column![
+                text(format!(
+                    "Blocco {} · righe {}–{}",
+                    index + 1,
+                    hunk.start + 1,
+                    hunk.end + 1
+                ))
+                .size(11)
+                .color(c.text_dim),
+                row![
+                    column![
+                        label("Mio", &hunk.ours_label, ours_color),
+                        code(&hunk.ours, ours_color)
+                    ]
+                    .spacing(2)
+                    .width(Length::FillPortion(1)),
+                    column![
+                        label("Loro", &hunk.theirs_label, theirs_color),
+                        code(&hunk.theirs, theirs_color)
+                    ]
+                    .spacing(2)
+                    .width(Length::FillPortion(1)),
+                ]
+                .spacing(8),
+                row![
+                    dynamic_button(
+                        c,
+                        "Tieni mio",
+                        Msg::Git(Edit::ConflictResolve(index, gitview::Resolution::Ours))
+                    ),
+                    dynamic_button(
+                        c,
+                        "Tieni loro",
+                        Msg::Git(Edit::ConflictResolve(index, gitview::Resolution::Theirs))
+                    ),
+                    dynamic_button(
+                        c,
+                        "Entrambi",
+                        Msg::Git(Edit::ConflictResolve(index, gitview::Resolution::Both))
+                    ),
+                ]
+                .spacing(6),
+            ]
+            .spacing(4),
+        );
+    }
+    // Altezza fissa: scegliendo un blocco il dialogo non deve rimpicciolirsi
+    // e spostare i pulsanti sotto il puntatore.
+    let body: Element<'_, Msg> = if let Some(proposal) = &dialog.ai_proposal {
+        column![
+            text("Proposta dell'AI (file unito):")
+                .size(12)
+                .color(c.text_dim),
+            scrollable(
+                container(
+                    text(proposal.clone())
+                        .size(11)
+                        .font(Font::MONOSPACE)
+                        .color(c.text)
+                )
+                .padding(Padding::from([4.0, 6.0]))
+                .width(Length::Fill)
+            )
+            .height(Length::Fixed(292.0)),
+        ]
+        .spacing(4)
+        .into()
+    } else if dialog.hunks.is_empty() {
+        container(
+            text("Tutti i blocchi sono risolti: salva per segnare il file come risolto.")
+                .size(12)
+                .color(c.text),
+        )
+        .height(Length::Fixed(320.0))
+        .into()
+    } else {
+        scrollable(hunks).height(Length::Fixed(320.0)).into()
+    };
+    let ai_row: Element<'_, Msg> = if dialog.ai_proposal.is_some() {
+        row![
+            dynamic_button(c, "✓ Accetta proposta", Msg::Git(Edit::ConflictAiAccept)),
+            dynamic_button(c, "Scarta", Msg::Git(Edit::ConflictAiDiscard)),
+        ]
+        .spacing(6)
+        .into()
+    } else if dialog.ai_busy {
+        text("⟳ L'AI sta risolvendo il conflitto…")
+            .size(12)
+            .color(c.text_dim)
+            .into()
+    } else {
+        dynamic_button(c, "✨ Risolvi con AI", Msg::Git(Edit::ConflictAiResolve))
+    };
+    let save: Element<'_, Msg> = if dialog.hunks.is_empty() && dialog.ai_proposal.is_none() {
+        settings_button(c, "Salva e segna risolto", Msg::Git(Edit::ConflictSave))
+    } else {
+        text("Salva e segna risolto")
+            .size(13)
+            .color(c.text_dim)
+            .into()
+    };
+    let panel = container(
+        column![
+            text(format!("Conflitti in {}", dialog.path))
+                .size(18)
+                .color(c.text),
+            text(if dialog.ai_status.is_empty() {
+                format!("{} blocchi da risolvere", dialog.hunks.len())
+            } else {
+                format!(
+                    "{} blocchi da risolvere · {}",
+                    dialog.hunks.len(),
+                    dialog.ai_status
+                )
+            })
+            .size(12)
+            .color(c.text_dim),
+            body,
+            row![
+                dynamic_button(
+                    c,
+                    "Tutti miei",
+                    Msg::Git(Edit::ConflictAll(gitview::Resolution::Ours))
+                ),
+                dynamic_button(
+                    c,
+                    "Tutti loro",
+                    Msg::Git(Edit::ConflictAll(gitview::Resolution::Theirs))
+                ),
+                ai_row,
+                dynamic_button(c, "Chiedi nel pannello AI", Msg::Git(Edit::ConflictAi)),
+                dynamic_button(c, "Apri nell'editor", Msg::Git(Edit::ConflictEditor)),
+            ]
+            .spacing(6)
+            .wrap(),
+            row![
+                Space::new().width(Length::Fill),
+                save,
+                settings_button(c, "Chiudi", Msg::Git(Edit::ConflictClose)),
+            ]
+            .spacing(8)
+            .align_y(iced::Alignment::Center),
+        ]
+        .spacing(10),
+    )
+    .width(Length::Fixed(760.0))
+    .padding(Padding::from(20))
+    .style(move |_| overlay_style(c, dark));
+    centered(panel, Msg::Git(Edit::ConflictClose))
 }
 
 /// Conferma «Annulla modifiche» (non recuperabile).
@@ -1143,5 +1938,21 @@ mod tests {
         assert_eq!(log.len(), 1);
         assert_eq!(log[0].short, "abc");
         assert_eq!(log[0].message, "Primo commit");
+    }
+
+    #[test]
+    fn ai_resolution_is_validated_before_being_proposed() {
+        let original = "a\n<<<<<<< HEAD\nx\n=======\ny\n>>>>>>> f\nz\n";
+        // Blocco di codice: si prende il contenuto e si ripristina il newline finale.
+        let ok = clean_ai_resolution("Ecco:\n```\na\nx\ny\nz\n```\n", original).unwrap();
+        assert_eq!(ok, "a\nx\ny\nz\n");
+        let no_newline = clean_ai_resolution("```text\na\nxy\nz\n```", original).unwrap();
+        assert!(no_newline.ends_with('\n'));
+        // Marcatori residui, risposta vuota: scartate.
+        assert!(
+            clean_ai_resolution("```\n<<<<<<< HEAD\nx\n=======\ny\n>>>>>>> f\n```", original)
+                .is_err()
+        );
+        assert!(clean_ai_resolution("   ", original).is_err());
     }
 }

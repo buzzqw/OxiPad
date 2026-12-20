@@ -564,6 +564,10 @@ pub(crate) fn update_menus(state: &mut State, msg: Msg) -> Task<Msg> {
                         }
                     }
                 }
+                PromptKind::GitRenameBranch | PromptKind::GitNewBranchFrom => {
+                    let rename = prompt.kind == PromptKind::GitRenameBranch;
+                    return git_panel::finish_branch_prompt(state, rename, prompt.value.clone());
+                }
                 PromptKind::GitNewBranch => {
                     let name = prompt.value.trim().to_string();
                     let Some((root, _, _)) = state.git_tab_snapshot.clone() else {

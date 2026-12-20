@@ -1597,6 +1597,8 @@ enum PromptKind {
     PasteImageName,
     /// Nuova branca Git dal menu della scheda Git.
     GitNewBranch,
+    GitRenameBranch,
+    GitNewBranchFrom,
 }
 
 impl PromptKind {
@@ -2251,6 +2253,7 @@ struct State {
     /// Pannello Git (schede, log, diff, registro operazioni) e dialoghi.
     git_panel: git_panel::Panel,
     git_commit: Option<git_panel::CommitDialog>,
+    git_conflict: Option<git_panel::ConflictDialog>,
     git_credentials: Option<git_panel::Credentials>,
     git_discard: Option<String>,
     /// Zoom del pannello laterale/inferiore a tutto campo.

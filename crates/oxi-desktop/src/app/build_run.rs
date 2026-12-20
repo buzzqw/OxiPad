@@ -51,8 +51,7 @@ pub(crate) fn undefined_refs_on_first_pass(command: &str, output: &str) -> bool 
         )
         .expect("espressione costante")
     });
-    drives_engine_directly(command, &ENGINES)
-        && output.contains("There were undefined references")
+    drives_engine_directly(command, &ENGINES) && output.contains("There were undefined references")
 }
 
 /// Numero massimo di ripetizioni automatiche.

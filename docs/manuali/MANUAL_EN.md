@@ -1075,7 +1075,11 @@ The Git panel (`Plugins → Git Panel`) updates automatically on tab change and 
 
 **Diff**: color-coded diff (green=added, red=removed, blue=hunk header) of the current file or the entire repo, with staged option.
 
-**Branch**: list of local and remote branches. Double-click to checkout. Buttons: New, Merge, Rebase, Delete. Right-click to push to remote.
+**Branch** (IntelliJ-style): a search box filters the list, which is split into **Local** and **Remote** sections. Each row shows the branch name, the tracked upstream, ahead/behind counters (`↑2 ↓1`), a `✕ remote missing` marker when the upstream has been deleted, and the last commit with its age. Double-click checks the branch out (a remote branch creates a local tracking branch). The `⋯` button or right-click opens the actions: *Checkout*, *New branch from here…*, *Merge into current branch*, *Rebase current branch onto this one*, *Rename…*, *Delete* and *Delete (force)* (local branches only; the current branch cannot be deleted). **New branch** and **Fetch** are above the list. Checkout and new branches refuse to run on a dirty working tree.
+
+**Conflicts and unfinished merges/rebases.** While a merge or rebase is unfinished, an orange banner appears in every tab with **Continue** (commits the merge or runs `rebase --continue`) and **Abort**. In the Status tab each conflicted file has a **Resolve…** button (or double-click) that opens the conflict resolver: every conflict block is shown side by side (*Mine* in green, *Theirs* in blue) with **Keep mine**, **Keep theirs** and **Both**, plus **All mine** / **All theirs**, **Open in editor** and **Ask AI**. When no block is left, **Save and mark resolved** writes the file and stages it. Conflicts without markers (e.g. delete/modify) are reported in the log: use Stage or *Discard changes*.
+
+**Ask AI.** When a Git operation fails, or a merge/rebase is pending, the banner shows **✨ Ask AI**. It opens the AI Assistant with the message already written — the error, the repository status and the conflict blocks (up to 4 files and about 5000 characters) — asking for the cause, the exact git commands to fix it and, for conflicts, the merged version of each block. Nothing is sent until you press **Send**.
 
 **Config**: current name and email, complete `git config --local`, button for the credentials dialog.
 
@@ -2812,7 +2816,7 @@ All keys of schema 1 (`crates/oxi-config/src/schema.rs`, TOML file, `schema = 1`
 | `build/trigger_on_edit` | false |
 | `build/trigger_on_file_change` | false |
 | `build/trigger_on_edit_delay_ms` | 900 |
-| `build/latex_auxiliary_auto` | false |
+| `build/latex_auxiliary_auto` | true |
 | `build/respect_magic_program` | true |
 | `build/latex_auto_clean_retry` | true |
 | `build/output_max_lines` | 10000 |

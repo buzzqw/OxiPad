@@ -39,6 +39,7 @@ pub(crate) enum Modal {
     Profiles,
     TableEditor,
     GitCommit,
+    GitConflict,
     BuildAi,
     GitCredentials,
     GitDiscard,
@@ -61,7 +62,7 @@ pub(crate) enum Modal {
 
 impl Modal {
     /// Ordine di disegno di dialoghi aperti nello stesso messaggio.
-    pub(crate) const ALL: [Modal; 49] = [
+    pub(crate) const ALL: [Modal; 50] = [
         Modal::Sort,
         Modal::Prompt,
         Modal::Crypto,
@@ -93,6 +94,7 @@ impl Modal {
         Modal::Profiles,
         Modal::TableEditor,
         Modal::GitCommit,
+        Modal::GitConflict,
         Modal::BuildAi,
         Modal::GitCredentials,
         Modal::GitDiscard,
@@ -149,6 +151,7 @@ impl State {
             Modal::Profiles => self.profiles_ui.is_some(),
             Modal::TableEditor => self.table_dialog.is_some(),
             Modal::GitCommit => self.git_commit.is_some(),
+            Modal::GitConflict => self.git_conflict.is_some(),
             Modal::BuildAi => self.build_ai.is_some(),
             Modal::GitCredentials => self.git_credentials.is_some(),
             Modal::GitDiscard => self.git_discard.is_some(),
@@ -357,6 +360,10 @@ impl State {
                 self.git_commit = None;
                 self.set_editor_keyboard(true);
             }
+            Modal::GitConflict => {
+                self.git_conflict = None;
+                self.set_editor_keyboard(true);
+            }
             Modal::BuildAi => {
                 self.build_ai = None;
                 self.set_editor_keyboard(true);
@@ -484,6 +491,7 @@ impl State {
             Modal::Profiles => profiles_overlay(self),
             Modal::TableEditor => table_editor_overlay(self),
             Modal::GitCommit => git_panel::commit_overlay(self),
+            Modal::GitConflict => git_panel::conflict_overlay(self),
             Modal::BuildAi => build_panel::ai_overlay(self),
             Modal::GitCredentials => git_panel::credentials_overlay(self),
             Modal::GitDiscard => git_panel::discard_overlay(self),

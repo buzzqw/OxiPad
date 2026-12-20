@@ -3704,7 +3704,8 @@ fn check(
         Action::ToggleKeepSynctex => ensure!(!state.settings.keep_synctex(), "toggle invariato"),
         Action::ToggleDraftMode => ensure!(state.settings.draft_mode(), "toggle spento"),
         Action::ToggleAuxiliaryAuto => {
-            ensure!(state.settings.latex_auxiliary_auto(), "toggle spento")
+            // Attivo per impostazione predefinita: il toggle lo spegne.
+            ensure!(!state.settings.latex_auxiliary_auto(), "toggle invariato")
         }
         Action::ToggleAutoCleanRetry => {
             ensure!(!state.settings.latex_auto_clean_retry(), "toggle invariato")

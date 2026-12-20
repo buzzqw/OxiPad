@@ -409,6 +409,7 @@ impl State {
             git_tab_snapshot: None,
             git_panel: git_panel::Panel::default(),
             git_commit: None,
+            git_conflict: None,
             git_credentials: None,
             git_discard: None,
             panel_zoom,

@@ -104,10 +104,20 @@ pub(crate) fn status_view(state: &State) -> Element<'_, Msg> {
     } else {
         ""
     };
-    let mut bar = row![text(message).size(12)]
-        .spacing(10)
-        .align_y(iced::alignment::Vertical::Center)
-        .padding(Padding::from([4.0, 12.0]));
+    // Il messaggio occupa lo spazio che resta e si taglia, su una riga:
+    // un testo lungo non deve schiacciare i campi a destra.
+    let mut bar = row![
+        container(
+            text(message)
+                .size(12)
+                .wrapping(iced::widget::text::Wrapping::None)
+        )
+        .width(Length::Fill)
+        .clip(true)
+    ]
+    .spacing(10)
+    .align_y(iced::alignment::Vertical::Center)
+    .padding(Padding::from([4.0, 12.0]));
     if state.settings.git_blame_inline()
         && let Some(editor) = state.active_editor()
         && let Some(info) = state
@@ -132,7 +142,6 @@ pub(crate) fn status_view(state: &State) -> Element<'_, Msg> {
             ),
         ));
     }
-    bar = bar.push(Space::new().width(Length::Fill));
     // Punto 12 / oxi-note 4.5: un file enorme aperto a pezzi spegne
     // alcune funzioni; la barra lo dice invece di lasciarle inerti.
     if state.active_editor().is_some_and(Editor::is_piecewise) {

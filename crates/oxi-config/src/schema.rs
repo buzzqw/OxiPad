@@ -233,7 +233,7 @@ pub const KEYS: &[KeySpec] = &[
     b("build/trigger_on_edit", false),
     b("build/trigger_on_file_change", false),
     i("build/trigger_on_edit_delay_ms", 900),
-    b("build/latex_auxiliary_auto", false),
+    b("build/latex_auxiliary_auto", true),
     b("build/respect_magic_program", true),
     b("build/latex_auto_clean_retry", true),
     i("build/output_max_lines", 10000),

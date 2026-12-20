@@ -520,6 +520,364 @@ pub fn create_branch(root: &Path, name: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Come [`git_ok`], ma l'errore riporta anche le righe utili di stdout
+/// (merge e rebase scrivono i `CONFLICT` lì, non su stderr).
+fn git_full(root: &Path, args: &[&str]) -> Result<String, String> {
+    let output = Command::new("git")
+        .args(args)
+        .current_dir(root)
+        .output()
+        .map_err(|error| format!("git non disponibile: {error}"))?;
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    if output.status.success() {
+        return Ok(stdout);
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let mut lines: Vec<&str> = stdout
+        .lines()
+        .chain(stderr.lines())
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    lines.truncate(6);
+    if lines.is_empty() {
+        Err(format!(
+            "git {} uscito con {}",
+            args.join(" "),
+            output.status
+        ))
+    } else {
+        Err(lines.join("\n"))
+    }
+}
+
+/// Branca con i dati che mostra la vista delle branche (stile IntelliJ).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BranchInfo {
+    /// Nome breve: `main` o `origin/main`.
+    pub name: String,
+    pub remote: bool,
+    pub current: bool,
+    /// Branca remota tracciata (solo per le locali), `origin/main`.
+    pub upstream: String,
+    pub ahead: u32,
+    pub behind: u32,
+    /// L'upstream non esiste più sul remoto.
+    pub gone: bool,
+    pub subject: String,
+    pub date: String,
+}
+
+/// `git for-each-ref` → branche locali e remote (senza `origin/HEAD`).
+pub fn parse_branches(output: &str) -> Vec<BranchInfo> {
+    let mut list = Vec::new();
+    for line in output.lines() {
+        let fields: Vec<&str> = line.split('\u{1f}').collect();
+        if fields.len() < 7 {
+            continue;
+        }
+        let refname = fields[1];
+        if refname.ends_with("/HEAD") {
+            continue;
+        }
+        let remote = refname.starts_with("refs/remotes/");
+        let (mut ahead, mut behind, mut gone) = (0, 0, false);
+        for part in fields[4].split(',') {
+            let part = part.trim();
+            if part == "gone" {
+                gone = true;
+            } else if let Some(n) = part.strip_prefix("ahead ") {
+                ahead = n.trim().parse().unwrap_or(0);
+            } else if let Some(n) = part.strip_prefix("behind ") {
+                behind = n.trim().parse().unwrap_or(0);
+            }
+        }
+        list.push(BranchInfo {
+            name: fields[2].to_string(),
+            remote,
+            current: fields[0].trim() == "*",
+            upstream: fields[3].to_string(),
+            ahead,
+            behind,
+            gone,
+            subject: fields[5].to_string(),
+            date: fields[6].to_string(),
+        });
+    }
+    list
+}
+
+/// Branche locali e remote con upstream, ahead/behind e ultimo commit.
+pub fn branches_detailed(root: &Path) -> Vec<BranchInfo> {
+    let format = "--format=%(HEAD)%1f%(refname)%1f%(refname:short)%1f%(upstream:short)%1f\
+                  %(upstream:track,nobracket)%1f%(contents:subject)%1f%(committerdate:relative)";
+    git_ok(
+        root,
+        &[
+            "for-each-ref",
+            "--sort=-committerdate",
+            format,
+            "refs/heads",
+            "refs/remotes",
+        ],
+    )
+    .map(|out| parse_branches(&out))
+    .unwrap_or_default()
+}
+
+fn valid_branch_name(name: &str) -> Result<&str, String> {
+    let name = name.trim();
+    if name.is_empty() || name.contains(char::is_whitespace) || name.starts_with('-') {
+        Err("Nome branca non valido".to_string())
+    } else {
+        Ok(name)
+    }
+}
+
+/// Unisce `name` nella branca corrente (`git merge --no-edit`).
+pub fn merge_branch(root: &Path, name: &str) -> Result<String, String> {
+    let name = valid_branch_name(name)?;
+    git_full(root, &["merge", "--no-edit", name])
+}
+
+/// Riapplica la branca corrente sopra `onto` (`git rebase`).
+pub fn rebase_onto(root: &Path, onto: &str) -> Result<String, String> {
+    let onto = valid_branch_name(onto)?;
+    git_full(root, &["rebase", onto])
+}
+
+/// Elimina una branca locale; mai quella corrente.
+pub fn delete_branch(root: &Path, name: &str, force: bool) -> Result<String, String> {
+    let name = valid_branch_name(name)?;
+    if current_branch(root).as_deref() == Some(name) {
+        return Err("Non si può eliminare la branca corrente".to_string());
+    }
+    git_full(root, &["branch", if force { "-D" } else { "-d" }, name])
+}
+
+/// Rinomina una branca locale (`git branch -m`).
+pub fn rename_branch(root: &Path, old: &str, new: &str) -> Result<String, String> {
+    let old = valid_branch_name(old)?;
+    let new = valid_branch_name(new)?;
+    git_full(root, &["branch", "-m", old, new])
+}
+
+/// Crea una branca locale che traccia `remote_branch` (`origin/x`) e vi passa.
+pub fn checkout_remote(root: &Path, remote_branch: &str) -> Result<String, String> {
+    let remote_branch = valid_branch_name(remote_branch)?;
+    let entries = repo_entries(root).unwrap_or_default();
+    if is_dirty(&entries) {
+        return Err("Albero con modifiche non salvate: niente checkout".to_string());
+    }
+    git_full(root, &["checkout", "--track", remote_branch])
+}
+
+/// Crea `name` a partire da `start` e vi passa (`git checkout -b name start`).
+pub fn new_branch_from(root: &Path, name: &str, start: &str) -> Result<String, String> {
+    let name = valid_branch_name(name)?;
+    let start = valid_branch_name(start)?;
+    let entries = repo_entries(root).unwrap_or_default();
+    if is_dirty(&entries) {
+        return Err("Albero con modifiche non salvate: niente nuova branca".to_string());
+    }
+    git_full(root, &["checkout", "-b", name, start])
+}
+
+/// Operazione di integrazione lasciata a metà.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pending {
+    Merge,
+    Rebase,
+}
+
+/// `Some` se c'è un merge o un rebase in corso (da concludere o annullare).
+pub fn pending_operation(root: &Path) -> Option<Pending> {
+    let exists = |what: &str| {
+        git_ok(root, &["rev-parse", "--git-path", what])
+            .ok()
+            .map(|path| {
+                let path = path.trim();
+                let full = Path::new(path);
+                if full.is_absolute() {
+                    full.exists()
+                } else {
+                    root.join(full).exists()
+                }
+            })
+            .unwrap_or(false)
+    };
+    if exists("rebase-merge") || exists("rebase-apply") {
+        Some(Pending::Rebase)
+    } else if exists("MERGE_HEAD") {
+        Some(Pending::Merge)
+    } else {
+        None
+    }
+}
+
+/// Annulla il merge o il rebase in corso.
+pub fn abort_pending(root: &Path) -> Result<String, String> {
+    match pending_operation(root) {
+        Some(Pending::Merge) => git_full(root, &["merge", "--abort"]),
+        Some(Pending::Rebase) => git_full(root, &["rebase", "--abort"]),
+        None => Err("Nessun merge o rebase in corso".to_string()),
+    }
+}
+
+/// Prosegue dopo aver risolto i conflitti: commit del merge o `rebase --continue`.
+pub fn continue_pending(root: &Path) -> Result<String, String> {
+    match pending_operation(root) {
+        Some(Pending::Merge) => git_full(root, &["commit", "--no-edit"]),
+        Some(Pending::Rebase) => {
+            let output = Command::new("git")
+                .args(["rebase", "--continue"])
+                .env("GIT_EDITOR", "true")
+                .current_dir(root)
+                .output()
+                .map_err(|error| format!("git non disponibile: {error}"))?;
+            let text = String::from_utf8_lossy(&output.stdout).into_owned();
+            if output.status.success() {
+                Ok(text)
+            } else {
+                let err = String::from_utf8_lossy(&output.stderr);
+                Err(format!("{text}{err}")
+                    .lines()
+                    .take(6)
+                    .collect::<Vec<_>>()
+                    .join("\n"))
+            }
+        }
+        None => Err("Nessun merge o rebase in corso".to_string()),
+    }
+}
+
+/// Voce di `status` in conflitto di merge (`UU`, `AA`, `DD`, `AU`, `UA`, `DU`, `UD`).
+pub fn is_conflict(entry: &RepoEntry) -> bool {
+    matches!(
+        (entry.staged, entry.unstaged),
+        ('U', 'U') | ('A', 'A') | ('D', 'D') | ('A', 'U') | ('U', 'A') | ('D', 'U') | ('U', 'D')
+    )
+}
+
+/// Un blocco `<<<<<<< … ======= … >>>>>>>` di un file in conflitto.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConflictHunk {
+    /// Indici di riga (0-based, inclusi) di `<<<<<<<` e `>>>>>>>`.
+    pub start: usize,
+    pub end: usize,
+    pub ours_label: String,
+    pub theirs_label: String,
+    pub ours: Vec<String>,
+    /// Antenato comune (solo con `merge.conflictStyle=diff3`).
+    pub base: Vec<String>,
+    pub theirs: Vec<String>,
+}
+
+/// Come risolvere un blocco.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Resolution {
+    Ours,
+    Theirs,
+    Both,
+}
+
+/// Blocchi di conflitto presenti in `text`, in ordine.
+pub fn parse_conflicts(text: &str) -> Vec<ConflictHunk> {
+    #[derive(PartialEq)]
+    enum Part {
+        Ours,
+        Base,
+        Theirs,
+    }
+    let mut hunks = Vec::new();
+    let mut current: Option<(ConflictHunk, Part)> = None;
+    for (index, raw) in text.split_inclusive('\n').enumerate() {
+        let line = raw.trim_end_matches(['\n', '\r']);
+        match &mut current {
+            None => {
+                if let Some(label) = line.strip_prefix("<<<<<<<")
+                    && (label.is_empty() || label.starts_with(' '))
+                {
+                    current = Some((
+                        ConflictHunk {
+                            start: index,
+                            end: index,
+                            ours_label: label.trim().to_string(),
+                            theirs_label: String::new(),
+                            ours: Vec::new(),
+                            base: Vec::new(),
+                            theirs: Vec::new(),
+                        },
+                        Part::Ours,
+                    ));
+                }
+            }
+            Some((hunk, part)) => {
+                if line.starts_with("|||||||") && *part == Part::Ours {
+                    *part = Part::Base;
+                } else if line == "=======" && *part != Part::Theirs {
+                    *part = Part::Theirs;
+                } else if let Some(label) = line.strip_prefix(">>>>>>>")
+                    && *part == Part::Theirs
+                    && (label.is_empty() || label.starts_with(' '))
+                {
+                    hunk.end = index;
+                    hunk.theirs_label = label.trim().to_string();
+                    hunks.push(hunk.clone());
+                    current = None;
+                } else {
+                    let entry = raw.to_string();
+                    match part {
+                        Part::Ours => hunk.ours.push(entry),
+                        Part::Base => hunk.base.push(entry),
+                        Part::Theirs => hunk.theirs.push(entry),
+                    }
+                }
+            }
+        }
+    }
+    hunks
+}
+
+/// Sostituisce il blocco `hunk` con la scelta fatta; il resto resta intatto.
+pub fn resolve_hunk(text: &str, hunk: &ConflictHunk, choice: Resolution) -> String {
+    let replacement: Vec<&String> = match choice {
+        Resolution::Ours => hunk.ours.iter().collect(),
+        Resolution::Theirs => hunk.theirs.iter().collect(),
+        Resolution::Both => hunk.ours.iter().chain(hunk.theirs.iter()).collect(),
+    };
+    let mut out = String::with_capacity(text.len());
+    for (index, raw) in text.split_inclusive('\n').enumerate() {
+        if index == hunk.start {
+            for line in &replacement {
+                out.push_str(line);
+            }
+            // Un lato senza newline finale non deve incollarsi al seguito.
+            if let Some(last) = replacement.last()
+                && !last.ends_with('\n')
+                && text.split_inclusive('\n').nth(hunk.end + 1).is_some()
+            {
+                out.push('\n');
+            }
+        } else if index > hunk.start && index <= hunk.end {
+            continue;
+        } else {
+            out.push_str(raw);
+        }
+    }
+    out
+}
+
+/// Risolve tutti i blocchi dallo stesso lato.
+pub fn resolve_all(text: &str, choice: Resolution) -> String {
+    let mut current = text.to_string();
+    // Dal fondo, così gli indici dei blocchi precedenti restano validi.
+    for hunk in parse_conflicts(text).iter().rev() {
+        current = resolve_hunk(&current, hunk, choice);
+    }
+    current
+}
+
 /// Voce del log (`git log`), come la tabella Hash/Data/Autore/Messaggio
 /// dell'upstream.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -952,6 +1310,7 @@ filename x.txt
 #[cfg(test)]
 mod action_tests {
     use super::*;
+    use std::fs;
 
     #[test]
     fn pushes_and_pulls_through_a_local_bare_remote() {
@@ -1028,5 +1387,156 @@ mod action_tests {
         let diff = git_ok(&dir, &["diff", "--cached", "--name-only"]).unwrap();
         assert!(diff.contains("nota.txt"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn temp_repo(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "oxipad-gitview-{name}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos())
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        for args in [
+            vec!["init", "-q", "-b", "main"],
+            vec!["config", "user.name", "T"],
+            vec!["config", "user.email", "t@example.com"],
+            vec!["config", "commit.gpgsign", "false"],
+        ] {
+            git_ok(&dir, &args).unwrap();
+        }
+        dir
+    }
+
+    fn commit_file(dir: &Path, file: &str, content: &str, message: &str) {
+        fs::write(dir.join(file), content).unwrap();
+        git_ok(dir, &["add", "-A"]).unwrap();
+        git_ok(dir, &["commit", "-q", "-m", message]).unwrap();
+    }
+
+    #[test]
+    fn parses_branch_listing_with_tracking_and_skips_remote_head() {
+        let sep = '\u{1f}';
+        let out = format!(
+            "*{sep}refs/heads/main{sep}main{sep}origin/main{sep}ahead 2, behind 1{sep}Fix{sep}2 days ago\n \
+             {sep}refs/heads/old{sep}old{sep}origin/old{sep}gone{sep}Old{sep}3 weeks ago\n \
+             {sep}refs/remotes/origin/HEAD{sep}origin{sep}{sep}{sep}x{sep}y\n \
+             {sep}refs/remotes/origin/main{sep}origin/main{sep}{sep}{sep}Fix{sep}2 days ago\n"
+        );
+        let list = parse_branches(&out);
+        assert_eq!(list.len(), 3);
+        assert!(list[0].current && list[0].ahead == 2 && list[0].behind == 1);
+        assert!(list[1].gone && !list[1].remote);
+        assert!(list[2].remote && list[2].name == "origin/main");
+    }
+
+    #[test]
+    fn merge_conflict_is_reported_and_resolvable() {
+        let dir = temp_repo("merge");
+        commit_file(&dir, "a.txt", "uno\ndue\ntre\n", "base");
+        git_ok(&dir, &["checkout", "-q", "-b", "feature"]).unwrap();
+        commit_file(&dir, "a.txt", "uno\nDUE-FEATURE\ntre\n", "feature");
+        git_ok(&dir, &["checkout", "-q", "main"]).unwrap();
+        commit_file(&dir, "a.txt", "uno\nDUE-MAIN\ntre\n", "main");
+
+        let names: Vec<String> = branches_detailed(&dir)
+            .into_iter()
+            .map(|b| b.name)
+            .collect();
+        assert!(names.contains(&"feature".to_string()) && names.contains(&"main".to_string()));
+
+        let error = merge_branch(&dir, "feature").unwrap_err();
+        // Git è localizzato («CONFLICT» / «CONFLITTO»): niente parole fisse.
+        assert!(error.to_uppercase().contains("CONFLI"), "{error}");
+        assert_eq!(pending_operation(&dir), Some(Pending::Merge));
+        let entries = repo_entries(&dir).unwrap();
+        assert!(entries.iter().any(is_conflict), "{entries:?}");
+
+        let text = fs::read_to_string(dir.join("a.txt")).unwrap();
+        let hunks = parse_conflicts(&text);
+        assert_eq!(hunks.len(), 1);
+        assert_eq!(hunks[0].ours, vec!["DUE-MAIN\n"]);
+        assert_eq!(hunks[0].theirs, vec!["DUE-FEATURE\n"]);
+        let fixed = resolve_hunk(&text, &hunks[0], Resolution::Theirs);
+        assert_eq!(fixed, "uno\nDUE-FEATURE\ntre\n");
+        fs::write(dir.join("a.txt"), fixed).unwrap();
+        git_ok(&dir, &["add", "a.txt"]).unwrap();
+        continue_pending(&dir).unwrap();
+        assert_eq!(pending_operation(&dir), None);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn abort_pending_restores_the_tree() {
+        let dir = temp_repo("abort");
+        commit_file(&dir, "a.txt", "1\n2\n", "base");
+        git_ok(&dir, &["checkout", "-q", "-b", "f"]).unwrap();
+        commit_file(&dir, "a.txt", "1\nF\n", "f");
+        git_ok(&dir, &["checkout", "-q", "main"]).unwrap();
+        commit_file(&dir, "a.txt", "1\nM\n", "m");
+        assert!(merge_branch(&dir, "f").is_err());
+        abort_pending(&dir).unwrap();
+        assert_eq!(pending_operation(&dir), None);
+        assert_eq!(fs::read_to_string(dir.join("a.txt")).unwrap(), "1\nM\n");
+        assert!(abort_pending(&dir).is_err());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn rebase_conflict_continue_and_clean_rebase() {
+        let dir = temp_repo("rebase");
+        commit_file(&dir, "a.txt", "1\n2\n", "base");
+        git_ok(&dir, &["checkout", "-q", "-b", "f"]).unwrap();
+        commit_file(&dir, "a.txt", "1\nF\n", "f");
+        git_ok(&dir, &["checkout", "-q", "main"]).unwrap();
+        commit_file(&dir, "a.txt", "1\nM\n", "m");
+        git_ok(&dir, &["checkout", "-q", "f"]).unwrap();
+        assert!(rebase_onto(&dir, "main").is_err());
+        assert_eq!(pending_operation(&dir), Some(Pending::Rebase));
+        let text = fs::read_to_string(dir.join("a.txt")).unwrap();
+        fs::write(dir.join("a.txt"), resolve_all(&text, Resolution::Both)).unwrap();
+        git_ok(&dir, &["add", "a.txt"]).unwrap();
+        continue_pending(&dir).unwrap();
+        assert_eq!(pending_operation(&dir), None);
+        assert_eq!(fs::read_to_string(dir.join("a.txt")).unwrap(), "1\nM\nF\n");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn branch_delete_rename_and_new_from() {
+        let dir = temp_repo("branches");
+        commit_file(&dir, "a.txt", "x\n", "base");
+        new_branch_from(&dir, "topic", "main").unwrap();
+        assert_eq!(current_branch(&dir).as_deref(), Some("topic"));
+        assert!(delete_branch(&dir, "topic", false).is_err(), "corrente");
+        checkout_branch(&dir, "main").unwrap();
+        rename_branch(&dir, "topic", "topic2").unwrap();
+        assert!(local_branches(&dir).contains(&"topic2".to_string()));
+        delete_branch(&dir, "topic2", false).unwrap();
+        assert!(!local_branches(&dir).contains(&"topic2".to_string()));
+        assert!(new_branch_from(&dir, "bad name", "main").is_err());
+        assert!(merge_branch(&dir, "--evil").is_err());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn conflict_parser_handles_diff3_both_and_crlf() {
+        let text = "a\r\n<<<<<<< HEAD\r\nmio\r\n||||||| base\r\nvecchio\r\n=======\r\nloro\r\n>>>>>>> feature\r\nz\r\n";
+        let hunks = parse_conflicts(text);
+        assert_eq!(hunks.len(), 1);
+        assert_eq!(hunks[0].base, vec!["vecchio\r\n"]);
+        assert_eq!(hunks[0].ours_label, "HEAD");
+        assert_eq!(hunks[0].theirs_label, "feature");
+        assert_eq!(
+            resolve_hunk(text, &hunks[0], Resolution::Both),
+            "a\r\nmio\r\nloro\r\nz\r\n"
+        );
+        let two = "<<<<<<< A\nx\n=======\ny\n>>>>>>> B\nmid\n<<<<<<< A\n1\n=======\n2\n>>>>>>> B\n";
+        assert_eq!(resolve_all(two, Resolution::Ours), "x\nmid\n1\n");
+        assert_eq!(resolve_all(two, Resolution::Theirs), "y\nmid\n2\n");
+        assert!(parse_conflicts("niente\nqui\n").is_empty());
+        // Un `<<<<<<<` senza chiusura non è un blocco.
+        assert!(parse_conflicts("<<<<<<< A\nx\n").is_empty());
     }
 }
