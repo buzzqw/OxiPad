@@ -1053,6 +1053,7 @@ strings:
   "Per un profilo di progetto usa Elimina (o salva un nuovo profilo)": "Pour un profil de projet, utilisez Supprimer (ou enregistrez un nouveau profil)"
   "Percentuale (10-400)": "Pourcentage (10-400)"
   "Percorso": "Chemin"
+  "Percorso completo nella barra del titolo": "Chemin complet du fichier dans la barre de titre"
   "Percorso del file .db/.sqlite…": "Chemin du fichier .db/.sqlite…"
   "Percorso non trovato: {}": "Chemin introuvable : {}"
   "Percorso: {}\nDimensione: {size} byte\nModificato: {modified}\nRighe: {lines}\nParole: {words}\nCaratteri: {chars}\nCodifica: {encoding}\nFine riga: {eol}": "Chemin : {}\nTaille : {size} octets\nModifié : {modified}\nLignes : {lines}\nMots : {words}\nCaractères : {chars}\nEncodage : {encoding}\nFin de ligne : {eol}"

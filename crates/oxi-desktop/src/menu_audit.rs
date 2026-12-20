@@ -9336,6 +9336,39 @@ fn cli_diff_opens_compare_view() {
     let _ = fs::remove_dir_all(&env.root);
 }
 
+/// Barra del titolo: percorso completo del file attivo di default,
+/// solo nome quando l'opzione in Preferenze viene spenta.
+#[test]
+fn window_title_shows_full_path_by_default_and_toggle_keeps_name_only() {
+    isolate_network();
+    let env = Env::new("titolo-percorso");
+    let (mut state, _rt) = fresh(&env, 966, Doc::Tex);
+    assert!(state.settings.window_title_full_path());
+    let full = active_path(&state).expect("percorso del documento attivo");
+    assert_eq!(
+        crate::window_title(&state),
+        format!("{} — OxiPad", full.display())
+    );
+    let _ = update(
+        &mut state,
+        Msg::SettingToggle(SettingKind::WindowTitleFullPath),
+    );
+    assert!(!state.settings.window_title_full_path());
+    assert_eq!(
+        crate::window_title(&state),
+        format!("{} — OxiPad", full.file_name().unwrap().to_string_lossy())
+    );
+    let _ = update(
+        &mut state,
+        Msg::SettingToggle(SettingKind::WindowTitleFullPath),
+    );
+    assert_eq!(
+        crate::window_title(&state),
+        format!("{} — OxiPad", full.display())
+    );
+    let _ = fs::remove_dir_all(&env.root);
+}
+
 /// Finestre staccate, fine lavori: lo stato si persiste nelle
 /// impostazioni, il titolo è del pannello, e pointer/tasti con una
 /// staccata a fuoco non guidano la finestra principale.

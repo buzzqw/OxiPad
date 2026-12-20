@@ -1053,6 +1053,7 @@ strings:
   "Per un profilo di progetto usa Elimina (o salva un nuovo profilo)": "Für ein Projektprofil Löschen verwenden (oder ein neues Profil speichern)"
   "Percentuale (10-400)": "Prozent (10-400)"
   "Percorso": "Pfad"
+  "Percorso completo nella barra del titolo": "Vollständiger Dateipfad in der Titelleiste"
   "Percorso del file .db/.sqlite…": "Pfad der .db/.sqlite-Datei…"
   "Percorso non trovato: {}": "Pfad nicht gefunden: {}"
   "Percorso: {}\nDimensione: {size} byte\nModificato: {modified}\nRighe: {lines}\nParole: {words}\nCaratteri: {chars}\nCodifica: {encoding}\nFine riga: {eol}": "Pfad: {}\nGröße: {size} Bytes\nGeändert: {modified}\nZeilen: {lines}\nWörter: {words}\nZeichen: {chars}\nKodierung: {encoding}\nZeilenende: {eol}"

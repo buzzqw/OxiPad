@@ -1054,6 +1054,7 @@ strings:
   "Per un profilo di progetto usa Elimina (o salva un nuovo profilo)": "For a project profile use Delete (or save a new profile)"
   "Percentuale (10-400)": "Percentage (10-400)"
   "Percorso": "Path"
+  "Percorso completo nella barra del titolo": "Full file path in title bar"
   "Percorso del file .db/.sqlite…": "Path of the .db/.sqlite file…"
   "Percorso non trovato: {}": "Path not found: {}"
   "Percorso: {}\nDimensione: {size} byte\nModificato: {modified}\nRighe: {lines}\nParole: {words}\nCaratteri: {chars}\nCodifica: {encoding}\nFine riga: {eol}": "Path: {}\nSize: {size} bytes\nModified: {modified}\nLines: {lines}\nWords: {words}\nCharacters: {chars}\nEncoding: {encoding}\nLine ending: {eol}"

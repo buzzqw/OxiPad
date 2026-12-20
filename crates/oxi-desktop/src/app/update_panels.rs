@@ -436,6 +436,9 @@ pub(crate) fn update_panels(state: &mut State, msg: Msg) -> Task<Msg> {
                 SettingKind::PreviewSyncReverse => {
                     state.settings.toggle_preview_sync_reverse();
                 }
+                SettingKind::WindowTitleFullPath => {
+                    state.settings.toggle_window_title_full_path();
+                }
                 SettingKind::AutocompleteEnabled => {
                     let value = !state.settings.autocomplete_enabled();
                     state.settings.set_autocomplete("enabled", value);
@@ -453,6 +456,10 @@ pub(crate) fn update_panels(state: &mut State, msg: Msg) -> Task<Msg> {
                 SettingKind::PreviewSyncReverse => on_off(
                     "Clic nel PDF → sorgente",
                     state.settings.preview_sync_reverse(),
+                ),
+                SettingKind::WindowTitleFullPath => on_off(
+                    "Percorso completo nella barra del titolo",
+                    state.settings.window_title_full_path(),
                 ),
                 SettingKind::Theme => format!("Tema: {}", state.settings.theme_name()),
                 SettingKind::LineNumbers => {

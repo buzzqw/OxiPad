@@ -1164,6 +1164,7 @@ strings:
   "Per un profilo di progetto usa Elimina (o salva un nuovo profilo)": "对于项目配置文件，请使用「删除」（或保存新的配置文件）"
   "Percentuale (10-400)": "百分比（10-400）"
   "Percorso": "路径"
+  "Percorso completo nella barra del titolo": "标题栏中显示完整文件路径"
   "Percorso del file .db/.sqlite…": ".db/.sqlite 文件路径…"
   "Percorso non trovato: {}": "未找到路径：{}"
   "Percorso: {}\nDimensione: {size} byte\nModificato: {modified}\nRighe: {lines}\nParole: {words}\nCaratteri: {chars}\nCodifica: {encoding}\nFine riga: {eol}": "路径：{}\n大小：{size} 字节\n修改时间：{modified}\n行数：{lines}\n单词：{words}\n字符：{chars}\n编码：{encoding}\n行尾：{eol}"

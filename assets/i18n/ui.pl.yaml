@@ -1053,6 +1053,7 @@ strings:
   "Per un profilo di progetto usa Elimina (o salva un nuovo profilo)": "Dla profilu projektu użyj Usuń (lub zapisz nowy profil)"
   "Percentuale (10-400)": "Procent (10-400)"
   "Percorso": "Ścieżka"
+  "Percorso completo nella barra del titolo": "Pełna ścieżka pliku na pasku tytułu"
   "Percorso del file .db/.sqlite…": "Ścieżka pliku .db/.sqlite…"
   "Percorso non trovato: {}": "Nie znaleziono ścieżki: {}"
   "Percorso: {}\nDimensione: {size} byte\nModificato: {modified}\nRighe: {lines}\nParole: {words}\nCaratteri: {chars}\nCodifica: {encoding}\nFine riga: {eol}": "Ścieżka: {}\nRozmiar: {size} bajtów\nZmodyfikowano: {modified}\nWiersze: {lines}\nSłowa: {words}\nZnaki: {chars}\nKodowanie: {encoding}\nKoniec wiersza: {eol}"

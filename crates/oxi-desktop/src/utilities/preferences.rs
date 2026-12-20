@@ -489,6 +489,12 @@ pub(crate) fn view(state: &State) -> Element<'_, Msg> {
                         SettingKind::FollowSystemTheme,
                     ),
                     settings_toggle_row(c, "Toolbar", settings.toolbar(), SettingKind::Toolbar),
+                    settings_toggle_row(
+                        c,
+                        "Percorso completo nella barra del titolo",
+                        settings.window_title_full_path(),
+                        SettingKind::WindowTitleFullPath,
+                    ),
                     settings_divider(c),
                     text("Accessibilità").size(12).color(c.text_dim),
                     settings_numeric_row(

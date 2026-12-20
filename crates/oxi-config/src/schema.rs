@@ -251,6 +251,7 @@ pub const KEYS: &[KeySpec] = &[
     b("view/lang_toolbar", false),
     b("view/quick_search", false),
     b("view/statusbar", true),
+    b("view/window_title_full_path", true),
     b("view/focus_mode", false),
     b("view/split_sync_zoom", false),
     b("view/split_sync_cursor", false),

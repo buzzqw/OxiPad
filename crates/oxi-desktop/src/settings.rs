@@ -215,6 +215,19 @@ impl AppSettings {
         self.set("view/quick_search", SettingValue::Bool(value))
     }
 
+    /// Percorso completo del file attivo nella barra del titolo della
+    /// finestra (`view/window_title_full_path`, default attivo).
+    pub fn window_title_full_path(&self) -> bool {
+        self.file
+            .get_bool("view/window_title_full_path")
+            .unwrap_or(true)
+    }
+
+    pub fn toggle_window_title_full_path(&mut self) -> bool {
+        let value = !self.window_title_full_path();
+        self.set("view/window_title_full_path", SettingValue::Bool(value))
+    }
+
     /// Pulsanti della barra principale (`toolbar/items`); chiave assente
     /// o lista vuota = elenco predefinito upstream.
     pub fn toolbar_items(&self) -> Vec<String> {

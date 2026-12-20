@@ -1276,7 +1276,7 @@ Open with `Ctrl+Alt+P` or **Tools → Preferences…**. The dialog has nine tabs
 Font size (`editor/font_size`, ±), font family (`editor/font_family`, “Automatic” + installed monospace families), tab width (`editor/tab_width`), side-panel width, toggles: Line numbers, Word wrap, Minimap, Use tabs instead of spaces (`editor/use_tabs`), Auto-indent, **Vim mode** (`editor/vim_mode_enabled`, applies to open documents at once), guide column (`editor/edge_column`, 0 = off), typewriter dead-zone rows (`editor/typewriter_deadzone`); under “Editor tiling”: Split editor by dragging files onto edges (`view/tiling_enabled`) and edge-zone size (`view/tiling_edge_percent`, default 25 %). Applied immediately.
 
 ### Appearance tab
-Active theme name with **Choose theme…**, **Import…**, **Export…** (JSON) and **Edit theme…** (live preview) buttons (`theme/active`, custom themes in `themes_custom.json`); Follow system theme (`theme/follow_system`); Toolbar visible (`view/toolbar`); under “Accessibility”: interface zoom 80–200 % (`view/ui_scale`, live), Minimum WCAG AA contrast (`theme/min_contrast`, raises editor palette and tokens of any theme to ≥ 4.5:1), Status bar (`view/statusbar`).
+Active theme name with **Choose theme…**, **Import…**, **Export…** (JSON) and **Edit theme…** (live preview) buttons (`theme/active`, custom themes in `themes_custom.json`); Follow system theme (`theme/follow_system`); Toolbar visible (`view/toolbar`); Full file path in title bar (`view/window_title_full_path`, on by default: the window title bar shows the full path of the active file instead of just its name); under “Accessibility”: interface zoom 80–200 % (`view/ui_scale`, live), Minimum WCAG AA contrast (`theme/min_contrast`, raises editor palette and tokens of any theme to ≥ 4.5:1), Status bar (`view/statusbar`).
 
 ### File tab
 Default encoding (UTF-8, UTF-8-BOM, Latin-1, CP1252, GB2312, UTF-16), default line ending (LF/CRLF/CR); toggles: Backup on save (`.bak`), Trim trailing spaces on save, Add newline at end of file, Autosave on focus loss, Reload files changed on disk (`file/autoreload_on_change`), Load session documents only on activation (`file/defer_session_tabs`), defer threshold MB (0 = never), maximum recent files (`file/recent_max`), Crash recovery every 30 s (`file/crash_recovery`), Periodic autobackup, Autosave into the backup folder (`file/autosave_to_backup`), autobackup interval minutes and folder (empty = next to the file); under “Session”: Restore session, Restore unsaved buffers.
@@ -2861,7 +2861,7 @@ All keys of schema 1 (`crates/oxi-config/src/schema.rs`, TOML file, `schema = 1`
 | `preview/crop_right` | 0 |
 | `preview/links_highlight` | true |
 
-### `view` (17 keys)
+### `view` (18 keys)
 
 | Key | Default |
 |---|---|
@@ -2871,6 +2871,7 @@ All keys of schema 1 (`crates/oxi-config/src/schema.rs`, TOML file, `schema = 1`
 | `view/lang_toolbar` | false |
 | `view/quick_search` | false |
 | `view/statusbar` | true |
+| `view/window_title_full_path` | true |
 | `view/focus_mode` | false |
 | `view/split_sync_zoom` | false |
 | `view/tiling_enabled` | true |

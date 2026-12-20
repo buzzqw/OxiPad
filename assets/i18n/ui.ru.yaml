@@ -1164,6 +1164,7 @@ strings:
   "Per un profilo di progetto usa Elimina (o salva un nuovo profilo)": "Для профиля проекта используйте «Удалить» (или сохраните новый профиль)"
   "Percentuale (10-400)": "Процент (10-400)"
   "Percorso": "Путь"
+  "Percorso completo nella barra del titolo": "Полный путь к файлу в заголовке окна"
   "Percorso del file .db/.sqlite…": "Путь к файлу .db/.sqlite…"
   "Percorso non trovato: {}": "Путь не найден: {}"
   "Percorso: {}\nDimensione: {size} byte\nModificato: {modified}\nRighe: {lines}\nParole: {words}\nCaratteri: {chars}\nCodifica: {encoding}\nFine riga: {eol}": "Путь: {}\nРазмер: {size} байт\nИзменён: {modified}\nСтрок: {lines}\nСлов: {words}\nСимволов: {chars}\nКодировка: {encoding}\nКонец строки: {eol}"

@@ -1755,6 +1755,7 @@ enum SettingKind {
     Tiling,
     AutoRerun,
     PreviewSyncReverse,
+    WindowTitleFullPath,
 }
 
 /// Ultimo esito git per documento (invalidato dalla revisione dell'editor).
@@ -3770,7 +3771,17 @@ fn window_title(state: &State) -> String {
         Some(tab) => {
             let name = match state.remote_tabs.get(&tab.id) {
                 Some(remote) => remote.profile.uri(&remote.path),
-                None => tab_title(state, tab.id),
+                None => {
+                    let short = tab_title(state, tab.id);
+                    if state.settings.window_title_full_path() {
+                        tab.path
+                            .as_ref()
+                            .map(|path| path.display().to_string())
+                            .unwrap_or(short)
+                    } else {
+                        short
+                    }
+                }
             };
             let star = if tab.modified { " *" } else { "" };
             format!("{name}{star} — OxiPad")
