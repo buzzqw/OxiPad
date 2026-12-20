@@ -6460,6 +6460,32 @@ fn git_panel_commits_chosen_files_and_shows_log_diff_discard() {
         "{:?}",
         state.git_panel.ops
     );
+    // Azioni distruttive: chiedono conferma prima di toccare il repository.
+    let _ = update(
+        &mut state,
+        Msg::Git(Edit::BranchOp(
+            git_panel::BranchOp::ForceDelete,
+            "vecchia".to_string(),
+        )),
+    );
+    assert!(matches!(
+        state.git_panel.confirm,
+        Some(git_panel::Confirm::DeleteBranch { force: true, .. })
+    ));
+    assert_eq!(state.top_modal(), Some(Modal::GitConfirm));
+    let _ = update(&mut state, Msg::Git(Edit::ConfirmCancel));
+    assert!(state.git_panel.confirm.is_none());
+    // Una seconda operazione non parte mentre la prima è ancora in corso.
+    state.git_panel.ops.push((None, "in corso".to_string()));
+    let before = state.git_panel.ops.len();
+    let _ = update(&mut state, Msg::Git(Edit::Pull));
+    assert_eq!(
+        state.git_panel.ops.len(),
+        before,
+        "operazione partita durante un'altra in corso"
+    );
+    assert_eq!(state.status, "Operazione Git in corso…");
+    state.git_panel.ops.push((Some(true), "fine".to_string()));
     let _ = fs::remove_dir_all(&env.root);
 }
 

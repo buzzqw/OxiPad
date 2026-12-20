@@ -1770,6 +1770,103 @@ fn local_history_lists_and_restores_saved_versions() {
     );
 }
 
+/// Pannello Git come tool window: schede sopra il contenuto, sezioni con
+/// badge, registro comprimibile e layout stretto con nomi lunghi.
+#[test]
+fn git_panel_is_a_tool_window_with_tabs_above_the_body() {
+    isolate_network();
+    let env = Env::new("vista-git-tool");
+    let (mut state, _) = fresh(&env, 1, Doc::Tex);
+    state.git_tab_snapshot = Some((
+        env.root.join("docs"),
+        vec![
+            gitview::RepoEntry {
+                path: "src/modulo_lungo_con_nome.spec.rs".into(),
+                orig_path: None,
+                staged: 'M',
+                unstaged: ' ',
+            },
+            gitview::RepoEntry {
+                path: "docs/nota.md".into(),
+                orig_path: None,
+                staged: ' ',
+                unstaged: 'M',
+            },
+            gitview::RepoEntry {
+                path: "nuovo.txt".into(),
+                orig_path: None,
+                staged: '?',
+                unstaged: '?',
+            },
+        ],
+        Some("feature/una-branca-lunga-per-prova".into()),
+    ));
+    state.git_panel.tab = git_panel::Tab::Status;
+    state
+        .git_panel
+        .ops
+        .push((Some(true), "Commit di 2 file".to_string()));
+    let size = iced::Size::new(260.0, 620.0);
+    {
+        let mut sim =
+            Simulator::with_size(iced::Settings::default(), size, git_panel::view(&state));
+        let bounds = |sim: &mut Simulator<'_, Msg>, label: &str| {
+            sim.find(label)
+                .ok()
+                .and_then(|text| text.visible_bounds())
+                .unwrap_or_else(|| panic!("«{label}» non visibile nel pannello Git"))
+        };
+        let tab = bounds(&mut sim, "Status");
+        let body = bounds(&mut sim, "Modifiche in stage");
+        assert!(
+            tab.y + tab.height <= body.y + 1.0,
+            "schede sotto il contenuto: tab={tab:?} corpo={body:?}"
+        );
+        for label in ["Modifiche in stage", "Modifiche", "Non tracciati", "▾ Log"] {
+            let bounds = bounds(&mut sim, label);
+            assert!(bounds.height >= 8.0, "«{label}» schiacciato: {bounds:?}");
+        }
+        assert!(
+            bounds(&mut sim, "Commit di 2 file").y > body.y,
+            "registro operazioni non in fondo"
+        );
+    }
+    // Compresso: il pulsante cambia e la riga del registro sparisce.
+    state.git_panel.ops_collapsed = true;
+    {
+        let mut sim =
+            Simulator::with_size(iced::Settings::default(), size, git_panel::view(&state));
+        assert!(
+            sim.find("▸ Log").is_ok(),
+            "pulsante registro compresso assente"
+        );
+        assert!(
+            sim.find("Commit di 2 file").is_err(),
+            "registro ancora visibile da compresso"
+        );
+    }
+    // Vista Branch con nome lungo nel pannello stretto: resta disegnata.
+    state.git_panel.tab = git_panel::Tab::Branch;
+    state.git_panel.branches = vec![gitview::BranchInfo {
+        name: "feature/una-branca-lunga-per-prova".into(),
+        remote: false,
+        current: true,
+        upstream: "origin/feature/una-branca-lunga-per-prova".into(),
+        ahead: 2,
+        behind: 1,
+        gone: false,
+        subject: "Messaggio di commit lungo per verificare il ritaglio".into(),
+        date: "2026-12-20".into(),
+    }];
+    let mut sim = Simulator::with_size(iced::Settings::default(), size, git_panel::view(&state));
+    let branch = sim
+        .find("feature/una-branca-lunga-per-prova")
+        .ok()
+        .and_then(|text| text.visible_bounds())
+        .expect("branca lunga non disegnata");
+    assert!(branch.height >= 10.0, "branca lunga tagliata: {branch:?}");
+}
+
 /// Alla misura predefinita (1200×750) ogni scheda delle Preferenze mostra
 /// i pulsanti in fondo con il loro testo: con il corpo a `Shrink` la
 /// scheda Editor schiacciava a zero OK/Annulla/Applica.

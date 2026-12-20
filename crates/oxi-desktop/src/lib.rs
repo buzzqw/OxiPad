@@ -246,6 +246,13 @@ struct Chrome {
     border: Color,
     text: Color,
     text_dim: Color,
+    /// Colori semantici dell'interfaccia (stati Git, avvisi, errori).
+    success: Color,
+    warning: Color,
+    danger: Color,
+    info: Color,
+    accent: Color,
+    muted: Color,
 }
 
 /// Palette dell'editor per il tema attivo (17 temi upstream più
@@ -297,6 +304,12 @@ fn chrome(state: &State) -> Chrome {
             border: Color::from_rgb(0.20, 0.23, 0.28),
             text: Color::from_rgb(0.86, 0.88, 0.92),
             text_dim: Color::from_rgb(0.45, 0.47, 0.50),
+            success: Color::from_rgb8(0x56, 0xbd, 0x5b),
+            warning: Color::from_rgb8(0xe0, 0x9a, 0x3a),
+            danger: Color::from_rgb8(0xe0, 0x6c, 0x75),
+            info: Color::from_rgb8(0x7e, 0xc8, 0xe3),
+            accent: Color::from_rgb8(0x61, 0xaf, 0xef),
+            muted: Color::from_rgb8(0x88, 0x88, 0x88),
         }
     } else {
         Chrome {
@@ -308,6 +321,12 @@ fn chrome(state: &State) -> Chrome {
             border: Color::from_rgb(0.64, 0.67, 0.72),
             text: Color::from_rgb(0.10, 0.12, 0.14),
             text_dim: Color::from_rgb(0.38, 0.40, 0.44),
+            success: Color::from_rgb8(0x2e, 0x7d, 0x32),
+            warning: Color::from_rgb8(0x9a, 0x67, 0x00),
+            danger: Color::from_rgb8(0xc6, 0x28, 0x28),
+            info: Color::from_rgb8(0x02, 0x77, 0xbd),
+            accent: Color::from_rgb8(0x15, 0x65, 0xc0),
+            muted: Color::from_rgb8(0x60, 0x60, 0x60),
         }
     };
     if let Some(def) = themes::theme_named(&state.settings.theme_name()) {
@@ -5202,11 +5221,15 @@ fn run_git_menu_command(
     operation: fn(&Path) -> Result<String, String>,
 ) -> Task<Msg> {
     state.popup_menu = None;
+    if state.git_panel.busy() {
+        state.status = "Operazione Git in corso…".to_string();
+        return Task::none();
+    }
     let Some((root, _, _)) = state.git_tab_snapshot.clone() else {
         state.status = "Nessun repository Git per questa cartella".to_string();
         return Task::none();
     };
-    state.status = "Operazione Git in corso…".to_string();
+    git_panel::log_line(state, None, "Operazione Git in corso…");
     Task::perform(async move { operation(&root) }, Msg::GitCommandDone)
 }
 

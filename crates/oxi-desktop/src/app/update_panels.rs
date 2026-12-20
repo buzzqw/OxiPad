@@ -1257,9 +1257,14 @@ pub(crate) fn update_panels(state: &mut State, msg: Msg) -> Task<Msg> {
         Msg::GitCheckout(branch) => {
             state.popup_menu = None;
             state.set_editor_keyboard(true);
+            if state.git_panel.busy() {
+                state.status = "Operazione Git in corso…".to_string();
+                return Task::none();
+            }
             let Some((root, _, _)) = state.git_tab_snapshot.clone() else {
                 return Task::none();
             };
+            git_panel::log_line(state, None, format!("Checkout {branch} in corso…"));
             return Task::perform(
                 async move { gitview::checkout_branch(&root, &branch) },
                 Msg::GitOpDone,

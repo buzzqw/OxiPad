@@ -59,6 +59,26 @@ pub struct Panel {
     pub local_config: String,
     /// Registro operazioni: (esito, riga); `None` = in corso.
     pub ops: Vec<(Option<bool>, String)>,
+    /// Registro operazioni compresso (tool window compatta).
+    pub ops_collapsed: bool,
+    /// Branca sotto il puntatore (mostra il pulsante ⋯ solo su hover).
+    pub hover_branch: Option<String>,
+    /// Conferma in attesa per un'azione distruttiva.
+    pub confirm: Option<Confirm>,
+}
+
+impl Panel {
+    /// Vero se l'ultima operazione Git registrata non è ancora conclusa.
+    pub fn busy(&self) -> bool {
+        self.ops.last().is_some_and(|(ok, _)| ok.is_none())
+    }
+}
+
+/// Azioni distruttive che chiedono conferma prima di toccare il repository.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Confirm {
+    DeleteBranch { name: String, force: bool },
+    AbortPending(gitview::Pending),
 }
 
 /// Risolutore di conflitti di un file: testo corrente e blocchi ancora aperti.
@@ -128,6 +148,10 @@ pub enum Edit {
     BranchesLoaded(Vec<gitview::BranchInfo>),
     BranchFilter(String),
     BranchOp(BranchOp, String),
+    HoverBranch(String, bool),
+    ToggleOps,
+    ConfirmAccept,
+    ConfirmCancel,
     PendingLoaded(Option<gitview::Pending>),
     AbortPending,
     ContinuePending,
@@ -245,6 +269,10 @@ fn run(
     what: &str,
     operation: impl FnOnce(&Path) -> Result<String, String> + Send + 'static,
 ) -> Task<Msg> {
+    if state.git_panel.busy() {
+        state.status = "Operazione Git in corso…".to_string();
+        return Task::none();
+    }
     let Some(root) = root(state) else {
         state.status = "Nessun repository Git per questa cartella".to_string();
         return Task::none();
@@ -259,6 +287,10 @@ fn run(
 /// Azione su una branca: quelle che servono un nome chiedono un prompt.
 fn branch_op(state: &mut State, op: BranchOp, name: String) -> Task<Msg> {
     state.popup_menu = None;
+    if state.git_panel.busy() {
+        state.status = "Operazione Git in corso…".to_string();
+        return Task::none();
+    }
     match op {
         BranchOp::Checkout => run(state, &format!("Checkout {name}"), move |root| {
             gitview::checkout_branch(root, &name).map(|()| String::new())
@@ -274,12 +306,16 @@ fn branch_op(state: &mut State, op: BranchOp, name: String) -> Task<Msg> {
         BranchOp::Rebase => run(state, &format!("Rebase su {name}"), move |root| {
             gitview::rebase_onto(root, &name)
         }),
-        BranchOp::Delete => run(state, &format!("Elimina {name}"), move |root| {
-            gitview::delete_branch(root, &name, false)
-        }),
-        BranchOp::ForceDelete => run(state, &format!("Elimina {name} (forzato)"), move |root| {
-            gitview::delete_branch(root, &name, true)
-        }),
+        BranchOp::Delete => {
+            state.git_panel.confirm = Some(Confirm::DeleteBranch { name, force: false });
+            state.set_editor_keyboard(false);
+            Task::none()
+        }
+        BranchOp::ForceDelete => {
+            state.git_panel.confirm = Some(Confirm::DeleteBranch { name, force: true });
+            state.set_editor_keyboard(false);
+            Task::none()
+        }
         BranchOp::Rename | BranchOp::NewFrom => {
             let rename = op == BranchOp::Rename;
             state.git_panel.branch_target = name.clone();
@@ -485,29 +521,40 @@ fn attention_banner<'a>(state: &'a State, c: Chrome) -> Option<Element<'a, Msg>>
     let (label, color) = match panel.pending {
         Some(gitview::Pending::Merge) => (
             format!("⚠ Merge in corso — {conflicts} file in conflitto"),
-            Color::from_rgb8(0xe0, 0x9a, 0x3a),
+            c.warning,
         ),
         Some(gitview::Pending::Rebase) => (
             format!("⚠ Rebase in corso — {conflicts} file in conflitto"),
-            Color::from_rgb8(0xe0, 0x9a, 0x3a),
+            c.warning,
         ),
-        None if panel.last_error.is_some() => (
-            "✕ Ultima operazione Git fallita".to_string(),
-            Color::from_rgb8(0xe0, 0x6c, 0x75),
-        ),
+        None if panel.last_error.is_some() => {
+            ("✕ Ultima operazione Git fallita".to_string(), c.danger)
+        }
         None => return None,
     };
+    let idle = !panel.busy();
     let mut buttons = row![].spacing(4);
     if panel.pending.is_some() {
         buttons = buttons
-            .push(dynamic_button(
+            .push(dynamic_button_enabled(
                 c,
                 "Continua",
+                idle,
                 Msg::Git(Edit::ContinuePending),
             ))
-            .push(dynamic_button(c, "Annulla", Msg::Git(Edit::AbortPending)));
+            .push(dynamic_button_enabled(
+                c,
+                "Annulla",
+                idle,
+                Msg::Git(Edit::AbortPending),
+            ));
     }
-    buttons = buttons.push(dynamic_button(c, "✨ Chiedi all'AI", Msg::Git(Edit::AskAi)));
+    buttons = buttons.push(dynamic_button_enabled(
+        c,
+        "✨ Chiedi all'AI",
+        idle,
+        Msg::Git(Edit::AskAi),
+    ));
     Some(
         column![text(label).size(11).color(color), buttons.wrap()]
             .spacing(4)
@@ -520,6 +567,7 @@ pub fn update(state: &mut State, edit: Edit) -> Task<Msg> {
     match edit {
         Edit::Tab(tab) => {
             state.git_panel.tab = tab;
+            state.git_panel.hover_branch = None;
             return refresh_tab(state);
         }
         Edit::ChooseRepo => {
@@ -573,6 +621,10 @@ pub fn update(state: &mut State, edit: Edit) -> Task<Msg> {
         Edit::StageAll => return run(state, "Stage di tutte le modifiche", gitview::stage_all),
         Edit::UnstageAll => return run(state, "Svuotamento dello stage", gitview::unstage_all),
         Edit::Stage(path, stage) => {
+            if state.git_panel.busy() {
+                state.status = "Operazione Git in corso…".to_string();
+                return Task::none();
+            }
             let what = if stage {
                 format!("Aggiunto allo stage: {path}")
             } else {
@@ -769,7 +821,44 @@ pub fn update(state: &mut State, edit: Edit) -> Task<Msg> {
         }
         Edit::BranchFilter(value) => state.git_panel.branch_filter = value,
         Edit::PendingLoaded(pending) => state.git_panel.pending = pending,
-        Edit::AbortPending => return run(state, "Annulla merge/rebase", gitview::abort_pending),
+        Edit::AbortPending => {
+            let pending = state.git_panel.pending.unwrap_or(gitview::Pending::Merge);
+            state.git_panel.confirm = Some(Confirm::AbortPending(pending));
+            state.set_editor_keyboard(false);
+        }
+        Edit::HoverBranch(name, inside) => {
+            if inside {
+                state.git_panel.hover_branch = Some(name);
+            } else if state.git_panel.hover_branch.as_deref() == Some(name.as_str()) {
+                state.git_panel.hover_branch = None;
+            }
+        }
+        Edit::ToggleOps => state.git_panel.ops_collapsed = !state.git_panel.ops_collapsed,
+        Edit::ConfirmCancel => {
+            state.git_panel.confirm = None;
+            state.set_editor_keyboard(true);
+        }
+        Edit::ConfirmAccept => {
+            let Some(confirm) = state.git_panel.confirm.take() else {
+                return Task::none();
+            };
+            state.set_editor_keyboard(true);
+            return match confirm {
+                Confirm::DeleteBranch { name, force } => {
+                    let what = if force {
+                        format!("Elimina {name} (forzato)")
+                    } else {
+                        format!("Elimina {name}")
+                    };
+                    run(state, &what, move |root| {
+                        gitview::delete_branch(root, &name, force)
+                    })
+                }
+                Confirm::AbortPending(_) => {
+                    run(state, "Annulla merge/rebase", gitview::abort_pending)
+                }
+            };
+        }
         Edit::ContinuePending => {
             return run(state, "Continua merge/rebase", gitview::continue_pending);
         }
@@ -781,6 +870,10 @@ pub fn update(state: &mut State, edit: Edit) -> Task<Msg> {
             state.git_panel.local_config = config;
         }
         Edit::Commit => {
+            if state.git_panel.busy() {
+                state.status = "Operazione Git in corso…".to_string();
+                return Task::none();
+            }
             let Some((root, entries, branch)) = state.git_tab_snapshot.clone() else {
                 state.status = "Nessun repository Git per questa cartella".to_string();
                 return Task::none();
@@ -965,37 +1058,38 @@ fn is_staged(entry: &gitview::RepoEntry) -> bool {
     !matches!(entry.staged, ' ' | '?' | '!')
 }
 
-/// Icona, colore e stato di una voce (tabella `_ICONS` upstream).
-fn describe(entry: &gitview::RepoEntry) -> (&'static str, Color, String) {
+/// Badge, colore e stato di una voce (tabella `_ICONS` upstream,
+/// resa con lettere stile IDE e colori semantici del tema).
+fn describe(entry: &gitview::RepoEntry, c: Chrome) -> (&'static str, Color, String) {
     let code = if matches!(entry.staged, ' ' | '?') {
         entry.unstaged
     } else {
         entry.staged
     };
-    let (icon, color, label) = match code {
-        'A' => ("＋", Color::from_rgb8(0x56, 0xbd, 0x5b), "aggiunto"),
-        'D' => ("－", Color::from_rgb8(0xe0, 0x6c, 0x75), "eliminato"),
-        '?' => ("?", Color::from_rgb8(0x88, 0x88, 0x88), "non tracciato"),
-        'R' => ("➜", Color::from_rgb8(0x61, 0xaf, 0xef), "rinominato"),
-        'U' => ("!", Color::from_rgb8(0xe0, 0x6c, 0x75), "conflitto"),
-        _ => ("✎", Color::from_rgb8(0xf0, 0xb4, 0x29), "modificato"),
+    let (badge, color, label) = match code {
+        'A' => ("A", c.success, "aggiunto"),
+        'D' => ("D", c.danger, "eliminato"),
+        '?' => ("?", c.muted, "non tracciato"),
+        'R' | 'C' => ("R", c.info, "rinominato"),
+        'U' => ("!", c.danger, "conflitto"),
+        _ => ("M", c.warning, "modificato"),
     };
     let label = if !matches!(entry.staged, ' ' | '?') && !matches!(entry.unstaged, ' ' | '?') {
         format!("staged + {label}")
     } else {
         label.to_string()
     };
-    (icon, color, label)
+    (badge, color, label)
 }
 
 /// Colore di una riga di diff (`_colorize_diff` upstream).
 fn diff_color(line: &str, c: Chrome) -> Color {
     if line.starts_with('+') && !line.starts_with("+++") {
-        Color::from_rgb8(0x56, 0xbd, 0x5b)
+        c.success
     } else if line.starts_with('-') && !line.starts_with("---") {
-        Color::from_rgb8(0xe0, 0x6c, 0x75)
+        c.danger
     } else if line.starts_with("@@") {
-        Color::from_rgb8(0x61, 0xaf, 0xef)
+        c.accent
     } else {
         c.text
     }
@@ -1008,6 +1102,7 @@ fn small(label: String, c: Chrome) -> iced::widget::Text<'static> {
 pub fn view(state: &State) -> Element<'_, Msg> {
     let c = chrome(state);
     let panel = &state.git_panel;
+    let busy = panel.busy();
     let (repo_label, branch_label) = match &state.git_tab_snapshot {
         Some((root, _, branch)) => (
             root.file_name().map_or_else(
@@ -1021,14 +1116,9 @@ pub fn view(state: &State) -> Element<'_, Msg> {
     let header = row![
         text(repo_label).size(11).color(c.text).width(Length::Fill),
         // Clic sulla branch: cambio rapido (menu delle branch).
-        mouse_area(
-            text(branch_label)
-                .size(11)
-                .color(Color::from_rgb8(0x7e, 0xc8, 0xe3))
-        )
-        .on_press(Msg::GitBranchMenu),
+        mouse_area(text(branch_label).size(11).color(c.info)).on_press(Msg::GitBranchMenu),
         dynamic_button(c, "Repo…", Msg::Git(Edit::ChooseRepo)),
-        dynamic_button(c, "↻", Msg::GitRefresh),
+        dynamic_button_enabled(c, "↻", !busy, Msg::GitRefresh),
     ]
     .spacing(4)
     .align_y(iced::Alignment::Center)
@@ -1047,18 +1137,52 @@ pub fn view(state: &State) -> Element<'_, Msg> {
         .into();
     };
     let actions = row![
-        dynamic_button(c, "↓ Pull", Msg::Git(Edit::Pull)),
-        dynamic_button(c, "✓ Commit", Msg::Git(Edit::Commit)),
-        dynamic_button(c, "↑ Push", Msg::Git(Edit::Push)),
-        dynamic_button(c, "≡ Stash", Msg::Git(Edit::Stash)),
-        dynamic_button(c, "⋯", Msg::GitActionsMenu),
+        dynamic_button_enabled(c, "↓ Pull", !busy, Msg::Git(Edit::Pull)),
+        dynamic_button_enabled(c, "✓ Commit", !busy, Msg::Git(Edit::Commit)),
+        dynamic_button_enabled(c, "↑ Push", !busy, Msg::Git(Edit::Push)),
+        dynamic_button_enabled(c, "≡ Stash", !busy, Msg::Git(Edit::Stash)),
+        dynamic_button_enabled(c, "⋯", !busy, Msg::GitActionsMenu),
     ]
     .spacing(4)
     .padding(Padding::from([0.0, 6.0]))
     .wrap()
     .vertical_spacing(4.0);
+    let busy_line: Option<Element<'_, Msg>> = busy.then(|| {
+        container(
+            row![
+                text("⟳").size(11).color(c.info),
+                text("Operazione Git in corso…").size(11).color(c.info),
+            ]
+            .spacing(6)
+            .align_y(iced::Alignment::Center),
+        )
+        .padding(Padding::from([2.0, 8.0]))
+        .width(Length::Fill)
+        .into()
+    });
     let banner: Element<'_, Msg> = attention_banner(state, c)
         .unwrap_or_else(|| Space::new().height(Length::Fixed(0.0)).into());
+    // Schede in alto, subito sotto intestazione/azioni: come una tool
+    // window IDE, con il registro operazioni comprimibile a destra.
+    let mut tab_items: Vec<Element<'_, Msg>> = TABS
+        .iter()
+        .map(|(tab, label)| panel_tab(label, panel.tab == *tab, Msg::Git(Edit::Tab(*tab)), c))
+        .collect();
+    tab_items.push(Space::new().width(Length::Fill).into());
+    tab_items.push(dynamic_button(
+        c,
+        if panel.ops_collapsed {
+            "▸ Log"
+        } else {
+            "▾ Log"
+        },
+        Msg::Git(Edit::ToggleOps),
+    ));
+    let tabs = row(tab_items)
+        .spacing(2)
+        .padding(Padding::from([2.0, 6.0]))
+        .align_y(iced::Alignment::Center)
+        .wrap();
     let body: Element<'_, Msg> = match panel.tab {
         Tab::Status => status_view(state, entries, c),
         Tab::Log => log_view(panel, c),
@@ -1066,41 +1190,38 @@ pub fn view(state: &State) -> Element<'_, Msg> {
         Tab::Branch => branch_view(state, c),
         Tab::Config => config_view(panel, c),
     };
-    let tabs = row(TABS
-        .iter()
-        .map(|(tab, label)| panel_tab(label, panel.tab == *tab, Msg::Git(Edit::Tab(*tab)), c)))
-    .spacing(2)
-    .padding(Padding::from([2.0, 6.0]))
-    .wrap();
-    let ops = scrollable(
-        column(panel.ops.iter().rev().take(20).map(|(ok, line)| {
-            let color = match ok {
-                Some(true) => Color::from_rgb8(0x56, 0xbd, 0x5b),
-                Some(false) => Color::from_rgb8(0xe0, 0x6c, 0x75),
-                None => c.text_dim,
-            };
-            text(line.clone())
-                .size(10)
-                .font(Font::MONOSPACE)
-                .color(color)
-                .into()
-        }))
-        .spacing(1),
-    )
-    .height(Length::Fixed(80.0));
-    column![
-        header,
-        actions,
-        banner,
-        container(body).height(Length::Fill),
-        tabs,
-        container(ops)
+    let mut root = column![header, actions].spacing(4).height(Length::Fill);
+    if let Some(line) = busy_line {
+        root = root.push(line);
+    }
+    root = root.push(banner);
+    root = root.push(tabs);
+    root = root.push(container(body).height(Length::Fill));
+    if !panel.ops_collapsed {
+        root = root.push(
+            container(
+                scrollable(
+                    column(panel.ops.iter().rev().take(20).map(|(ok, line)| {
+                        let color = match ok {
+                            Some(true) => c.success,
+                            Some(false) => c.danger,
+                            None => c.text_dim,
+                        };
+                        text(line.clone())
+                            .size(10)
+                            .font(Font::MONOSPACE)
+                            .color(color)
+                            .into()
+                    }))
+                    .spacing(1),
+                )
+                .height(Length::Fixed(80.0)),
+            )
             .padding(Padding::from([2.0, 6.0]))
             .width(Length::Fill),
-    ]
-    .spacing(4)
-    .height(Length::Fill)
-    .into()
+        );
+    }
+    root.into()
 }
 
 fn visible_entries<'a>(
@@ -1119,6 +1240,7 @@ fn status_view<'a>(
     entries: &'a [gitview::RepoEntry],
     c: Chrome,
 ) -> Element<'a, Msg> {
+    let busy = state.git_panel.busy();
     let visible = visible_entries(entries, &state.git_panel.filter);
     let filter = text_input("Filtra file…", &state.git_panel.filter)
         .on_input(|value| Msg::Git(Edit::Filter(value)))
@@ -1129,8 +1251,8 @@ fn status_view<'a>(
             .padding(Padding::from([0.0, 6.0]))
             .width(Length::Fill),
         row![
-            dynamic_button(c, "Stage all", Msg::Git(Edit::StageAll)),
-            dynamic_button(c, "Unstage all", Msg::Git(Edit::UnstageAll)),
+            dynamic_button_enabled(c, "Stage all", !busy, Msg::Git(Edit::StageAll)),
+            dynamic_button_enabled(c, "Unstage all", !busy, Msg::Git(Edit::UnstageAll)),
         ]
         .spacing(4)
         .padding(Padding::from([0.0, 6.0])),
@@ -1148,87 +1270,134 @@ fn status_view<'a>(
         );
     }
     let selected = state.git_panel.selected.as_deref();
-    for entry in &visible {
-        let staged = is_staged(entry);
-        let (icon, color, label) = describe(entry);
-        let path = entry.path.clone();
-        let line = row![
-            dynamic_button(
-                c,
-                if staged { "☑" } else { "☐" },
-                Msg::Git(Edit::Stage(path.clone(), !staged)),
-            ),
-            text(icon).size(11).color(color).width(Length::Fixed(14.0)),
-            text(entry.path.clone())
-                .size(11)
-                .font(Font::MONOSPACE)
-                .color(c.text)
-                .width(Length::Fill),
-            text(if gitview::is_conflict(entry) {
-                String::new()
-            } else {
-                label
-            })
-            .size(10)
-            .color(c.text_dim),
-        ]
-        .spacing(4)
-        .align_y(iced::Alignment::Center)
-        .padding(Padding::from([0.0, 6.0]));
-        let conflict = gitview::is_conflict(entry);
-        let line = if conflict {
-            line.push(dynamic_button(
-                c,
-                "Risolvi…",
-                Msg::Git(Edit::ConflictOpen(path.clone())),
-            ))
-        } else {
-            line
-        };
-        let highlight = selected == Some(entry.path.as_str());
-        let row = list_row_button(
-            c,
-            container(line).width(Length::Fill),
-            highlight,
-            Some(c.tab_active),
-            Msg::Git(Edit::Select(path.clone())),
-        );
+    let staged: Vec<&gitview::RepoEntry> =
+        visible.iter().filter(|e| is_staged(e)).copied().collect();
+    let unstaged: Vec<&gitview::RepoEntry> = visible
+        .iter()
+        .filter(|e| !is_staged(e) && !e.is_untracked())
+        .copied()
+        .collect();
+    let untracked: Vec<&gitview::RepoEntry> = visible
+        .iter()
+        .filter(|e| e.is_untracked())
+        .copied()
+        .collect();
+    // Albero stile IDE: tre sezioni con conteggio, badge M/A/D/R/?/!.
+    for (title, group) in [
+        ("Modifiche in stage", staged),
+        ("Modifiche", unstaged),
+        ("Non tracciati", untracked),
+    ] {
+        if group.is_empty() {
+            continue;
+        }
         list = list.push(
-            mouse_area(row)
-                .on_double_click(if conflict {
-                    Msg::Git(Edit::ConflictOpen(path.clone()))
-                } else {
-                    Msg::Git(Edit::OpenFile(path.clone()))
-                })
-                .on_right_press(Msg::PopupOpen(vec![
-                    PopupItem::Item(
-                        "Aggiungi allo stage".to_string(),
-                        Msg::Git(Edit::Stage(path.clone(), true)),
-                    ),
-                    PopupItem::Item(
-                        "Rimuovi dallo stage".to_string(),
-                        Msg::Git(Edit::Stage(path.clone(), false)),
-                    ),
-                    PopupItem::Sep,
-                    PopupItem::Item(
-                        "Mostra diff".to_string(),
-                        Msg::Git(Edit::ShowDiff(Some(path.clone()))),
-                    ),
-                    PopupItem::Item(
-                        "Apri nell'editor".to_string(),
-                        Msg::Git(Edit::OpenFile(path.clone())),
-                    ),
-                    PopupItem::Item(
-                        "Apri su GitHub/GitLab".to_string(),
-                        Msg::Git(Edit::OpenRemote(path.clone())),
-                    ),
-                    PopupItem::Sep,
-                    PopupItem::Item(
-                        "Annulla modifiche…".to_string(),
-                        Msg::Git(Edit::Discard(path.clone())),
-                    ),
-                ])),
+            container(
+                row![
+                    text(title).size(10).color(c.text_dim),
+                    text(group.len().to_string()).size(10).color(c.text_dim),
+                ]
+                .spacing(4)
+                .align_y(iced::Alignment::Center),
+            )
+            .padding(Padding::from([6.0, 8.0]))
+            .width(Length::Fill),
         );
+        for entry in group {
+            let staged_entry = is_staged(entry);
+            let (badge, color, label) = describe(entry, c);
+            let path = entry.path.clone();
+            let badge = container(text(badge).size(10).font(Font::MONOSPACE).color(color))
+                .width(Length::Fixed(18.0))
+                .center_x(Length::Fixed(18.0))
+                .style(move |_| container::Style {
+                    border: iced::Border {
+                        color,
+                        width: 1.0,
+                        radius: 3.0.into(),
+                    },
+                    ..Default::default()
+                });
+            let line = row![
+                dynamic_button_enabled(
+                    c,
+                    if staged_entry { "☑" } else { "☐" },
+                    !busy,
+                    Msg::Git(Edit::Stage(path.clone(), !staged_entry)),
+                ),
+                badge,
+                text(entry.path.clone())
+                    .size(11)
+                    .font(Font::MONOSPACE)
+                    .color(c.text)
+                    .width(Length::Fill),
+                text(if gitview::is_conflict(entry) {
+                    String::new()
+                } else {
+                    label
+                })
+                .size(10)
+                .color(c.text_dim),
+            ]
+            .spacing(4)
+            .align_y(iced::Alignment::Center)
+            .padding(Padding::from([0.0, 6.0]));
+            let conflict = gitview::is_conflict(entry);
+            let line = if conflict {
+                line.push(dynamic_button_enabled(
+                    c,
+                    "Risolvi…",
+                    !busy,
+                    Msg::Git(Edit::ConflictOpen(path.clone())),
+                ))
+            } else {
+                line
+            };
+            let highlight = selected == Some(entry.path.as_str());
+            let row = list_row_button(
+                c,
+                container(line).width(Length::Fill),
+                highlight,
+                Some(c.tab_active),
+                Msg::Git(Edit::Select(path.clone())),
+            );
+            list = list.push(
+                mouse_area(row)
+                    .on_double_click(if conflict {
+                        Msg::Git(Edit::ConflictOpen(path.clone()))
+                    } else {
+                        Msg::Git(Edit::OpenFile(path.clone()))
+                    })
+                    .on_right_press(Msg::PopupOpen(vec![
+                        PopupItem::Item(
+                            "Aggiungi allo stage".to_string(),
+                            Msg::Git(Edit::Stage(path.clone(), true)),
+                        ),
+                        PopupItem::Item(
+                            "Rimuovi dallo stage".to_string(),
+                            Msg::Git(Edit::Stage(path.clone(), false)),
+                        ),
+                        PopupItem::Sep,
+                        PopupItem::Item(
+                            "Mostra diff".to_string(),
+                            Msg::Git(Edit::ShowDiff(Some(path.clone()))),
+                        ),
+                        PopupItem::Item(
+                            "Apri nell'editor".to_string(),
+                            Msg::Git(Edit::OpenFile(path.clone())),
+                        ),
+                        PopupItem::Item(
+                            "Apri su GitHub/GitLab".to_string(),
+                            Msg::Git(Edit::OpenRemote(path.clone())),
+                        ),
+                        PopupItem::Sep,
+                        PopupItem::Item(
+                            "Annulla modifiche…".to_string(),
+                            Msg::Git(Edit::Discard(path.clone())),
+                        ),
+                    ])),
+            );
+        }
     }
     let staged_count = visible.iter().filter(|entry| is_staged(entry)).count();
     let summary = if state.git_panel.filter.trim().is_empty() {
@@ -1263,7 +1432,7 @@ fn log_view(panel: &Panel, c: Chrome) -> Element<'_, Msg> {
                     text(entry.short.clone())
                         .size(11)
                         .font(Font::MONOSPACE)
-                        .color(Color::from_rgb8(0xf0, 0xb4, 0x29)),
+                        .color(c.warning),
                     text(entry.date.clone()).size(10).color(c.text_dim),
                     text(entry.author.clone()).size(10).color(c.text_dim),
                 ]
@@ -1315,8 +1484,13 @@ fn diff_view(panel: &Panel, c: Chrome) -> Element<'_, Msg> {
     .into()
 }
 
-fn branch_row<'a>(info: &gitview::BranchInfo, c: Chrome) -> Element<'a, Msg> {
-    let accent = Color::from_rgb8(0x7e, 0xc8, 0xe3);
+fn branch_row<'a>(
+    info: &gitview::BranchInfo,
+    c: Chrome,
+    hovered: bool,
+    busy: bool,
+) -> Element<'a, Msg> {
+    let accent = c.info;
     let mut head = row![
         text(if info.current { "★" } else { " " })
             .size(11)
@@ -1328,25 +1502,13 @@ fn branch_row<'a>(info: &gitview::BranchInfo, c: Chrome) -> Element<'a, Msg> {
     .spacing(6)
     .align_y(iced::Alignment::Center);
     if info.ahead > 0 {
-        head = head.push(
-            text(format!("↑{}", info.ahead))
-                .size(10)
-                .color(Color::from_rgb8(0x56, 0xbd, 0x5b)),
-        );
+        head = head.push(text(format!("↑{}", info.ahead)).size(10).color(c.success));
     }
     if info.behind > 0 {
-        head = head.push(
-            text(format!("↓{}", info.behind))
-                .size(10)
-                .color(Color::from_rgb8(0xe0, 0x9a, 0x3a)),
-        );
+        head = head.push(text(format!("↓{}", info.behind)).size(10).color(c.warning));
     }
     if info.gone {
-        head = head.push(
-            text("✕ remoto assente")
-                .size(10)
-                .color(Color::from_rgb8(0xe0, 0x6c, 0x75)),
-        );
+        head = head.push(text("✕ remoto assente").size(10).color(c.danger));
     }
     let mut detail = info.subject.clone();
     if !info.date.is_empty() {
@@ -1380,15 +1542,28 @@ fn branch_row<'a>(info: &gitview::BranchInfo, c: Chrome) -> Element<'a, Msg> {
     } else {
         BranchOp::Checkout
     };
-    row![
-        mouse_area(main)
-            .on_double_click(Msg::Git(Edit::BranchOp(default, info.name.clone())))
-            .on_right_press(Msg::PopupOpen(items.clone())),
-        dynamic_button(c, "⋯", Msg::PopupOpen(items)),
-    ]
-    .spacing(2)
-    .align_y(iced::Alignment::Center)
-    .into()
+    let main = mouse_area(main)
+        .on_double_click(Msg::Git(Edit::BranchOp(default, info.name.clone())))
+        .on_right_press(Msg::PopupOpen(items.clone()));
+    // Il pulsante ⋯ compare solo sulla riga sotto il puntatore (o sulla
+    // branca corrente): meno rumore nel pannello stretto.
+    let action: Element<'a, Msg> = if (hovered || info.current) && !busy {
+        dynamic_button(c, "⋯", Msg::PopupOpen(items))
+    } else {
+        Space::new()
+            .width(Length::Fixed(22.0))
+            .height(Length::Fixed(22.0))
+            .into()
+    };
+    let content: Element<'a, Msg> = row![main, action]
+        .spacing(2)
+        .align_y(iced::Alignment::Center)
+        .into();
+    let name = info.name.clone();
+    mouse_area(content)
+        .on_enter(Msg::Git(Edit::HoverBranch(name.clone(), true)))
+        .on_exit(Msg::Git(Edit::HoverBranch(name, false)))
+        .into()
 }
 
 /// Voci del menu di una branca, come nel popup «Git Branches» di IntelliJ.
@@ -1450,6 +1625,9 @@ fn branch_view(state: &State, c: Chrome) -> Element<'_, Msg> {
         .filter(|b| b.remote)
         .filter(shown)
         .collect();
+    let busy = panel.busy();
+    let hovered =
+        |info: &gitview::BranchInfo| panel.hover_branch.as_deref() == Some(info.name.as_str());
     let filter = text_input("Cerca una branca…", &panel.branch_filter)
         .on_input(|value| Msg::Git(Edit::BranchFilter(value)))
         .padding(Padding::from([3.0, 6.0]))
@@ -1460,11 +1638,11 @@ fn branch_view(state: &State, c: Chrome) -> Element<'_, Msg> {
     let mut list = column![].spacing(1);
     list = list.push(section(format!("LOCALI ({})", local.len())));
     for info in &local {
-        list = list.push(branch_row(info, c));
+        list = list.push(branch_row(info, c, hovered(info), busy));
     }
     list = list.push(section(format!("REMOTE ({})", remote.len())));
     for info in &remote {
-        list = list.push(branch_row(info, c));
+        list = list.push(branch_row(info, c, hovered(info), busy));
     }
     if local.is_empty() && remote.is_empty() {
         list = list.push(
@@ -1481,8 +1659,8 @@ fn branch_view(state: &State, c: Chrome) -> Element<'_, Msg> {
             .padding(Padding::from([0.0, 6.0]))
             .width(Length::Fill),
         row![
-            dynamic_button(c, "Nuova branca", Msg::GitNewBranchPrompt),
-            dynamic_button(c, "↻ Fetch", Msg::Git(Edit::Fetch)),
+            dynamic_button_enabled(c, "Nuova branca", !busy, Msg::GitNewBranchPrompt),
+            dynamic_button_enabled(c, "↻ Fetch", !busy, Msg::Git(Edit::Fetch)),
         ]
         .spacing(4)
         .padding(Padding::from([0.0, 6.0])),
@@ -1603,8 +1781,8 @@ pub fn conflict_overlay(state: &State) -> Element<'_, Msg> {
     let Some(dialog) = &state.git_conflict else {
         return Space::new().into();
     };
-    let ours_color = Color::from_rgb8(0x56, 0xbd, 0x5b);
-    let theirs_color = Color::from_rgb8(0x7e, 0xc8, 0xe3);
+    let ours_color = c.success;
+    let theirs_color = c.info;
     let code = |lines: &[String], color: Color| {
         container(
             text(if lines.is_empty() {
@@ -1877,6 +2055,44 @@ pub fn credentials_overlay(state: &State) -> Element<'_, Msg> {
     .padding(Padding::from(20))
     .style(move |_| overlay_style(c, dark));
     centered(panel, Msg::Git(Edit::CredentialsCancel))
+}
+
+/// Conferma per azioni Git distruttive (elimina branca, annulla merge/rebase).
+pub fn confirm_overlay(state: &State) -> Element<'_, Msg> {
+    let c = chrome(state);
+    let dark = state.settings.is_dark();
+    let Some(confirm) = &state.git_panel.confirm else {
+        return Space::new().into();
+    };
+    let message = match confirm {
+        Confirm::DeleteBranch { name, force: true } => format!(
+            "Eliminare forzatamente la branca «{name}»?\nLe modifiche non unite andranno perse."
+        ),
+        Confirm::DeleteBranch { name, force: false } => format!("Eliminare la branca «{name}»?"),
+        Confirm::AbortPending(gitview::Pending::Merge) => {
+            "Annullare il merge in corso?\nLe modifiche non salvate andranno perse.".to_string()
+        }
+        Confirm::AbortPending(gitview::Pending::Rebase) => {
+            "Annullare il rebase in corso?\nLe modifiche non salvate andranno perse.".to_string()
+        }
+    };
+    let panel = container(
+        column![
+            text("Git").size(18).color(c.text),
+            text(message).size(13).color(c.text),
+            row![
+                Space::new().width(Length::Fill),
+                settings_button(c, "Sì", Msg::Git(Edit::ConfirmAccept)),
+                settings_button(c, "No", Msg::Git(Edit::ConfirmCancel)),
+            ]
+            .spacing(8),
+        ]
+        .spacing(12),
+    )
+    .width(Length::Fixed(460.0))
+    .padding(Padding::from(20))
+    .style(move |_| overlay_style(c, dark));
+    centered(panel, Msg::Git(Edit::ConfirmCancel))
 }
 
 fn centered<'a>(panel: iced::widget::Container<'a, Msg>, outside: Msg) -> Element<'a, Msg> {

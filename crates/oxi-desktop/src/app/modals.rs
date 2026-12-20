@@ -43,6 +43,7 @@ pub(crate) enum Modal {
     BuildAi,
     GitCredentials,
     GitDiscard,
+    GitConfirm,
     CustomizeToolbar,
     PluginPassword,
     SpreadsheetSave,
@@ -62,7 +63,7 @@ pub(crate) enum Modal {
 
 impl Modal {
     /// Ordine di disegno di dialoghi aperti nello stesso messaggio.
-    pub(crate) const ALL: [Modal; 50] = [
+    pub(crate) const ALL: [Modal; 51] = [
         Modal::Sort,
         Modal::Prompt,
         Modal::Crypto,
@@ -98,6 +99,7 @@ impl Modal {
         Modal::BuildAi,
         Modal::GitCredentials,
         Modal::GitDiscard,
+        Modal::GitConfirm,
         Modal::CustomizeToolbar,
         Modal::PluginPassword,
         Modal::SpreadsheetSave,
@@ -155,6 +157,7 @@ impl State {
             Modal::BuildAi => self.build_ai.is_some(),
             Modal::GitCredentials => self.git_credentials.is_some(),
             Modal::GitDiscard => self.git_discard.is_some(),
+            Modal::GitConfirm => self.git_panel.confirm.is_some(),
             Modal::CustomizeToolbar => self.toolbar_dialog.is_some(),
             Modal::PluginPassword => self.pending_plugin.is_some(),
             Modal::SpreadsheetSave => self.pending_spreadsheet_save.is_some(),
@@ -376,6 +379,10 @@ impl State {
                 self.git_discard = None;
                 self.set_editor_keyboard(true);
             }
+            Modal::GitConfirm => {
+                self.git_panel.confirm = None;
+                self.set_editor_keyboard(true);
+            }
             Modal::CustomizeToolbar => {
                 self.toolbar_dialog = None;
                 self.set_editor_keyboard(true);
@@ -495,6 +502,7 @@ impl State {
             Modal::BuildAi => build_panel::ai_overlay(self),
             Modal::GitCredentials => git_panel::credentials_overlay(self),
             Modal::GitDiscard => git_panel::discard_overlay(self),
+            Modal::GitConfirm => git_panel::confirm_overlay(self),
             Modal::CustomizeToolbar => customize_toolbar::overlay(self),
             Modal::PluginPassword => password_overlay(self),
             Modal::SpreadsheetSave => spreadsheet_save_overlay(self),

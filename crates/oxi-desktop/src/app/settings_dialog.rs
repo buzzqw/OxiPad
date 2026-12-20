@@ -91,6 +91,29 @@ pub(crate) fn dynamic_button<'a>(c: Chrome, label: &str, message: Msg) -> Elemen
     .into()
 }
 
+/// Come [`dynamic_button`], ma disabilitato (dimmed e non cliccabile)
+/// quando `enabled` è falso: durante le operazioni Git in corso.
+pub(crate) fn dynamic_button_enabled<'a>(
+    c: Chrome,
+    label: &str,
+    enabled: bool,
+    message: Msg,
+) -> Element<'a, Msg> {
+    iced::widget::button(
+        text(label.to_string())
+            .size(12)
+            .font(iced::Font {
+                weight: iced::font::Weight::Medium,
+                ..Default::default()
+            })
+            .color(if enabled { c.text } else { c.text_dim }),
+    )
+    .on_press_maybe(enabled.then_some(message))
+    .padding(Padding::from([5.0, 10.0]))
+    .style(chrome_button_style(c, 4.0))
+    .into()
+}
+
 pub(crate) fn settings_divider(c: Chrome) -> Element<'static, Msg> {
     container(Space::new().height(Length::Fixed(1.0)))
         .width(Length::Fill)
