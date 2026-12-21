@@ -38,19 +38,136 @@ const ACCENT: Color = Color::from_rgb(0.19, 0.55, 0.78);
 const RED: Color = Color::from_rgb(0.88, 0.31, 0.31);
 const GREEN: Color = Color::from_rgb(0.25, 0.65, 0.35);
 
+/// Una ricerca completa (query + opzioni), per cronologia e preferiti.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct HistoryRecord {
+    pub query: String,
+    pub mode: u8,
+    pub case: bool,
+    pub word: bool,
+}
+
+impl HistoryRecord {
+    fn from_params(params: &Params) -> Self {
+        Self {
+            query: params.query.clone(),
+            mode: mode_index(params.mode),
+            case: params.case,
+            word: params.word,
+        }
+    }
+
+    fn label(&self) -> String {
+        let mut tags: Vec<&str> = Vec::new();
+        match Mode::ALL[usize::from(self.mode).min(2)] {
+            Mode::Text => {}
+            Mode::Regex => tags.push("Regex"),
+            Mode::Like => tags.push("LIKE"),
+        }
+        if self.case {
+            tags.push("Aa");
+        }
+        if self.word {
+            tags.push(r"\b");
+        }
+        if tags.is_empty() {
+            self.query.clone()
+        } else {
+            format!("{}  [{}]", self.query, tags.join(" "))
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for HistoryRecord {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Raw {
+            Text(String),
+            Full {
+                query: String,
+                #[serde(default)]
+                mode: u8,
+                #[serde(default)]
+                case: bool,
+                #[serde(default)]
+                word: bool,
+            },
+        }
+        Ok(match Raw::deserialize(deserializer)? {
+            Raw::Text(query) => HistoryRecord {
+                query,
+                mode: 0,
+                case: false,
+                word: false,
+            },
+            Raw::Full {
+                query,
+                mode,
+                case,
+                word,
+            } => HistoryRecord {
+                query,
+                mode: mode.min(2),
+                case,
+                word,
+            },
+        })
+    }
+}
+
+/// Ambito della ricerca nella barra unica.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScopeKind {
+    Document,
+    Selection,
+    Folder,
+}
+
+impl ScopeKind {
+    pub const ALL: [ScopeKind; 3] = [ScopeKind::Document, ScopeKind::Selection, ScopeKind::Folder];
+
+    fn of(i: u8) -> Self {
+        Self::ALL[usize::from(i).min(2)]
+    }
+
+    fn index(self) -> u8 {
+        Self::ALL
+            .iter()
+            .position(|scope| *scope == self)
+            .unwrap_or(0) as u8
+    }
+}
+
+impl std::fmt::Display for ScopeKind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            ScopeKind::Document => "Documento",
+            ScopeKind::Selection => "Selezione",
+            ScopeKind::Folder => "Cartella",
+        })
+    }
+}
+
 /// Opzioni ricordate tra una sessione e l'altra.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Saved {
-    pub history: Vec<String>,
+    pub history: Vec<HistoryRecord>,
+    pub saved_queries: Vec<HistoryRecord>,
     pub mode: u8,
     pub case: bool,
     pub word: bool,
     pub append: bool,
     pub auto_search: bool,
     pub auto_refresh: bool,
+    pub scope: u8,
     pub dir: String,
     pub glob: String,
+    pub exclude: String,
     pub recursive: bool,
     pub hidden: bool,
     pub filter_mode: u8,
@@ -60,14 +177,17 @@ impl Default for Saved {
     fn default() -> Self {
         Self {
             history: Vec::new(),
+            saved_queries: Vec::new(),
             mode: 0,
             case: false,
             word: false,
             append: false,
-            auto_search: false,
-            auto_refresh: false,
+            auto_search: true,
+            auto_refresh: true,
+            scope: 0,
             dir: String::new(),
             glob: String::new(),
+            exclude: String::new(),
             recursive: true,
             hidden: false,
             filter_mode: 0,
@@ -79,8 +199,16 @@ fn mode_of(i: u8) -> Mode {
     Mode::ALL[usize::from(i).min(2)]
 }
 
+fn mode_index(mode: Mode) -> u8 {
+    Mode::ALL.iter().position(|m| *m == mode).unwrap_or(0) as u8
+}
+
 fn filter_mode_of(i: u8) -> FilterMode {
     FilterMode::ALL[usize::from(i).min(2)]
+}
+
+fn scope_of(pq: &Pq) -> ScopeKind {
+    ScopeKind::of(pq.saved.scope)
 }
 
 /// Parametri con cui è stata fatta una ricerca (per evidenziare e
@@ -134,25 +262,28 @@ pub enum Row {
 pub enum Edit {
     Open,
     Query(String),
+    Scope(ScopeKind),
     Mode(Mode),
     Case(bool),
     Word(bool),
     Append(bool),
     AutoSearch(bool),
     AutoRefresh(bool),
-    InSelection(bool),
+    Help(bool),
     Search,
     AutoFire(u64),
     History,
-    HistoryPick(String),
+    HistoryPick(HistoryRecord),
+    SaveCurrentQuery,
+    SavedQueryPick(HistoryRecord),
     HistoryClear,
     Dir(String),
     Browse,
     Browsed(Option<PathBuf>),
     Glob(String),
+    Exclude(String),
     Recursive(bool),
     Hidden(bool),
-    SearchFiles,
     StopFiles,
     FilesEvent(u64, FilesMsg),
     Filter(String),
@@ -161,10 +292,12 @@ pub enum Edit {
     ReplaceSelected,
     ReplaceAll,
     ReplaceFiles,
+    StopReplace,
     ReplaceFilesConfirm(bool),
     ReplaceFilesDone(Box<pq::ReplaceOutcome>),
     Prev,
     Next,
+    PickGroup(usize),
     ExpandAll,
     CollapseAll,
     Clear,
@@ -188,6 +321,7 @@ pub struct Pq {
     pub saved: Saved,
     pub query: String,
     pub in_selection: bool,
+    pub help_open: bool,
     pub regex_error: Option<String>,
     pub filter: String,
     pub replace: String,
@@ -203,6 +337,7 @@ pub struct Pq {
     next_id: u64,
     debounce: u64,
     files_run: Option<(u64, Arc<AtomicBool>)>,
+    replace_stop: Option<Arc<AtomicBool>>,
     pub confirm_files: Option<usize>,
     pub replacing: bool,
     /// Ultima ricerca nel documento (per aggiornarla).
@@ -221,6 +356,7 @@ fn ensure_loaded(state: &mut State) {
     if state.pq.saved.dir.is_empty() {
         state.pq.saved.dir = find_dock::search_root(state).display().to_string();
     }
+    state.pq.in_selection = scope_of(&state.pq) == ScopeKind::Selection;
     state.pq.summary = "Nessuna ricerca effettuata.".into();
 }
 
@@ -229,10 +365,11 @@ fn save(state: &mut State) {
     state.settings.set_string("pq/state", &text);
 }
 
-fn add_history(state: &mut State, query: &str) {
+fn add_history(state: &mut State, params: &Params) {
+    let record = HistoryRecord::from_params(params);
     let history = &mut state.pq.saved.history;
-    history.retain(|q| q != query);
-    history.insert(0, query.to_string());
+    history.retain(|entry| entry != &record);
+    history.insert(0, record);
     history.truncate(HISTORY_MAX);
     save(state);
 }
@@ -243,6 +380,25 @@ fn params(pq: &Pq) -> Params {
         mode: mode_of(pq.saved.mode),
         case: pq.saved.case,
         word: pq.saved.word,
+    }
+}
+
+fn apply_record(pq: &mut Pq, record: &HistoryRecord) {
+    pq.query = record.query.clone();
+    pq.saved.mode = record.mode.min(2);
+    pq.saved.case = record.case;
+    pq.saved.word = record.word;
+    validate(pq);
+}
+
+fn auto_rerun_doc(state: &mut State) {
+    if state.pq.saved.auto_search
+        && !state.pq.query.is_empty()
+        && state.pq.regex_error.is_none()
+        && scope_of(&state.pq) != ScopeKind::Folder
+    {
+        let refresh = state.pq.last_doc.is_some();
+        search_doc(state, refresh);
     }
 }
 
@@ -413,10 +569,15 @@ fn search_doc(state: &mut State, refresh: bool) {
             let hi = (to - start).min(line.len());
             if lo <= hi && line.is_char_boundary(lo) && line.is_char_boundary(hi) {
                 for col in matcher.columns(&line[lo..hi]) {
+                    let full_col = col + lo;
+                    let span = matcher
+                        .span_at(line, full_col)
+                        .unwrap_or((full_col, full_col));
                     hits.push(Hit {
                         file: path.clone(),
                         line: index,
-                        col: col + lo,
+                        col: full_col,
+                        span,
                         text: line.to_string(),
                     });
                 }
@@ -435,7 +596,7 @@ fn search_doc(state: &mut State, refresh: bool) {
         hits = pq::search_lines(&matcher, &path, lines);
     }
     if !refresh {
-        add_history(state, &pq_params.query);
+        add_history(state, &pq_params);
     }
     let previous = if refresh { state.pq.last_doc } else { None };
     if hits.is_empty() && !refresh {
@@ -540,7 +701,7 @@ fn search_files(state: &mut State) -> Task<Msg> {
     if let Some((_, stop)) = pq.files_run.take() {
         stop.store(true, Ordering::Relaxed);
     }
-    add_history(state, &pq_params.query);
+    add_history(state, &pq_params);
     let id = add_group(state, pq_params, Vec::new(), true, None, None);
     let pq = &mut state.pq;
     let stop = Arc::new(AtomicBool::new(false));
@@ -550,6 +711,7 @@ fn search_files(state: &mut State) -> Task<Msg> {
         glob: pq.saved.glob.clone(),
         recursive: pq.saved.recursive,
         hidden: pq.saved.hidden,
+        exclude: pq.saved.exclude.clone(),
     };
     let (sender, receiver) = futures::channel::mpsc::unbounded();
     std::thread::spawn(move || {
@@ -659,11 +821,10 @@ fn files_event(state: &mut State, id: u64, event: FilesMsg) {
 // ── Navigazione ──────────────────────────────────────────────────────────
 
 fn activate(state: &mut State, row: Row) {
-    let Some((group, file, hit)) = hit(&state.pq, row) else {
+    let Some((_, file, hit)) = hit(&state.pq, row) else {
         return;
     };
-    let params = group.params.clone();
-    let (tab, path, line, col) = (file.tab, file.path.clone(), hit.line, hit.col);
+    let (tab, path, line, span) = (file.tab, file.path.clone(), hit.line, hit.span);
     state.pq.selected = Some(row);
     let open = tab.filter(|t| state.documents.contains_key(t));
     let panel_keys = !state.editor_keyboard;
@@ -688,13 +849,9 @@ fn activate(state: &mut State, row: Row) {
         return;
     };
     if let Some(editor) = state.documents.get_mut(&tab) {
-        let text = editor.line_text(line as u64).to_string();
+        let text_len = editor.line_text(line as u64).len();
         let base = editor.offset_for(line as u64, 0).0;
-        let (s, e) = params
-            .matcher()
-            .ok()
-            .and_then(|m| m.span_at(&text, col))
-            .unwrap_or((col.min(text.len()), col.min(text.len())));
+        let (s, e) = (span.0.min(text_len), span.1.min(text_len));
         editor.set_selection(Selection {
             anchor: ByteOffset(base + s as u64),
             head: ByteOffset(base + e as u64),
@@ -706,6 +863,21 @@ fn activate(state: &mut State, row: Row) {
         state.set_editor_keyboard(false);
     }
     highlight(state);
+}
+
+fn scroll_to_row(state: &mut State, index: usize) -> Task<Msg> {
+    let y = index as f32 * ROW_H;
+    let pq = &mut state.pq;
+    if y < pq.scroll || y + ROW_H > pq.scroll + pq.view_h {
+        let max = (pq.rows.len() as f32 * ROW_H - pq.view_h).max(0.0);
+        let target = (y - pq.view_h / 2.0).clamp(0.0, max);
+        pq.scroll = target;
+        return operation::scroll_to(
+            LIST_ID,
+            iced::widget::scrollable::AbsoluteOffset { x: 0.0, y: target },
+        );
+    }
+    Task::none()
 }
 
 fn step(state: &mut State, forward: bool) -> Task<Msg> {
@@ -737,18 +909,35 @@ fn step(state: &mut State, forward: bool) -> Task<Msg> {
         .iter()
         .position(|r| *r == hits[next])
         .unwrap_or(0);
-    let y = index as f32 * ROW_H;
-    let pq = &mut state.pq;
-    if y < pq.scroll || y + ROW_H > pq.scroll + pq.view_h {
-        let max = (pq.rows.len() as f32 * ROW_H - pq.view_h).max(0.0);
-        let target = (y - pq.view_h / 2.0).clamp(0.0, max);
-        pq.scroll = target;
-        return operation::scroll_to(
-            LIST_ID,
-            iced::widget::scrollable::AbsoluteOffset { x: 0.0, y: target },
-        );
+    scroll_to_row(state, index)
+}
+
+fn move_selection(state: &mut State, delta: i32) -> Task<Msg> {
+    let len = state.pq.rows.len();
+    if len == 0 {
+        return Task::none();
     }
-    Task::none()
+    let current = state
+        .pq
+        .selected
+        .and_then(|selected| state.pq.rows.iter().position(|row| *row == selected));
+    let next = match current {
+        None if delta >= 0 => 0,
+        None => len - 1,
+        Some(index) => (index as i32 + delta).clamp(0, len as i32 - 1) as usize,
+    };
+    state.pq.selected = Some(state.pq.rows[next]);
+    scroll_to_row(state, next)
+}
+
+fn select_edge(state: &mut State, last: bool) -> Task<Msg> {
+    let len = state.pq.rows.len();
+    if len == 0 {
+        return Task::none();
+    }
+    let index = if last { len - 1 } else { 0 };
+    state.pq.selected = Some(state.pq.rows[index]);
+    scroll_to_row(state, index)
 }
 
 // ── Sostituzione ─────────────────────────────────────────────────────────
@@ -796,7 +985,7 @@ fn replace_selected(state: &mut State) {
             .strip_suffix('\r')
             .unwrap_or(&source[start..end]);
         let (s, e) = matcher.span_at(text, col)?;
-        match matcher.replace_all(&text[s..e], &replacement) {
+        match matcher.replace_slice(&text[s..e], &replacement) {
             Ok((piece, _)) => {
                 let at = start + s + piece.len();
                 Some(textops::Edit {
@@ -821,15 +1010,28 @@ fn replace_selected(state: &mut State) {
 }
 
 fn replace_all_doc(state: &mut State) {
-    let Some(group) = state.pq.groups.last() else {
-        state.pq.status = "Esegui prima una ricerca.".into();
+    let info = state
+        .pq
+        .groups
+        .last()
+        .filter(|group| !group.from_files)
+        .map(|group| {
+            (
+                group.params.clone(),
+                group.files.first().and_then(|file| file.tab),
+            )
+        });
+    let Some((params, tab)) = info else {
+        state.pq.status = "Nessun risultato nel documento: esegui prima una ricerca.".into();
         return;
     };
-    let params = group.params.clone();
     let Ok(matcher) = params.matcher() else {
         return;
     };
-    let Some(tab) = state.active() else {
+    // Il documento dei risultati, non qualunque scheda sia attiva ora.
+    let tab = tab.filter(|tab| state.documents.contains_key(tab));
+    let Some(tab) = tab else {
+        state.pq.status = "Il documento dei risultati non è più aperto.".into();
         return;
     };
     let replacement = state.pq.replace.clone();
@@ -863,7 +1065,8 @@ fn replace_all_doc(state: &mut State) {
     }
 }
 
-/// Dopo una sostituzione nel documento la ricerca si rifà su quel testo.
+/// Dopo una sostituzione nel documento la ricerca si rifà su quel testo,
+/// con gli stessi parametri del gruppo.
 fn refresh_after_edit(state: &mut State, params: &Params, tab: TabId) {
     let id = state
         .pq
@@ -873,33 +1076,70 @@ fn refresh_after_edit(state: &mut State, params: &Params, tab: TabId) {
         .find(|g| !g.from_files && g.files.iter().any(|f| f.tab == Some(tab)))
         .map(|g| g.id);
     if let Some(id) = id {
-        let saved_query = std::mem::replace(&mut state.pq.query, params.query.clone());
-        state.pq.last_doc = Some(id);
+        let pq = &mut state.pq;
+        let saved_query = std::mem::replace(&mut pq.query, params.query.clone());
+        let saved_options = (pq.saved.mode, pq.saved.case, pq.saved.word);
+        pq.saved.mode = mode_index(params.mode);
+        pq.saved.case = params.case;
+        pq.saved.word = params.word;
+        pq.last_doc = Some(id);
         search_doc(state, true);
-        state.pq.query = saved_query;
+        let pq = &mut state.pq;
+        pq.query = saved_query;
+        pq.saved.mode = saved_options.0;
+        pq.saved.case = saved_options.1;
+        pq.saved.word = saved_options.2;
+        validate(pq);
     }
     highlight(state);
 }
 
-fn result_files(pq: &Pq) -> Vec<PathBuf> {
-    let mut files: Vec<PathBuf> = Vec::new();
-    for group in &pq.groups {
-        for file in &group.files {
-            if !file.path.as_os_str().is_empty() && !files.contains(&file.path) {
-                files.push(file.path.clone());
-            }
+/// File dell'ultimo gruppo con almeno un risultato visibile dopo il filtro,
+/// con il numero di occorrenze visibili.
+fn filtered_files(pq: &Pq, group_index: usize) -> Vec<(PathBuf, usize)> {
+    let Some(group) = pq.groups.get(group_index) else {
+        return Vec::new();
+    };
+    let filter = Filter::new(&pq.filter, filter_mode_of(pq.saved.filter_mode));
+    let mut files: Vec<(PathBuf, usize)> = Vec::new();
+    for file in &group.files {
+        if file.path.as_os_str().is_empty() {
+            continue;
+        }
+        let count = file
+            .hits
+            .iter()
+            .filter(|hit| filter.as_ref().is_none_or(|f| f.matches(&hit.text)))
+            .count();
+        if count == 0 {
+            continue;
+        }
+        match files.iter_mut().find(|(path, _)| *path == file.path) {
+            Some((_, total)) => *total += count,
+            None => files.push((file.path.clone(), count)),
         }
     }
     files
 }
 
 fn replace_files(state: &mut State) -> Task<Msg> {
-    let Some(group) = state.pq.groups.last() else {
+    let Some(group_index) = state.pq.groups.len().checked_sub(1) else {
         return Task::none();
     };
-    let Ok(matcher) = group.params.matcher() else {
+    let matcher = state
+        .pq
+        .groups
+        .last()
+        .filter(|group| group.from_files)
+        .and_then(|group| group.params.matcher().ok());
+    let Some(matcher) = matcher else {
+        state.pq.status = "Nessun risultato dai file: esegui prima «Cerca nei file».".into();
         return Task::none();
     };
+    let files: Vec<PathBuf> = filtered_files(&state.pq, group_index)
+        .into_iter()
+        .map(|(path, _)| path)
+        .collect();
     // I file aperti con modifiche non salvate non si toccano.
     let dirty: Vec<PathBuf> = state
         .model
@@ -909,17 +1149,18 @@ fn replace_files(state: &mut State) -> Task<Msg> {
         .filter(|t| t.modified)
         .filter_map(|t| t.path.clone())
         .collect();
-    let (files, skipped): (Vec<PathBuf>, Vec<PathBuf>) = result_files(&state.pq)
+    let (files, skipped): (Vec<PathBuf>, Vec<PathBuf>) = files
         .into_iter()
         .partition(|p| !dirty.iter().any(|d| same_file_path(d, p)));
     state.pq.confirm_files = None;
     state.pq.replacing = true;
     state.pq.status = format!("Sostituzione in {} file…", files.len());
     let replacement = state.pq.replace.clone();
+    let stop = Arc::new(AtomicBool::new(false));
+    state.pq.replace_stop = Some(stop.clone());
     let (sender, receiver) = futures::channel::oneshot::channel();
     std::thread::spawn(move || {
-        let mut outcome =
-            pq::replace_in_files(&files, &matcher, &replacement, &AtomicBool::new(false));
+        let mut outcome = pq::replace_in_files(&files, &matcher, &replacement, &stop);
         for path in skipped {
             outcome.errors.push(format!(
                 "{}: aperto con modifiche non salvate, saltato",
@@ -988,7 +1229,7 @@ pub fn pointer_release(state: &mut State) {
     }
 }
 
-/// F4 / Shift+F4 con la tastiera nella scheda.
+/// F4 / Shift+F4 e navigazione con le frecce nella scheda.
 pub fn key(
     state: &mut State,
     key: &keyboard::Key,
@@ -997,8 +1238,23 @@ pub fn key(
     if state.editor_keyboard || !panel_is_active_visible(state, PANEL) {
         return None;
     }
+    let has_selection = state.pq.selected.is_some();
     match key {
         keyboard::Key::Named(Named::F4) => Some(step(state, !modifiers.shift())),
+        keyboard::Key::Named(Named::ArrowDown) if has_selection => Some(move_selection(state, 1)),
+        keyboard::Key::Named(Named::ArrowUp) if has_selection => Some(move_selection(state, -1)),
+        keyboard::Key::Named(Named::Home) if has_selection => Some(select_edge(state, false)),
+        keyboard::Key::Named(Named::End) if has_selection => Some(select_edge(state, true)),
+        keyboard::Key::Named(Named::Enter) if has_selection => {
+            let row = state.pq.selected?;
+            match row {
+                Row::Hit(..) => {
+                    activate(state, row);
+                    Some(Task::none())
+                }
+                _ => Some(update(state, Edit::Toggle(row))),
+            }
+        }
         _ => None,
     }
 }
@@ -1010,6 +1266,7 @@ pub fn update(state: &mut State, edit: Edit) -> Task<Msg> {
         Edit::Open => return open(state),
         Edit::Query(v) => {
             pq.query = v;
+            pq.selected = None;
             validate(pq);
             if pq.saved.auto_search && !pq.query.is_empty() {
                 pq.debounce += 1;
@@ -1028,18 +1285,27 @@ pub fn update(state: &mut State, edit: Edit) -> Task<Msg> {
                 search_doc(state, refresh);
             }
         }
+        Edit::Scope(scope) => {
+            pq.saved.scope = scope.index();
+            pq.in_selection = scope == ScopeKind::Selection;
+            save(state);
+            auto_rerun_doc(state);
+        }
         Edit::Mode(m) => {
-            pq.saved.mode = Mode::ALL.iter().position(|x| *x == m).unwrap_or(0) as u8;
+            pq.saved.mode = mode_index(m);
             validate(pq);
             save(state);
+            auto_rerun_doc(state);
         }
         Edit::Case(on) => {
             pq.saved.case = on;
             save(state);
+            auto_rerun_doc(state);
         }
         Edit::Word(on) => {
             pq.saved.word = on;
             save(state);
+            auto_rerun_doc(state);
         }
         Edit::Append(on) => {
             pq.saved.append = on;
@@ -1053,26 +1319,42 @@ pub fn update(state: &mut State, edit: Edit) -> Task<Msg> {
             pq.saved.auto_refresh = on;
             save(state);
         }
-        Edit::InSelection(on) => pq.in_selection = on,
+        Edit::Help(on) => pq.help_open = on,
         Edit::Search => {
             if let Some(e) = &pq.regex_error {
                 pq.status = format!("Espressione regolare non valida: {e}");
+            } else if scope_of(pq) == ScopeKind::Folder {
+                return search_files(state);
             } else {
                 pq.last_doc = None;
                 search_doc(state, false);
             }
         }
         Edit::History => {
-            let mut items: Vec<PopupItem> = pq
-                .saved
-                .history
-                .iter()
-                .map(|q| PopupItem::Item(q.clone(), Msg::Pq(Edit::HistoryPick(q.clone()))))
-                .collect();
-            if items.is_empty() {
-                items.push(PopupItem::Item("(vuoto)".into(), Msg::PanelPress));
-            } else {
+            let mut items: Vec<PopupItem> = Vec::new();
+            for record in &pq.saved.saved_queries {
+                items.push(PopupItem::Item(
+                    format!("★ {}", record.label()),
+                    Msg::Pq(Edit::SavedQueryPick(record.clone())),
+                ));
+            }
+            if !pq.saved.saved_queries.is_empty() {
                 items.push(PopupItem::Sep);
+            }
+            for record in &pq.saved.history {
+                items.push(PopupItem::Item(
+                    record.label(),
+                    Msg::Pq(Edit::HistoryPick(record.clone())),
+                ));
+            }
+            if !pq.saved.history.is_empty() {
+                items.push(PopupItem::Sep);
+            }
+            items.push(PopupItem::Item(
+                "Salva ricerca corrente".into(),
+                Msg::Pq(Edit::SaveCurrentQuery),
+            ));
+            if !pq.saved.history.is_empty() {
                 items.push(PopupItem::Item(
                     "Pulisci cronologia".into(),
                     Msg::Pq(Edit::HistoryClear),
@@ -1080,11 +1362,26 @@ pub fn update(state: &mut State, edit: Edit) -> Task<Msg> {
             }
             return crate::update(state, Msg::PopupOpen(items));
         }
-        Edit::HistoryPick(q) => {
-            pq.query = q;
-            validate(pq);
+        Edit::HistoryPick(record) => {
+            apply_record(pq, &record);
             pq.last_doc = None;
             search_doc(state, false);
+        }
+        Edit::SavedQueryPick(record) => {
+            apply_record(pq, &record);
+            pq.last_doc = None;
+            search_doc(state, false);
+        }
+        Edit::SaveCurrentQuery => {
+            if pq.query.trim().is_empty() {
+                pq.status = "Scrivi prima una ricerca da salvare.".into();
+            } else {
+                let record = HistoryRecord::from_params(&params(pq));
+                pq.saved.saved_queries.retain(|entry| entry != &record);
+                pq.saved.saved_queries.insert(0, record);
+                pq.status = "Ricerca salvata.".into();
+                save(state);
+            }
         }
         Edit::HistoryClear => {
             pq.saved.history.clear();
@@ -1124,6 +1421,10 @@ pub fn update(state: &mut State, edit: Edit) -> Task<Msg> {
             pq.saved.glob = v;
             save(state);
         }
+        Edit::Exclude(v) => {
+            pq.saved.exclude = v;
+            save(state);
+        }
         Edit::Recursive(on) => {
             pq.saved.recursive = on;
             save(state);
@@ -1131,12 +1432,6 @@ pub fn update(state: &mut State, edit: Edit) -> Task<Msg> {
         Edit::Hidden(on) => {
             pq.saved.hidden = on;
             save(state);
-        }
-        Edit::SearchFiles => {
-            if pq.regex_error.is_some() {
-                return Task::none();
-            }
-            return search_files(state);
         }
         Edit::StopFiles => {
             if let Some((_, stop)) = &pq.files_run {
@@ -1157,13 +1452,21 @@ pub fn update(state: &mut State, edit: Edit) -> Task<Msg> {
         Edit::ReplaceSelected => replace_selected(state),
         Edit::ReplaceAll => replace_all_doc(state),
         Edit::ReplaceFiles => {
-            let count = result_files(pq).len();
-            if count < 2 {
+            if pq.groups.last().is_none_or(|group| !group.from_files) {
                 pq.status =
-                    "Questa azione richiede risultati da più file: usa «Cerca nei file» prima."
-                        .into();
+                    "Questa azione richiede risultati dai file: usa prima «Cerca nei file».".into();
             } else {
-                pq.confirm_files = Some(count);
+                let count = filtered_files(pq, pq.groups.len() - 1).len();
+                if count == 0 {
+                    pq.status = "Nessun risultato visibile da sostituire.".into();
+                } else {
+                    pq.confirm_files = Some(count);
+                }
+            }
+        }
+        Edit::StopReplace => {
+            if let Some(stop) = &pq.replace_stop {
+                stop.store(true, Ordering::Relaxed);
             }
         }
         Edit::ReplaceFilesConfirm(yes) => {
@@ -1174,6 +1477,7 @@ pub fn update(state: &mut State, edit: Edit) -> Task<Msg> {
         }
         Edit::ReplaceFilesDone(outcome) => {
             pq.replacing = false;
+            pq.replace_stop = None;
             let mut status = format!(
                 "Sostituite {} occorrenze in {} file.",
                 outcome.count,
@@ -1186,11 +1490,21 @@ pub fn update(state: &mut State, edit: Edit) -> Task<Msg> {
                     outcome.errors.join("; ")
                 ));
             }
+            if outcome.cancelled {
+                status.push_str(" — fermata");
+            }
             pq.status = status;
             state.refresh_open_documents();
         }
         Edit::Prev => return step(state, false),
         Edit::Next => return step(state, true),
+        Edit::PickGroup(index) => {
+            if let Some(group) = pq.groups.get(index) {
+                let record = HistoryRecord::from_params(&group.params);
+                apply_record(pq, &record);
+                save(state);
+            }
+        }
         Edit::ExpandAll => {
             pq.collapsed.clear();
             pq.collapsed_groups.clear();
@@ -1208,7 +1522,11 @@ pub fn update(state: &mut State, edit: Edit) -> Task<Msg> {
             if let Some((_, stop)) = pq.files_run.take() {
                 stop.store(true, Ordering::Relaxed);
             }
+            if let Some(stop) = pq.replace_stop.take() {
+                stop.store(true, Ordering::Relaxed);
+            }
             pq.groups.clear();
+            pq.selected = None;
             pq.last_doc = None;
             pq.status.clear();
             rebuild(pq);
@@ -1350,7 +1668,7 @@ pub fn update(state: &mut State, edit: Edit) -> Task<Msg> {
 // ── Vista ────────────────────────────────────────────────────────────────
 
 fn small<'a>(c: Chrome, label: impl Into<String>, msg: Option<Msg>) -> Element<'a, Msg> {
-    let mut b = iced::widget::button(text(label.into()).size(12))
+    let mut b = iced::widget::button(text(crate::i18n::tr(label.into())).size(12))
         .padding(Padding::from([3.0, 8.0]))
         .style(chrome_button_style(c, 4.0));
     if let Some(msg) = msg {
@@ -1381,7 +1699,7 @@ fn input<'a>(
 }
 
 fn section<'a>(c: Chrome, title: &'static str) -> Element<'a, Msg> {
-    text(title).size(12).color(c.text).into()
+    text(crate::i18n::tr(title)).size(12).color(c.text).into()
 }
 
 fn row_view<'a>(state: &'a State, c: Chrome, r: Row) -> Element<'a, Msg> {
@@ -1391,15 +1709,15 @@ fn row_view<'a>(state: &'a State, c: Chrome, r: Row) -> Element<'a, Msg> {
         Row::Group(g) => {
             let group = &pq.groups[g];
             let open = !pq.collapsed_groups.contains(&group.id);
-            text(format!(
+            text(crate::i18n::tr(format!(
                 "{} «{}»  ({} occorrenze in {} file)",
                 if open { "▾" } else { "▸" },
                 group.params.query,
                 group.total(),
                 group.files.len()
-            ))
+            )))
             .size(12)
-            .color(c.text)
+            .color(ACCENT)
             .into()
         }
         Row::File(g, f) => {
@@ -1408,12 +1726,12 @@ fn row_view<'a>(state: &'a State, c: Chrome, r: Row) -> Element<'a, Msg> {
             let open = !pq.collapsed.contains(&(group.id, f));
             row![
                 Space::new().width(Length::Fixed(14.0)),
-                text(format!(
+                text(crate::i18n::tr(format!(
                     "{} {}  ({})",
                     if open { "▾" } else { "▸" },
                     file.label,
                     file.hits.len()
-                ))
+                )))
                 .size(12)
                 .color(c.text),
                 text(
@@ -1432,12 +1750,10 @@ fn row_view<'a>(state: &'a State, c: Chrome, r: Row) -> Element<'a, Msg> {
             let group = &pq.groups[g];
             let hit = &group.files[f].hits[h];
             let line = hit.text.as_str();
-            let span = group
-                .params
-                .matcher()
-                .ok()
-                .and_then(|m| m.span_at(line, hit.col))
-                .unwrap_or((hit.col.min(line.len()), hit.col.min(line.len())));
+            let len = line.len();
+            let start = hit.span.0.min(len);
+            let end = hit.span.1.clamp(start, len);
+            let span = (start, end);
             // Prima dell'occorrenza al massimo 60 caratteri.
             let before = &line[..span.0];
             let before = match before.char_indices().rev().nth(59) {
@@ -1472,7 +1788,8 @@ fn row_view<'a>(state: &'a State, c: Chrome, r: Row) -> Element<'a, Msg> {
     };
     let press = match r {
         Row::Hit(..) => Msg::Pq(Edit::Activate(r)),
-        _ => Msg::Pq(Edit::Toggle(r)),
+        Row::File(..) => Msg::Pq(Edit::Toggle(r)),
+        Row::Group(g) => Msg::Pq(Edit::PickGroup(g)),
     };
     let row = list_row_button(
         c,
@@ -1516,6 +1833,10 @@ pub fn view(state: &State) -> Element<'_, Msg> {
             .into();
     }
     let s = &pq.saved;
+    let scope = scope_of(pq);
+    let folder = scope == ScopeKind::Folder;
+    let searching = pq.files_run.is_some();
+    let replacing = pq.replacing;
     let indicator: Element<'_, Msg> = match (&pq.regex_error, mode_of(s.mode)) {
         (Some(e), _) => text(format!("✗ {}", e.chars().take(40).collect::<String>()))
             .size(11)
@@ -1524,19 +1845,28 @@ pub fn view(state: &State) -> Element<'_, Msg> {
         (None, Mode::Regex) if !pq.query.is_empty() => text("✓").size(13).color(GREEN).into(),
         _ => Space::new().width(Length::Fixed(10.0)).into(),
     };
-    let searching = pq.files_run.is_some();
-    let left = column![
-        section(c, "Cerca nel documento"),
+    let help_button = small(c, "?", Some(Msg::Pq(Edit::Help(!pq.help_open))));
+    let search_label = if folder { "Cerca nei file" } else { "Cerca" };
+    let mut left = column![
+        section(c, "Cerca"),
         row![
             small(c, "▾", Some(Msg::Pq(Edit::History))),
+            small(c, "★", Some(Msg::Pq(Edit::SaveCurrentQuery))),
             input(c, "Cerca nel documento aperto…", &pq.query, Edit::Query)
                 .id(QUERY_ID)
                 .on_submit(Msg::Pq(Edit::Search)),
             indicator,
+            help_button,
         ]
         .spacing(4)
         .align_y(iced::Alignment::Center),
         row![
+            iced::widget::pick_list(
+                ScopeKind::ALL.map(crate::i18n::Tr),
+                Some(crate::i18n::Tr(scope)),
+                |crate::i18n::Tr(scope)| Msg::Pq(Edit::Scope(scope)),
+            )
+            .text_size(12),
             iced::widget::pick_list(
                 Mode::ALL.map(crate::i18n::Tr),
                 Some(crate::i18n::Tr(mode_of(s.mode))),
@@ -1546,14 +1876,13 @@ pub fn view(state: &State) -> Element<'_, Msg> {
             check("Aa", s.case, Edit::Case),
             check("\\b", s.word, Edit::Word),
             Space::new().width(Length::Fill),
-            small(c, "Cerca", Some(Msg::Pq(Edit::Search))),
+            small(c, search_label, Some(Msg::Pq(Edit::Search))),
         ]
-        .spacing(8)
+        .spacing(6)
         .align_y(iced::Alignment::Center),
         row![
             check("+ Accoda", s.append, Edit::Append),
             check("Ricerca auto", s.auto_search, Edit::AutoSearch),
-            check("Nella selezione", pq.in_selection, Edit::InSelection),
         ]
         .spacing(10),
         check(
@@ -1561,26 +1890,108 @@ pub fn view(state: &State) -> Element<'_, Msg> {
             s.auto_refresh,
             Edit::AutoRefresh
         ),
-        section(c, "Cerca nei file"),
-        row![
-            input(c, "Percorso directory…", &s.dir, Edit::Dir),
-            small(c, "…", Some(Msg::Pq(Edit::Browse))),
-        ]
-        .spacing(4),
-        row![
-            input(c, "*.py", &s.glob, Edit::Glob).width(Length::Fixed(110.0)),
-            check("Ricorsivo", s.recursive, Edit::Recursive),
-            check("Nascosti", s.hidden, Edit::Hidden),
-            Space::new().width(Length::Fill),
-            if searching {
-                small(c, "■ Stop", Some(Msg::Pq(Edit::StopFiles)))
-            } else {
-                small(c, "Cerca nei file", Some(Msg::Pq(Edit::SearchFiles)))
-            },
-        ]
-        .spacing(8)
-        .align_y(iced::Alignment::Center),
-        section(c, "Filtra nei risultati"),
+    ]
+    .spacing(6);
+    if pq.help_open {
+        let help = match mode_of(s.mode) {
+            Mode::Text => {
+                "Parole separate = tutte richieste. -parola o !parola esclude. \"frase esatta\" cerca la frase. \\- cerca il trattino."
+            }
+            Mode::Regex => {
+                "Espressione regolare Python, riga per riga. Sostituzione: \\1, \\2… per i gruppi."
+            }
+            Mode::Like => "% = qualsiasi testo, _ = un carattere (solo sulla stessa riga).",
+        };
+        left = left.push(
+            container(text(crate::i18n::tr(help)).size(11).color(c.text_dim))
+                .padding(6)
+                .width(Length::Fill)
+                .style(move |_| container::Style {
+                    background: Some(Background::Color(c.bar)),
+                    border: Border {
+                        color: c.border,
+                        width: 1.0,
+                        radius: 3.0.into(),
+                    },
+                    ..Default::default()
+                }),
+        );
+    }
+    if scope == ScopeKind::Selection
+        && !state.active_editor().is_some_and(|editor| {
+            let selection = editor.selection();
+            selection.anchor != selection.head
+        })
+    {
+        left = left.push(
+            text("Seleziona del testo nel documento per usare questo ambito.")
+                .size(11)
+                .color(RED),
+        );
+    }
+    // Riepilogo dei criteri attivi.
+    let mut criteria: Vec<String> = vec![
+        crate::i18n::tr(scope.to_string()).into_owned(),
+        crate::i18n::tr(mode_of(s.mode).to_string()).into_owned(),
+    ];
+    if s.case {
+        criteria.push("Aa".into());
+    }
+    if s.word {
+        criteria.push("\\b".into());
+    }
+    if folder {
+        if !s.glob.trim().is_empty() {
+            criteria.push(s.glob.trim().into());
+        }
+        if !s.exclude.trim().is_empty() {
+            criteria.push(format!("-{}", s.exclude.trim()));
+        }
+    }
+    left = left.push(
+        container(text(criteria.join(" · ")).size(11).color(c.text_dim))
+            .padding(Padding::from([2.0, 6.0]))
+            .width(Length::Fill)
+            .style(move |_| container::Style {
+                background: Some(Background::Color(c.bar)),
+                ..Default::default()
+            }),
+    );
+    if folder {
+        left = left.push(section(c, "Cerca nei file"));
+        left = left.push(
+            row![
+                input(c, "Percorso directory…", &s.dir, Edit::Dir),
+                small(c, "…", Some(Msg::Pq(Edit::Browse))),
+            ]
+            .spacing(4),
+        );
+        left = left.push(
+            row![
+                input(c, "*.py", &s.glob, Edit::Glob).width(Length::Fixed(110.0)),
+                check("Ricorsivo", s.recursive, Edit::Recursive),
+                check("Nascosti", s.hidden, Edit::Hidden),
+                Space::new().width(Length::Fill),
+            ]
+            .spacing(8)
+            .align_y(iced::Alignment::Center),
+        );
+        left = left.push(input(
+            c,
+            "Escludi (glob: *.log vendor)…",
+            &s.exclude,
+            Edit::Exclude,
+        ));
+        if searching {
+            left = left.push(
+                row![small(c, "■ Stop", Some(Msg::Pq(Edit::StopFiles)))]
+                    .spacing(6)
+                    .align_y(iced::Alignment::Center),
+            );
+        }
+    }
+    left = left.push(section(c, "Filtra nei risultati"));
+    left = left.push(
         row![
             input(c, "Filtra risultati…", &pq.filter, Edit::Filter),
             iced::widget::pick_list(
@@ -1592,24 +2003,31 @@ pub fn view(state: &State) -> Element<'_, Msg> {
         ]
         .spacing(4)
         .align_y(iced::Alignment::Center),
-    ]
-    .spacing(6)
-    .width(Length::Fixed(400.0));
-    let left = scrollable(left.padding(Padding::ZERO.right(10.0))).height(Length::Fill);
+    );
+    let left = scrollable(
+        left.width(Length::Fixed(400.0))
+            .padding(Padding::ZERO.right(10.0)),
+    )
+    .height(Length::Fill);
     let has_results = pq.rows.iter().any(|r| matches!(r, Row::Hit(..)));
+    let last_from_files = pq.groups.last().is_some_and(|group| group.from_files);
+    let last_from_doc = pq.groups.last().is_some_and(|group| !group.from_files);
     let toolbar = row![
         small(c, "◀", has_results.then_some(Msg::Pq(Edit::Prev))),
         small(c, "▶", has_results.then_some(Msg::Pq(Edit::Next))),
         small(c, "Espandi tutto", Some(Msg::Pq(Edit::ExpandAll))),
         small(c, "Comprimi tutto", Some(Msg::Pq(Edit::CollapseAll))),
         small(c, "Pulisci", Some(Msg::Pq(Edit::Clear))),
-        text(pq.summary.clone()).size(12).color(c.text),
+        text(crate::i18n::tr(pq.summary.clone()))
+            .size(12)
+            .color(c.text),
         Space::new().width(Length::Fill),
-        text(pq.status.clone()).size(12).color(c.text_dim),
+        text(crate::i18n::tr(pq.status.clone()))
+            .size(12)
+            .color(c.text_dim),
     ]
     .spacing(4)
     .align_y(iced::Alignment::Center);
-    let multi = result_files(pq).len() > 1;
     let mut replace = row![
         text("Sostituisci con:").size(12).color(c.text_dim),
         input(c, "Testo sostituzione…", &pq.replace, Edit::Replace).width(Length::Fixed(220.0)),
@@ -1618,12 +2036,13 @@ pub fn view(state: &State) -> Element<'_, Msg> {
             "Sostituisci selezionato",
             pq.selected
                 .filter(|r| matches!(r, Row::Hit(..)))
+                .filter(|_| !replacing)
                 .map(|_| Msg::Pq(Edit::ReplaceSelected))
         ),
         small(
             c,
             "Sostituisci tutti",
-            has_results.then_some(Msg::Pq(Edit::ReplaceAll))
+            (has_results && last_from_doc && !replacing).then_some(Msg::Pq(Edit::ReplaceAll))
         ),
     ]
     .spacing(6)
@@ -1631,9 +2050,9 @@ pub fn view(state: &State) -> Element<'_, Msg> {
     if let Some(count) = pq.confirm_files {
         replace = replace
             .push(
-                text(format!(
+                text(crate::i18n::tr(format!(
                     "Sostituire in {count} file? Verranno SCRITTI su disco."
-                ))
+                )))
                 .size(12)
                 .color(RED),
             )
@@ -1647,12 +2066,16 @@ pub fn view(state: &State) -> Element<'_, Msg> {
                 "No",
                 Some(Msg::Pq(Edit::ReplaceFilesConfirm(false))),
             ));
-    } else if multi {
-        replace = replace.push(small(
-            c,
-            "Sostituisci in tutti i file",
-            (!pq.replacing).then_some(Msg::Pq(Edit::ReplaceFiles)),
-        ));
+    } else if last_from_files && has_results {
+        if replacing {
+            replace = replace.push(small(c, "■ Stop", Some(Msg::Pq(Edit::StopReplace))));
+        } else {
+            replace = replace.push(small(
+                c,
+                "Sostituisci in tutti i file",
+                Some(Msg::Pq(Edit::ReplaceFiles)),
+            ));
+        }
     }
     let right = column![
         toolbar,
@@ -1714,7 +2137,16 @@ mod tests {
             "{}",
             state.pq.summary
         );
-        assert_eq!(state.pq.saved.history, vec!["alfa -gamma"]);
+        assert_eq!(
+            state
+                .pq
+                .saved
+                .history
+                .iter()
+                .map(|record| record.query.as_str())
+                .collect::<Vec<_>>(),
+            vec!["alfa -gamma"]
+        );
         // Regex: ogni occorrenza; indicatore di validità.
         let _ = update(&mut state, Edit::Mode(Mode::Regex));
         let _ = update(&mut state, Edit::Query("al(fa".into()));
@@ -1723,6 +2155,8 @@ mod tests {
         assert!(state.pq.regex_error.is_none());
         let _ = update(&mut state, Edit::Search);
         assert_eq!(state.pq.groups[0].total(), 4);
+        assert_eq!(state.pq.saved.history[0].query, "al(fa)");
+        assert_eq!(state.pq.saved.history[0].mode, 1, "la modalità è ricordata");
         let highlights = state.active_editor().unwrap().find_highlights().to_vec();
         assert_eq!(highlights.len(), 4);
         assert_eq!(highlights[0], (0, 4));
@@ -1780,7 +2214,7 @@ mod tests {
                 anchor: ByteOffset(36),
                 head: ByteOffset(41),
             });
-        let _ = update(&mut state, Edit::InSelection(true));
+        let _ = update(&mut state, Edit::Scope(ScopeKind::Selection));
         let _ = update(&mut state, Edit::Query("[fa]".into()));
         let _ = update(&mut state, Edit::Search);
         let cols: Vec<(usize, usize)> = state.pq.groups[0].files[0]
@@ -1801,6 +2235,66 @@ mod tests {
     }
 
     #[test]
+    fn filtered_files_uses_only_the_last_group_and_visible_hits() {
+        let hit = |file: &str, text: &str| Hit {
+            file: PathBuf::from(file),
+            line: 0,
+            col: 0,
+            span: (0, 1),
+            text: text.to_string(),
+        };
+        let mut pq = Pq::default();
+        pq.groups.push(Group {
+            id: 1,
+            params: Params {
+                query: "vecchia".into(),
+                mode: Mode::Text,
+                case: false,
+                word: false,
+            },
+            from_files: true,
+            files: vec![FileGroup {
+                path: PathBuf::from("old.txt"),
+                tab: None,
+                label: "old.txt".into(),
+                hits: vec![hit("old.txt", "vecchia alfa")],
+            }],
+        });
+        pq.groups.push(Group {
+            id: 2,
+            params: Params {
+                query: "alfa".into(),
+                mode: Mode::Text,
+                case: false,
+                word: false,
+            },
+            from_files: true,
+            files: vec![
+                FileGroup {
+                    path: PathBuf::from("a.txt"),
+                    tab: None,
+                    label: "a.txt".into(),
+                    hits: vec![hit("a.txt", "uno alfa"), hit("a.txt", "due beta")],
+                },
+                FileGroup {
+                    path: PathBuf::from("b.txt"),
+                    tab: None,
+                    label: "b.txt".into(),
+                    hits: vec![hit("b.txt", "alfa")],
+                },
+            ],
+        });
+        let all = filtered_files(&pq, 1);
+        assert_eq!(
+            all,
+            vec![(PathBuf::from("a.txt"), 2), (PathBuf::from("b.txt"), 1)]
+        );
+        pq.filter = "beta".into();
+        let visible = filtered_files(&pq, 1);
+        assert_eq!(visible, vec![(PathBuf::from("a.txt"), 1)]);
+    }
+
+    #[test]
     fn files_search_and_replace_in_all_files() {
         let env = Env::new("pq-file");
         let (mut state, _) = fresh(&env, 1, Doc::Md);
@@ -1814,7 +2308,8 @@ mod tests {
         let _ = update(&mut state, Edit::Dir(dir.display().to_string()));
         let _ = update(&mut state, Edit::Glob("*.txt".into()));
         let _ = update(&mut state, Edit::Recursive(true));
-        let task = update(&mut state, Edit::SearchFiles);
+        let _ = update(&mut state, Edit::Scope(ScopeKind::Folder));
+        let task = update(&mut state, Edit::Search);
         drop(task);
         let id = state.pq.files_run.as_ref().unwrap().0;
         // Lo stesso lavoro del thread, consegnato a mano.
@@ -1826,6 +2321,7 @@ mod tests {
                 glob: "*.txt".into(),
                 recursive: true,
                 hidden: false,
+                exclude: String::new(),
             },
             &matcher,
             pq::RESULT_LIMIT,
@@ -1859,7 +2355,10 @@ mod tests {
         let _ = update(&mut state, Edit::Replace("salve".into()));
         let _ = update(&mut state, Edit::ReplaceFiles);
         assert_eq!(state.pq.confirm_files, Some(2));
-        let files = result_files(&state.pq);
+        let files: Vec<PathBuf> = filtered_files(&state.pq, state.pq.groups.len() - 1)
+            .into_iter()
+            .map(|(path, _)| path)
+            .collect();
         let outcome = pq::replace_in_files(&files, &matcher, "salve", &AtomicBool::new(false));
         let _ = update(&mut state, Edit::ReplaceFilesDone(Box::new(outcome)));
         assert!(

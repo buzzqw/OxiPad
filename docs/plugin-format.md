@@ -420,7 +420,7 @@ Pure Rust, same interface (`oxi_plugin::BuiltinPlugin`):
   panel fields. SMB is not a plugin protocol: in the desktop it is a
   system mount.
 - **Rich text** (`oxipad.richtext`): Markdown → HTML or text.
-- **Search** (`oxipad.search`): text search helpers for panels.
+- **Search** (`oxipad.search`): text search helpers for panels, sharing the `oxi-search` `pq` engine with the desktop Advanced search panel (TEXT smart with AND/NOT/quoted phrases, Python-compatible Regex with `\1` replacement groups, LIKE).
 
 Additional plugins are added one at a time: the contract is this
 format, not a Qt API. The sample in `samples/hello-plugin/` teaches

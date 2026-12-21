@@ -2012,39 +2012,58 @@ The built-in **Rich Text** plugin (`oxipad.richtext`) exposes five conversions o
 
 ## 24. Advanced search
 
-The **Advanced search** plugin (`Ctrl+Alt+F`, or **Plugins → Advanced search**) opens a dedicated dock panel for advanced search and replace in the current document. The panel does not open automatically during a normal search: it must be activated explicitly.
+The **Advanced search** plugin (`Ctrl+Alt+F`, or **Plugins → Advanced search**) opens a dedicated dock panel with one search bar for the document, the current selection or a folder. The panel does not open automatically during a normal search: it must be activated explicitly.
+
+### Search Bar and Scope
+
+A single query bar replaces the old separate document/file forms. Choose the **scope** next to the mode: **Document**, **Selection** or **Folder**. In **Folder** scope the path, glob, **Recursive**, **Hidden** and **Exclude** fields appear, and the search button becomes **Search in files**. The `?` button shows a short syntax reminder for the current mode; the summary row under the options lists the active criteria.
+
+A search on a file is never launched automatically by typing: the automatic search and automatic refresh apply only to the document/selection scope.
 
 ### Search Modes
 
 | Mode | Syntax | Behavior |
 |---|---|---|
-| **TEXT** (default) | space-separated words | implicit AND; prefix `-` or `!` for NOT (e.g. `jira -bug` → lines with "jira" but without "bug") |
-| `.*` | Python regular expression | full `re` syntax |
-| `%LIKE%` | SQL LIKE | `%` = any sequence, `_` = single character |
+| **TEXT** (default) | space-separated words | implicit AND; prefix `-` or `!` for NOT (e.g. `jira -bug` → lines with "jira" but without "bug"); `"exact phrase"` searches a literal phrase with spaces; `\` escapes the next character (for example `\-foo`) |
+| **Regex** | Python regular expression | full `re` syntax, evaluated line by line |
+| **LIKE (SQL)** | SQL LIKE syntax | `%` = any sequence, `_` = single character (within a line) |
 
 Additional options: **Aa** (case-sensitive) and **\b** (word boundaries).
 
-The search starts automatically 300 ms after you stop typing (debounce) and re-runs immediately whenever any option changes.
+### Automatic Search and Refresh
 
-### Automatic Refresh
+**Auto search** is enabled by default: the document/selection search starts 300 ms after you stop typing (debounce) and re-runs immediately whenever the mode or an option changes. **Update results automatically** is also enabled by default and recalculates the current document search after an edit, with a 300 ms debounce; file-system searches are not relaunched automatically. Both options are persisted.
 
-The **Auto-refresh results** checkbox recalculates the current document search after an edit, with a 300 ms debounce. It is enabled by default and persisted; file-system searches are not relaunched automatically.
+### History and Saved Searches
+
+The ▾ button lists saved searches (★) and the last 20 recent searches; each entry stores the full query **and** its mode, case and word options. **★** saves the current query and options as a favourite; picking any entry restores all its parameters and runs it again. **Clear history** removes the recent list only.
 
 ### Result Tree
 
-Results are grouped by file. A single click on a row navigates directly to that position in the document. The header row (in blue) shows the search parameters and statistics; clicking it restores the values in the search fields.
+Results are grouped by file. A single click on a row navigates directly to that position in the document. The blue header row shows the search parameters and statistics; clicking a header restores its parameters in the search fields. With a result selected, `↑`/`↓` move the selection, `Home`/`End` go to the first/last row, `Enter` activates the row and `F4`/`Shift+F4` jump to the next/previous occurrence.
 
 ### Result Queue
 
-The **+ Queue** checkbox: when enabled, each new search is added to the tree without clearing previous ones, creating a visual search history. An automatic refresh replaces only the current group, preserving earlier history. Clicking a previous blue header restores its parameters in the fields.
+The **+ Queue** checkbox: when enabled, each new search is added to the tree without clearing previous ones, creating a visual search history. An automatic refresh replaces only the current group, preserving earlier history.
 
 ### Inline Filter
 
-A live filter field over the already-populated tree, supporting the same three modes (TEXT/regexp/LIKE).
+A live filter field over the already-populated tree, supporting the same three modes (TEXT/regexp/LIKE). The filter changes what is visible and is also respected by **Replace in all files**: only results visible in the tree are replaced.
+
+### File Search Exclusions
+
+The folder search inherits the Find in Files exclusions (`.git`, `node_modules`, `__pycache__`, virtualenvs, …) and also skips `target`. The **Exclude** field accepts extra globs separated by spaces or commas (`*.log`, `vendor`, `dist/**`); a pattern without `/` matches file or folder names, one with `/` matches the path relative to the search folder.
 
 ### Replace
 
-The **Replace with:** field is always visible. The **Replace** (selected occurrence) and **Replace all** buttons operate on the current document.
+The **Replace with:** field is always visible. **Replace selected** replaces the selected occurrence, **Replace all** operates on the document that produced the current result group, and **Replace in all files** writes to disk the files of the current file-search group that still have visible results. Replacement follows the same line-by-line semantics as the search:
+
+- in TEXT mode, only lines satisfying all AND/NOT words are modified (the first positive term is the replaced pattern);
+- anchors `^`/`$` and LIKE `%` stay on the current line and never cross line endings;
+- line endings (LF/CRLF) are preserved;
+- in Regex mode the replacement accepts Python group references `\1`, `\2`, … (the same engine used by `oxipad.search`).
+
+Replacing in files asks for confirmation with the number of files, skips open documents with unsaved changes, writes atomically and can be stopped with **■ Stop**. Replacing in the document can be undone with the editor's Undo.
 
 ### Context Menu
 

@@ -63,6 +63,57 @@ pub fn regex_error(pattern: &str) -> Option<String> {
     compile(pattern, Flags::default()).err()
 }
 
+/// Tokenizza la query «smart»: parole separate da spazi (AND implicito),
+/// prefisso `-`/`!` per escludere (NOT), virgolette doppie per una frase
+/// esatta e `\` per letteralizzare il carattere successivo.
+fn smart_tokens(query: &str) -> Vec<(bool, String)> {
+    let chars: Vec<char> = query.chars().collect();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        while i < chars.len() && chars[i].is_whitespace() {
+            i += 1;
+        }
+        if i >= chars.len() {
+            break;
+        }
+        let mut negated = false;
+        if chars[i] == '-' || chars[i] == '!' {
+            negated = true;
+            i += 1;
+        }
+        let mut word = String::new();
+        let mut in_quotes = false;
+        while i < chars.len() {
+            let c = chars[i];
+            if c == '\\' {
+                if i + 1 < chars.len() {
+                    i += 1;
+                    word.push(chars[i]);
+                } else {
+                    word.push('\\');
+                }
+                i += 1;
+                continue;
+            }
+            if c == '"' {
+                in_quotes = !in_quotes;
+                i += 1;
+                continue;
+            }
+            if c.is_whitespace() && !in_quotes {
+                break;
+            }
+            word.push(c);
+            i += 1;
+        }
+        if !word.is_empty() {
+            out.push((negated, word));
+        }
+    }
+    out
+}
+
 /// Ricerca compilata.
 pub struct Matcher {
     must: Vec<CompiledRegex>,
@@ -112,29 +163,26 @@ impl Matcher {
                 (vec![source.clone()], Vec::new(), false, source)
             }
             Mode::Text => {
+                let tokens = smart_tokens(query);
                 let mut must = Vec::new();
                 let mut not = Vec::new();
-                for token in query.split_whitespace() {
-                    let negated = token.starts_with(['-', '!']);
-                    let word = if negated { &token[1..] } else { token };
-                    if word.is_empty() {
-                        continue;
-                    }
+                for (negated, word) in &tokens {
                     let source = bounded(literal_search_source(word));
-                    if negated {
+                    if *negated {
                         not.push(source);
                     } else {
                         must.push(source);
                     }
                 }
                 if must.is_empty() && not.is_empty() {
-                    // Solo spazi: si cerca il testo così com'è.
+                    // Solo spazi o segni di negazione: si cerca il testo
+                    // così com'è.
                     must.push(literal_search_source(query));
                 }
-                let first = query
-                    .split_whitespace()
-                    .find(|t| !t.starts_with(['-', '!']))
-                    .unwrap_or(query);
+                let first = tokens
+                    .iter()
+                    .find(|(negated, _)| !*negated)
+                    .map_or(query, |(_, word)| word.as_str());
                 (must, not, true, bounded(literal_search_source(first)))
             }
         };
@@ -155,6 +203,12 @@ impl Matcher {
         re.is_match(line).unwrap_or(false)
     }
 
+    /// Tutti i termini positivi presenti e nessun escluso (solo testo smart).
+    fn matches_terms(&self, line: &str) -> bool {
+        self.must.iter().all(|re| Self::is_match(re, line))
+            && !self.not.iter().any(|re| Self::is_match(re, line))
+    }
+
     /// Colonne (byte) dei risultati della riga: in modalità testo una sola
     /// per riga (tutte le parole presenti, nessuna esclusa), altrimenti una
     /// per occorrenza.
@@ -167,9 +221,7 @@ impl Matcher {
     /// Come [`Self::columns`] ma senza allocare un vettore per riga.
     pub fn for_each_column(&self, line: &str, mut on_column: impl FnMut(usize)) {
         if self.smart {
-            if !self.must.iter().all(|re| Self::is_match(re, line))
-                || self.not.iter().any(|re| Self::is_match(re, line))
-            {
+            if !self.matches_terms(line) {
                 return;
             }
             let col = self
@@ -207,11 +259,39 @@ impl Matcher {
         out
     }
 
-    /// `pattern.subn(replacement, text)` con i modelli di Python (`\1`).
-    pub fn replace_all(&self, text: &str, replacement: &str) -> Result<(String, usize), String> {
+    /// Sostituzione su un singolo frammento già selezionato (una riga o
+    /// un'occorrenza), senza riapplicare i termini AND/NOT.
+    pub fn replace_slice(&self, text: &str, replacement: &str) -> Result<(String, usize), String> {
         python_compat::sub(&self.replace_source, replacement, text, self.flags)
             .map(|r| (r.text, r.count))
             .map_err(|e| e.to_string())
+    }
+
+    /// Sostituisce nel testo **riga per riga**, con la stessa semantica
+    /// della ricerca: in modalità Testo i termini AND/NOT decidono quali
+    /// righe sono sostituite, e i fine riga (LF/CRLF) restano intatti.
+    pub fn replace_all(&self, text: &str, replacement: &str) -> Result<(String, usize), String> {
+        let mut out = String::with_capacity(text.len());
+        let mut count = 0usize;
+        for (index, part) in text.split('\n').enumerate() {
+            if index > 0 {
+                out.push('\n');
+            }
+            let (line, cr) = match part.strip_suffix('\r') {
+                Some(line) => (line, "\r"),
+                None => (part, ""),
+            };
+            if self.smart && !self.matches_terms(line) {
+                out.push_str(line);
+                out.push_str(cr);
+                continue;
+            }
+            let (piece, replaced) = self.replace_slice(line, replacement)?;
+            out.push_str(&piece);
+            out.push_str(cr);
+            count += replaced;
+        }
+        Ok((out, count))
     }
 
     /// Sostituisce solo l'occorrenza `start..end` (già trovata nel testo).
@@ -222,7 +302,7 @@ impl Matcher {
         end: usize,
         replacement: &str,
     ) -> Result<String, String> {
-        let (piece, _) = self.replace_all(&text[start..end], replacement)?;
+        let (piece, _) = self.replace_slice(&text[start..end], replacement)?;
         Ok(format!("{}{piece}{}", &text[..start], &text[end..]))
     }
 }
@@ -279,13 +359,8 @@ impl Filter {
             FilterMode::Grep => {
                 let mut must = Vec::new();
                 let mut not = Vec::new();
-                for token in text.split_whitespace() {
-                    let negated = token.starts_with(['-', '!']);
-                    let word = token.trim_start_matches(['-', '!']);
-                    if word.is_empty() {
-                        continue;
-                    }
-                    let re = compile(&regex::escape(word), flags).ok()?;
+                for (negated, word) in smart_tokens(text) {
+                    let re = compile(&literal_search_source(&word), flags).ok()?;
                     if negated { not.push(re) } else { must.push(re) }
                 }
                 (!must.is_empty() || !not.is_empty()).then_some(Self { must, not })
@@ -315,12 +390,14 @@ impl Filter {
     }
 }
 
-/// Un risultato: file, riga (da 0), colonna (byte) e testo della riga.
+/// Un risultato: file, riga (da 0), colonna (byte), intervallo da
+/// evidenziare nella riga e testo della riga.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Hit {
     pub file: PathBuf,
     pub line: usize,
     pub col: usize,
+    pub span: (usize, usize),
     pub text: String,
 }
 
@@ -335,10 +412,14 @@ pub fn search_lines<'a>(
         let mut hit = false;
         matcher.for_each_column(text, |col| {
             if out.len() < RESULT_LIMIT {
+                let span = matcher
+                    .span_at(text, col)
+                    .unwrap_or((col.min(text.len()), col.min(text.len())));
                 out.push(Hit {
                     file: file.to_path_buf(),
                     line,
                     col,
+                    span,
                     text: text.to_string(),
                 });
                 hit = true;
@@ -391,12 +472,48 @@ fn glob_matcher(glob: &str) -> Result<(globset::GlobMatcher, bool), String> {
     Ok((matcher, by_path))
 }
 
-/// Quali file: glob (vuoto = tutti), sottocartelle, file nascosti.
+/// Quali file: glob (vuoto = tutti), sottocartelle, file nascosti ed
+/// esclusioni (glob separati da spazi o virgole).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Scope {
     pub glob: String,
     pub recursive: bool,
     pub hidden: bool,
+    pub exclude: String,
+}
+
+/// Cartelle sempre saltate nella ricerca nei file: le stesse di Find in
+/// Files, più `target`.
+fn skipped_dir(name: &str) -> bool {
+    name == "target" || crate::SKIP_SEARCH_DIRS.contains(&name)
+}
+
+fn exclude_matchers(exclude: &str) -> Result<Vec<(globset::GlobMatcher, bool)>, String> {
+    let mut out = Vec::new();
+    for pattern in exclude
+        .split(|c: char| c == ',' || c == ';' || c.is_whitespace())
+        .filter(|pattern| !pattern.is_empty())
+    {
+        let by_path = pattern.contains('/');
+        let matcher = globset::GlobBuilder::new(pattern)
+            .literal_separator(true)
+            .build()
+            .map_err(|e| format!("esclusione non valida «{pattern}»: {e}"))?
+            .compile_matcher();
+        out.push((matcher, by_path));
+    }
+    Ok(out)
+}
+
+fn excluded(rel: &Path, matchers: &[(globset::GlobMatcher, bool)]) -> bool {
+    matchers.iter().any(|(matcher, by_path)| {
+        if *by_path {
+            matcher.is_match(rel)
+        } else {
+            rel.components()
+                .any(|component| matcher.is_match(component.as_os_str()))
+        }
+    })
 }
 
 /// Cerca nei file della base (o nel file indicato), un thread a parte.
@@ -417,6 +534,13 @@ pub fn search_files(
             return outcome;
         }
     };
+    let excludes = match exclude_matchers(&scope.exclude) {
+        Ok(matchers) => matchers,
+        Err(error) => {
+            outcome.error = error;
+            return outcome;
+        }
+    };
     let candidates: Box<dyn Iterator<Item = PathBuf>> = if base.is_file() {
         Box::new(std::iter::once(base.to_path_buf()))
     } else {
@@ -434,6 +558,13 @@ pub fn search_files(
                 .filter_map(move |entry| {
                     let path = entry.into_path();
                     let rel = path.strip_prefix(&base).ok()?.to_path_buf();
+                    if rel
+                        .components()
+                        .any(|component| component.as_os_str().to_str().is_some_and(skipped_dir))
+                        || excluded(&rel, &excludes)
+                    {
+                        return None;
+                    }
                     let ok = if by_path {
                         globber.is_match(&rel)
                     } else {
@@ -565,10 +696,14 @@ fn file_hits(
                 stop_here = true;
                 return;
             }
+            let span = matcher
+                .span_at(&line, col)
+                .unwrap_or((col.min(line.len()), col.min(line.len())));
             hits.push(Hit {
                 file: path.to_path_buf(),
                 line: index,
                 col,
+                span,
                 text: line.to_string(),
             });
             if hits.len() >= limit {
@@ -772,6 +907,40 @@ mod tests {
         // Varianti tipografiche come upstream.
         let dots = Matcher::new("...", Mode::Text, false, false).unwrap();
         assert_eq!(dots.columns("x…"), vec![1]);
+        // Frasi esatte e escape in modalità testo.
+        let phrase = Matcher::new("\"ciao mondo\" -addio", Mode::Text, false, false).unwrap();
+        assert_eq!(phrase.columns("x ciao mondo y"), vec![2]);
+        assert!(phrase.columns("ciao  mondo").is_empty());
+        assert!(phrase.columns("ciao mondo addio").is_empty());
+        let escaped = Matcher::new(r#"\-foo \"bar\""#, Mode::Text, false, false).unwrap();
+        assert_eq!(escaped.columns("x -foo \"bar\" y"), vec![2]);
+        assert!(escaped.columns("x foo bar y").is_empty());
+    }
+
+    #[test]
+    fn replace_uses_the_same_line_semantics_as_search() {
+        // Testo smart: si sostituisce solo sulle righe che soddisfano
+        // AND/NOT, mai sulle righe escluse da -gamma.
+        let smart = Matcher::new("alfa beta -gamma", Mode::Text, false, false).unwrap();
+        let (out, count) = smart
+            .replace_all(
+                "alfa beta\nbeta alfa gamma\nalfa solo\nalfa beta gamma",
+                "X",
+            )
+            .unwrap();
+        assert_eq!(out, "X beta\nbeta alfa gamma\nalfa solo\nalfa beta gamma");
+        assert_eq!(count, 1);
+        // Regex: ancore per riga e fine riga preservati.
+        let anchored = Matcher::new("^alfa", Mode::Regex, false, false).unwrap();
+        let (out, count) = anchored
+            .replace_all("alfa uno\r\nalfa due\r\n", "X")
+            .unwrap();
+        assert_eq!(out, "X uno\r\nX due\r\n");
+        assert_eq!(count, 2);
+        // LIKE: % non attraversa gli a capo nella sostituzione.
+        let like = Matcher::new("a%b", Mode::Like, false, false).unwrap();
+        let (out, count) = like.replace_all("a\nb", "X").unwrap();
+        assert_eq!((out.as_str(), count), ("a\nb", 0));
     }
 
     #[test]
@@ -791,33 +960,27 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("sub")).unwrap();
         std::fs::create_dir_all(dir.join(".nascosta")).unwrap();
+        std::fs::create_dir_all(dir.join("node_modules")).unwrap();
+        std::fs::create_dir_all(dir.join("target")).unwrap();
         std::fs::write(dir.join("a.txt"), "uno foo\ndue\r\nfoo foo\n").unwrap();
         std::fs::write(dir.join("sub/b.txt"), "foo\n").unwrap();
         std::fs::write(dir.join("sub/c.md"), "foo\n").unwrap();
         std::fs::write(dir.join(".nascosta/d.txt"), "foo\n").unwrap();
+        std::fs::write(dir.join("node_modules/n.txt"), "foo\n").unwrap();
+        std::fs::write(dir.join("target/t.txt"), "foo\n").unwrap();
         std::fs::write(dir.join("e.bin"), b"foo\0foo").unwrap();
         let m = Matcher::new("foo", Mode::Regex, false, false).unwrap();
         let cancel = AtomicBool::new(false);
         let run = |glob: &str, recursive: bool, hidden: bool, limit: usize| {
-            let mut hits = Vec::new();
-            let scope = Scope {
-                glob: glob.to_string(),
-                recursive,
-                hidden,
-            };
-            let out = search_files(&dir, &scope, &m, limit, &cancel, |e| {
-                if let FilesEvent::Batch(b) = e {
-                    hits.extend(b);
-                }
-            });
-            (out, hits)
+            run_scope(&dir, glob, recursive, hidden, "", &m, limit, &cancel)
         };
         let (out, hits) = run("*.txt", false, false, RESULT_LIMIT);
         assert_eq!((out.files, out.results), (1, 3));
         assert_eq!(hits[2].line, 2);
         assert_eq!(hits[2].col, 4);
+        assert_eq!(hits[2].span, (4, 7));
         let (out, _) = run("*.txt", true, false, RESULT_LIMIT);
-        assert_eq!(out.files, 2);
+        assert_eq!(out.files, 2, "node_modules e target si saltano");
         let (out, _) = run("*.txt", true, true, RESULT_LIMIT);
         assert_eq!(out.files, 3, "nascosti inclusi");
         let (out, _) = run("", true, false, RESULT_LIMIT);
@@ -826,6 +989,20 @@ mod tests {
         assert_eq!(out.files, 1);
         let (out, hits) = run("*", true, false, 2);
         assert!(out.limited && hits.len() == 2);
+        // Esclusioni personalizzate.
+        let (out, _) = run_scope(
+            &dir,
+            "*.txt",
+            true,
+            false,
+            "sub/*",
+            &m,
+            RESULT_LIMIT,
+            &cancel,
+        );
+        assert_eq!(out.files, 1, "sub/b.txt escluso");
+        let (out, hits) = run_scope(&dir, "*.md", true, false, "c.md", &m, RESULT_LIMIT, &cancel);
+        assert_eq!((out.files, hits.len()), (0, 0));
 
         let files = vec![dir.join("a.txt"), dir.join("sub/b.txt"), dir.join("e.bin")];
         let out = replace_in_files(&files, &m, "bar", &cancel);
@@ -838,5 +1015,31 @@ mod tests {
             "a capo CRLF intatti"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn run_scope(
+        dir: &Path,
+        glob: &str,
+        recursive: bool,
+        hidden: bool,
+        exclude: &str,
+        matcher: &Matcher,
+        limit: usize,
+        cancel: &AtomicBool,
+    ) -> (FilesOutcome, Vec<Hit>) {
+        let mut hits = Vec::new();
+        let scope = Scope {
+            glob: glob.to_string(),
+            recursive,
+            hidden,
+            exclude: exclude.to_string(),
+        };
+        let out = search_files(dir, &scope, matcher, limit, cancel, |e| {
+            if let FilesEvent::Batch(b) = e {
+                hits.extend(b);
+            }
+        });
+        (out, hits)
     }
 }

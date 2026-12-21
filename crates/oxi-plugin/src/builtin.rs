@@ -3298,7 +3298,7 @@ impl SearchPlugin {
                 "search",
                 "Ricerca avanzata",
                 vec![
-                    lbl("Modalità: text (default), regexp, like (% = qualunque sequenza, _ = un carattere). La sostituzione REGEXP accetta $1, $2…"),
+                    lbl("Modalità: text (default; parole = AND, -parola = NOT, \"frase esatta\"), regexp, like (% = qualunque sequenza, _ = un carattere). La sostituzione REGEXP accetta \\1, \\2…"),
                     inp("query", "Testo da cercare"),
                     inp("replacement", "Testo di sostituzione"),
                     inp("mode", "Modalità: text|regexp|like"),
@@ -3311,66 +3311,18 @@ impl SearchPlugin {
     }
 }
 
-fn search_mode(args: &Value) -> Result<String, PluginError> {
+fn search_mode(args: &Value) -> Result<oxi_search::pq::Mode, PluginError> {
     let mode = param_str(args, "mode")
         .unwrap_or_else(|| "text".to_string())
         .to_ascii_lowercase();
     match mode.as_str() {
-        "text" | "regexp" | "regex" | "like" => Ok(if mode == "regex" {
-            "regexp".into()
-        } else {
-            mode
-        }),
+        "text" => Ok(oxi_search::pq::Mode::Text),
+        "regexp" | "regex" => Ok(oxi_search::pq::Mode::Regex),
+        "like" => Ok(oxi_search::pq::Mode::Like),
         other => Err(PluginError::Protocol(format!(
             "modalità sconosciuta: {other} (text|regexp|like)"
         ))),
     }
-}
-
-fn like_to_regex(pattern: &str, case_sensitive: bool) -> String {
-    let mut out = String::new();
-    if !case_sensitive {
-        out.push_str("(?i)");
-    }
-    for ch in pattern.chars() {
-        match ch {
-            '%' => out.push_str(".*"),
-            '_' => out.push('.'),
-            other => out.push_str(&regex::escape(&other.to_string())),
-        }
-    }
-    out
-}
-
-fn search_regex(
-    query: &str,
-    mode: &str,
-    case_sensitive: bool,
-) -> Result<regex::Regex, PluginError> {
-    let pattern = match mode {
-        "regexp" => {
-            if case_sensitive {
-                query.to_string()
-            } else {
-                format!("(?i){query}")
-            }
-        }
-        "like" => like_to_regex(query, case_sensitive),
-        _ => {
-            let escaped = regex::escape(query);
-            if case_sensitive {
-                escaped
-            } else {
-                format!("(?i){escaped}")
-            }
-        }
-    };
-    regex::Regex::new(&pattern)
-        .map_err(|error| PluginError::Protocol(format!("espressione non valida: {error}")))
-}
-
-fn line_of(text: &str, byte_offset: usize) -> usize {
-    text[..byte_offset.min(text.len())].matches('\n').count() + 1
 }
 
 impl BuiltinPlugin for SearchPlugin {
@@ -3380,35 +3332,30 @@ impl BuiltinPlugin for SearchPlugin {
 
     fn call(&self, command: &str, args: &Value) -> Result<Value, PluginError> {
         let doc = text_arg(args)?.to_string();
-        let query = param_str(args, "query")
-            .or_else(|| {
-                args.get("query")
-                    .and_then(Value::as_str)
-                    .map(str::to_string)
-            })
-            .unwrap_or_else(|| doc.clone());
+        let query = param_str(args, "query").unwrap_or_else(|| doc.clone());
         if query.is_empty() {
             return Err(PluginError::Protocol("query vuota".into()));
         }
         let mode = search_mode(args)?;
         let case_sensitive = param_bool(args, "case", false);
+        // Stesso motore della scheda «Ricerca avanzata» del desktop:
+        // semantica unica per testo smart (AND/NOT/frasi), regex e LIKE.
+        let matcher = oxi_search::pq::Matcher::new(&query, mode, case_sensitive, false)
+            .map_err(|error| PluginError::Protocol(format!("espressione non valida: {error}")))?;
         match command {
             "find" => {
-                let re = search_regex(&query, &mode, case_sensitive)?;
                 let mut out = String::new();
                 let mut count = 0usize;
-                for m in re.find_iter(&doc) {
-                    count += 1;
-                    if count > 200 {
-                        out.push_str("… (troncato a 200 occorrenze)\n");
-                        break;
+                'lines: for (index, raw) in doc.split('\n').enumerate() {
+                    let line = raw.strip_suffix('\r').unwrap_or(raw);
+                    for _ in matcher.columns(line) {
+                        count += 1;
+                        if count > 200 {
+                            out.push_str("… (troncato a 200 occorrenze)\n");
+                            break 'lines;
+                        }
+                        out.push_str(&format!("riga {}: {}\n", index + 1, line.trim()));
                     }
-                    let line_text = doc.lines().nth(line_of(&doc, m.start()) - 1).unwrap_or("");
-                    out.push_str(&format!(
-                        "riga {}: {}\n",
-                        line_of(&doc, m.start()),
-                        line_text.trim()
-                    ));
                 }
                 if count == 0 {
                     out = "Nessuna occorrenza".to_string();
@@ -3424,15 +3371,9 @@ impl BuiltinPlugin for SearchPlugin {
                             .into(),
                     )
                 })?;
-                let re = search_regex(&query, &mode, case_sensitive)?;
-                let replaced = if mode == "regexp" {
-                    re.replace_all(&doc, replacement.as_str()).into_owned()
-                } else {
-                    // text/like: la sostituzione è letterale.
-                    re.replace_all(&doc, regex::NoExpand(&replacement))
-                        .into_owned()
-                };
-                let count = re.find_iter(&doc).count();
+                let (replaced, count) = matcher
+                    .replace_all(&doc, &replacement)
+                    .map_err(PluginError::Protocol)?;
                 if count == 0 {
                     return Err(PluginError::Protocol(format!(
                         "nessuna occorrenza di «{query}»: nulla da sostituire"
@@ -3753,13 +3694,13 @@ mod tests {
             )
             .unwrap();
         assert!(
-            found["output"].as_str().unwrap().contains("3 occorrenze"),
+            found["output"].as_str().unwrap().contains("2 occorrenze"),
             "{found}"
         );
         let replaced = plugin
             .call(
                 "replace",
-                &json!({"text": doc, "query": "f(o+)", "replacement": "[$1]", "params": {"inputs": {"mode": "regexp"}}}),
+                &json!({"text": doc, "query": "f(o+)", "replacement": r"[\1]", "params": {"inputs": {"mode": "regexp"}}}),
             )
             .unwrap();
         assert!(

@@ -4995,6 +4995,7 @@ dependencies = [
  "oxi-http",
  "oxi-remote",
  "oxi-rest",
+ "oxi-search",
  "oxi-spreadsheet",
  "pulldown-cmark 0.13.6",
  "quick-xml 0.42.0",
