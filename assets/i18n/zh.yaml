@@ -174,6 +174,7 @@ strings:
   "action.open": "打开..."
   "action.open_containing_dir": "打开包含的文件夹"
   "action.open_file": "打开"
+  "action.open_project_github": "在 GitHub 上打开项目..."
   "action.open_recent": "最近的文件"
   action.open_selected: 打开选定文件
   action.open_terminal: 在此打开终端
@@ -1635,6 +1636,7 @@ strings:
   oxipad.tooltip.next_language: 切换到下一个高亮语言
   oxipad.tooltip.next_tab: 切换到下一个文档 (MRU)
   oxipad.tooltip.open: 从磁盘打开文件
+  oxipad.tooltip.open_project_github: 在浏览器中打开 GitHub 上的 OxiPad 项目
   oxipad.tooltip.open_recent: 重新打开最近使用的文件
   oxipad.tooltip.open_selected_file: 打开选择中路径对应的文件
   oxipad.tooltip.page_setup: 设置纸张大小和打印边距

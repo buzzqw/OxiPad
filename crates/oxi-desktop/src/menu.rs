@@ -355,6 +355,7 @@ pub enum Action {
     Shortcuts,
     Manual,
     CheckUpdates,
+    OpenProjectGitHub,
     SupportProject,
     About,
 }
@@ -603,6 +604,7 @@ impl Action {
             Self::Shortcuts => Some("oxipad.tooltip.shortcuts"),
             Self::Manual => Some("oxipad.tooltip.manual"),
             Self::CheckUpdates => Some("oxipad.tooltip.check_updates"),
+            Self::OpenProjectGitHub => Some("oxipad.tooltip.open_project_github"),
             Self::SupportProject => Some("oxipad.tooltip.support_project"),
             Self::About => Some("oxipad.tooltip.about"),
             Self::ToggleLeftPanelSide => Some("oxipad.tooltip.toggle_left_panel_side"),
@@ -3910,6 +3912,11 @@ fn help_menu() -> Vec<Entry> {
         .sep()
         .item("Controlla aggiornamenti...", Action::CheckUpdates, "")
         .sep()
+        .item(
+            "Apri il progetto su GitHub...",
+            Action::OpenProjectGitHub,
+            "",
+        )
         .item(
             "Supporta il progetto (PayPal)...",
             Action::SupportProject,

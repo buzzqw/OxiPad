@@ -3919,6 +3919,13 @@ fn check(
                 "versione o URL mancanti: {body}"
             );
         }
+        Action::OpenProjectGitHub => {
+            ensure!(
+                state.status.contains("github.com/buzzqw/OxiPad"),
+                "URL GitHub non mostrato: {:?}",
+                state.status
+            );
+        }
         Action::SupportProject => {
             ensure!(
                 state.status.contains("paypal.com"),
@@ -4037,7 +4044,7 @@ fn missing_tool(action: &Action) -> Option<&'static str> {
         Action::RunAux(latex_tools::AuxTool::Nomencl) => &["makeindex"],
         Action::Print => &["lp"],
         Action::ProjectTasks => &["make"],
-        Action::SupportProject => &["xdg-open"],
+        Action::OpenProjectGitHub | Action::SupportProject => &["xdg-open"],
         Action::Plugin(plugin, command) => match (plugin.as_str(), command.as_str()) {
             ("oxipad.git", _) => &["git"],
             ("oxipad.formatter", "rustfmt") => &["rustfmt"],
@@ -4610,6 +4617,7 @@ fn every_action_variant_is_in_a_menu_or_allowlisted() {
         "Shortcuts",
         "Manual",
         "CheckUpdates",
+        "OpenProjectGitHub",
         "SupportProject",
         "About",
     ];

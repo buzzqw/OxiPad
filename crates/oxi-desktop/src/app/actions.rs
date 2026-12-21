@@ -2480,6 +2480,10 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
                 Msg::UpdateCheckDone,
             );
         }
+        Action::OpenProjectGitHub => {
+            let status = open_url(OXI_GITHUB_URL);
+            state.status = status;
+        }
         Action::SupportProject => {
             let status = open_url(PAYPAL_URL);
             state.status = status;

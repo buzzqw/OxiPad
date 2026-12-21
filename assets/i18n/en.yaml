@@ -174,6 +174,7 @@ strings:
   action.open: Open...
   action.open_containing_dir: Open Containing Folder
   action.open_file: Open
+  action.open_project_github: Open the Project on GitHub...
   action.open_recent: Recent Files
   action.open_selected: Open Selected File
   action.open_terminal: Open Terminal Here
@@ -1630,6 +1631,7 @@ strings:
   oxipad.tooltip.next_language: Cycle to the next highlighting language
   oxipad.tooltip.next_tab: Switch to the next document (MRU)
   oxipad.tooltip.open: Open a file from disk
+  oxipad.tooltip.open_project_github: Open the OxiPad project on GitHub in the browser
   oxipad.tooltip.open_recent: Reopen a recently used file
   oxipad.tooltip.open_selected_file: Open the file whose path is in the selection
   oxipad.tooltip.page_setup: Set paper size and print margins

@@ -174,6 +174,7 @@ strings:
   action.open: Otwórz...
   action.open_containing_dir: Otwórz folder zawierający
   action.open_file: Otwórz
+  action.open_project_github: Otwórz projekt na GitHub...
   action.open_recent: Ostatnie pliki
   action.open_selected: Otwórz zaznaczony plik
   action.open_terminal: Otwórz terminal tutaj
@@ -1536,6 +1537,7 @@ strings:
   "oxipad.tooltip.next_language": "Przejdź do następnego języka podświetlania"
   "oxipad.tooltip.next_tab": "Przejdź do następnego dokumentu (MRU)"
   "oxipad.tooltip.open": "Otwórz plik z dysku"
+  "oxipad.tooltip.open_project_github": "Otwiera projekt OxiPad na GitHub w przeglądarce"
   "oxipad.tooltip.open_recent": "Otwórz ponownie ostatnio używany plik"
   "oxipad.tooltip.open_selected_file": "Otwórz plik, którego ścieżka jest w zaznaczeniu"
   "oxipad.tooltip.page_setup": "Ustaw rozmiar papieru i marginesy wydruku"

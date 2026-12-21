@@ -6222,6 +6222,7 @@ fn reload_active(state: &mut State) -> Task<Msg> {
 /// in CI, altrimenti `git rev-parse` del checkout).
 const GIT_HASH: &str = include_str!(concat!(env!("OUT_DIR"), "/git_hash.txt"));
 
+const OXI_GITHUB_URL: &str = "https://github.com/buzzqw/OxiPad";
 const OXI_RELEASES_URL: &str = "https://github.com/buzzqw/OxiPad/releases/latest";
 const PAYPAL_URL: &str = "https://www.paypal.com/cgi-bin/webscr?cmd=_donations&business=azanzani@gmail.com&item_name=Support+OxiPad+Project";
 

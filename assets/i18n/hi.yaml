@@ -174,6 +174,7 @@ strings:
   "action.open": "खुला..."
   "action.open_containing_dir": "धारक फोल्डर खोलें"
   "action.open_file": "खुला"
+  "action.open_project_github": "प्रोजेक्ट को GitHub पर खोलें..."
   "action.open_recent": "हाल की फ़ाइलें"
   action.open_selected: चुनी गई फ़ाइल खोलें
   action.open_terminal: यहाँ टर्मिनल खोलें
@@ -1628,6 +1629,7 @@ strings:
   oxipad.tooltip.next_language: अगली हाइलाइटिंग भाषा पर जाएँ
   oxipad.tooltip.next_tab: अगले दस्तावेज़ पर जाएँ (MRU)
   oxipad.tooltip.open: डिस्क से फ़ाइल खोलें
+  oxipad.tooltip.open_project_github: ब्राउज़र में GitHub पर OxiPad प्रोजेक्ट खोलें
   oxipad.tooltip.open_recent: हाल की फ़ाइल फिर खोलें
   oxipad.tooltip.open_selected_file: चयन में दिए गए पथ वाली फ़ाइल खोलें
   oxipad.tooltip.page_setup: कागज़ आकार और मुद्रण हाशिए सेट करें

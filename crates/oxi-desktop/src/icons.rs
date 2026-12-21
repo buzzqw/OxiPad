@@ -725,6 +725,7 @@ pub(crate) fn for_action(action: &Action) -> Option<&'static str> {
         A::Manual => "book-open",
         A::About => "info",
         A::CheckUpdates => "refresh-cw",
+        A::OpenProjectGitHub => "external-link",
         A::SupportProject => "heart",
         _ => return None,
     })
