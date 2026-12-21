@@ -104,6 +104,7 @@ struct BodyConvert {
     author: String,
     date: String,
     list: Option<&'static str>,
+    bibliography_open: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -119,11 +120,19 @@ impl BodyConvert {
             self.layout(&layout);
         }
         self.close_list();
+        self.close_bibliography();
     }
 
     fn close_list(&mut self) {
         if let Some(env) = self.list.take() {
             self.out.push_str(&format!("\\end{{{env}}}\n"));
+        }
+    }
+
+    fn close_bibliography(&mut self) {
+        if self.bibliography_open {
+            self.out.push_str("\\end{thebibliography}\n\n");
+            self.bibliography_open = false;
         }
     }
 
@@ -139,6 +148,9 @@ impl BodyConvert {
         } else {
             name
         };
+        if base != "Bibliography" {
+            self.close_bibliography();
+        }
         let cmd = match base {
             "Part" => Some("part"),
             "Chapter" => Some("chapter"),
@@ -209,16 +221,21 @@ impl BodyConvert {
             }
             "Verbatim" | "LyX-Code" => {
                 self.close_list();
-                let raw = layout
-                    .lines
-                    .iter()
-                    .filter(|line| !is_body_command(line))
-                    .map(|line| line.as_str())
-                    .collect::<Vec<_>>()
-                    .join("\n");
+                let raw = verbatim_content(&layout.lines);
                 self.out.push_str(&format!(
                     "\\begin{{verbatim}}\n{raw}\n\\end{{verbatim}}\n\n"
                 ));
+            }
+            "Bibliography" => {
+                self.close_list();
+                if !self.bibliography_open {
+                    self.out.push_str("\\begin{thebibliography}{99}\n");
+                    self.bibliography_open = true;
+                }
+                if !trimmed.is_empty() {
+                    self.out.push_str(trimmed);
+                    self.out.push('\n');
+                }
             }
             "Caption" => {
                 self.out.push_str(&format!("\\caption{{{trimmed}}}\n"));
@@ -310,15 +327,29 @@ fn convert_lines(lines: &[String]) -> String {
 
 fn parse_stream(lines: &[&str], mut i: usize, stop_end_inset: bool) -> (String, usize) {
     let mut out = String::new();
+    let mut styles: Vec<&'static str> = Vec::new();
     while i < lines.len() {
         let line = lines[i];
         let trimmed = line.trim();
         if trimmed == "\\end_inset" && stop_end_inset {
+            close_styles(&mut out, &mut styles);
             return (out, i + 1);
         }
-        if trimmed == "\\end_layout" && !stop_end_inset {
-            // Content parser only receives layout bodies, but be tolerant.
-            return (out, i + 1);
+        if trimmed.starts_with("\\begin_layout") {
+            i += 1;
+            continue;
+        }
+        if trimmed == "\\end_layout" {
+            close_styles(&mut out, &mut styles);
+            if !out.is_empty() && !out.ends_with('\n') && !out.ends_with(' ') {
+                out.push(' ');
+            }
+            i += 1;
+            continue;
+        }
+        if trimmed.starts_with("status ") {
+            i += 1;
+            continue;
         }
         if let Some(rest) = trimmed.strip_prefix("\\begin_inset") {
             let rest = rest.trim();
@@ -332,6 +363,23 @@ fn parse_stream(lines: &[&str], mut i: usize, stop_end_inset: bool) -> (String, 
             continue;
         }
         if trimmed == "\\end_inset" {
+            i += 1;
+            continue;
+        }
+        if let Some(action) = style_action(line) {
+            match action {
+                StyleAction::Open(style) => {
+                    styles.push(style);
+                    out.push('\\');
+                    out.push_str(style);
+                    out.push('{');
+                }
+                StyleAction::Close => {
+                    if styles.pop().is_some() {
+                        out.push('}');
+                    }
+                }
+            }
             i += 1;
             continue;
         }
@@ -359,9 +407,138 @@ fn parse_stream(lines: &[&str], mut i: usize, stop_end_inset: bool) -> (String, 
             continue;
         }
         out.push_str(&escape_text(line));
-        if i + 1 < lines.len() && !lines[i + 1].trim().is_empty() {
+        if i + 1 < lines.len() && !lines[i + 1].trim().is_empty() && !is_markup_line(lines[i + 1]) {
             out.push(' ');
         }
+        i += 1;
+    }
+    close_styles(&mut out, &mut styles);
+    (out, i)
+}
+
+#[derive(Clone, Copy)]
+enum StyleAction {
+    Open(&'static str),
+    Close,
+}
+
+/// Line-level LyX formatting directives (emphasis, shape, series, family).
+fn style_action(line: &str) -> Option<StyleAction> {
+    let mut parts = line.split_whitespace();
+    let command = parts.next()?;
+    let value = parts.next()?;
+    match (command, value) {
+        ("\\emph", "on") | ("\\shape", "italic") => Some(StyleAction::Open("emph")),
+        ("\\shape", "slanted") => Some(StyleAction::Open("textsl")),
+        ("\\shape", "smallcaps") => Some(StyleAction::Open("textsc")),
+        ("\\series", "bold") => Some(StyleAction::Open("textbf")),
+        ("\\family", "sans") => Some(StyleAction::Open("textsf")),
+        ("\\family", "typewriter") | ("\\family", "tt") | ("\\family", "mono") => {
+            Some(StyleAction::Open("texttt"))
+        }
+        ("\\emph", "default")
+        | ("\\emph", "off")
+        | ("\\shape", "default")
+        | ("\\shape", "up")
+        | ("\\series", "default")
+        | ("\\series", "medium")
+        | ("\\family", "default")
+        | ("\\family", "roman") => Some(StyleAction::Close),
+        _ => None,
+    }
+}
+
+fn is_markup_line(line: &str) -> bool {
+    let trimmed = line.trim();
+    style_action(line).is_some()
+        || is_body_command(line)
+        || trimmed.starts_with("status ")
+        || trimmed.starts_with("\\end_")
+        || (trimmed.starts_with('\\') && !trimmed.starts_with("\\begin_inset"))
+}
+
+fn close_styles(out: &mut String, styles: &mut Vec<&'static str>) {
+    while styles.pop().is_some() {
+        out.push('}');
+    }
+}
+
+fn verbatim_content(lines: &[String]) -> String {
+    let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
+    let (text, _) = parse_verbatim(&refs);
+    text.trim_matches('\n').to_string()
+}
+
+fn parse_verbatim(lines: &[&str]) -> (String, usize) {
+    let mut out = String::new();
+    let mut last_plain = false;
+    let mut i = 0;
+    while i < lines.len() {
+        let line = lines[i];
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("\\begin_inset") {
+            let rest = rest.trim();
+            let (kind, arg) = match rest.split_once(char::is_whitespace) {
+                Some((kind, arg)) => (kind, arg.trim()),
+                None => (rest, ""),
+            };
+            let (inner, next) = collect_inset(lines, i + 1);
+            i = next;
+            let refs: Vec<&str> = inner.iter().map(String::as_str).collect();
+            let (inner_text, _) = parse_verbatim(&refs);
+            match kind {
+                "Quotes" => match arg.trim() {
+                    "eld" | "erd" | "greek" | "German" => out.push('"'),
+                    "els" | "ers" => out.push('\''),
+                    _ => {}
+                },
+                "Newline" | "linebreak" => out.push('\n'),
+                "Space" | "space" => out.push(' '),
+                "Formula" => {
+                    if arg.trim().is_empty() {
+                        out.push_str(&inner_text);
+                    } else {
+                        out.push_str(arg.trim());
+                    }
+                }
+                _ => out.push_str(&inner_text),
+            }
+            last_plain = false;
+            continue;
+        }
+        if trimmed == "\\end_inset"
+            || trimmed == "\\end_layout"
+            || trimmed.starts_with("\\begin_layout")
+            || trimmed.starts_with("status ")
+        {
+            i += 1;
+            continue;
+        }
+        if trimmed == "\\backslash" {
+            out.push('\\');
+            last_plain = false;
+            i += 1;
+            continue;
+        }
+        if trimmed == "\\lyxline" {
+            out.push('\n');
+            last_plain = false;
+            i += 1;
+            continue;
+        }
+        if trimmed.is_empty()
+            || (trimmed.starts_with('\\')
+                && !trimmed.starts_with("\\begin_")
+                && !trimmed.starts_with("\\end_"))
+        {
+            i += 1;
+            continue;
+        }
+        if last_plain && !out.ends_with(' ') && !line.starts_with(' ') {
+            out.push(' ');
+        }
+        out.push_str(line);
+        last_plain = true;
         i += 1;
     }
     (out, i)
@@ -568,6 +745,13 @@ fn render_command_inset(inner: &[String]) -> String {
             }
         }
         "footnote" => name.map_or_else(String::new, |n| format!("\\footnote{{{n}}}")),
+        "tableofcontents" => "\\tableofcontents".into(),
+        "listoffigures" => "\\listoffigures".into(),
+        "listoftables" => "\\listoftables".into(),
+        "bibitem" => key
+            .or(name)
+            .or(reference)
+            .map_or_else(String::new, |k| format!("\\bibitem{{{k}}}")),
         _ => name.or(reference).or(target).unwrap_or_default(),
     }
 }
@@ -742,5 +926,60 @@ A caption
         assert!(tex.contains("\\includegraphics{fig.png}"), "{tex}");
         assert!(tex.contains("A caption"), "{tex}");
         assert!(tex.contains("\\end{figure}"), "{tex}");
+    }
+
+    #[test]
+    fn handles_footnote_layouts_verbatim_quotes_toc_formatting_and_bibliography() {
+        let doc = r#"\lyxformat 620
+\begin_body
+\begin_layout Standard
+\begin_inset CommandInset toc
+LatexCommand tableofcontents
+\end_inset
+\end_layout
+\begin_layout Standard
+A note
+\begin_inset Foot
+status collapsed
+\begin_layout Plain Layout
+After all, why not?
+\end_layout
+\end_inset
+ and
+\shape italic
+emphasized
+\shape default
+ text.
+\end_layout
+\begin_layout LyX-Code
+10 PRINT 
+\begin_inset Quotes eld
+\end_inset
+HELLO
+\begin_inset Quotes erd
+\end_inset
+\end_layout
+\begin_layout Bibliography
+\labelwidthstring References
+\begin_inset CommandInset bibitem
+LatexCommand bibitem
+key "lamport"
+\end_inset
+Lamport, Leslie.
+\end_layout
+\begin_layout Standard
+Done.
+\end_layout
+\end_body"#;
+        let tex = to_latex(doc).unwrap();
+        assert!(tex.contains("\\tableofcontents"), "{tex}");
+        assert!(tex.contains("\\footnote{After all, why not?}"), "{tex}");
+        assert!(tex.contains("\\emph{emphasized}"), "{tex}");
+        assert!(tex.contains("10 PRINT \"HELLO\""), "{tex}");
+        assert!(!tex.contains("begin_inset"), "{tex}");
+        assert!(!tex.contains("begin_layout"), "{tex}");
+        assert!(tex.contains("\\begin{thebibliography}"), "{tex}");
+        assert!(tex.contains("\\bibitem{lamport}Lamport"), "{tex}");
+        assert!(tex.contains("\\end{thebibliography}"), "{tex}");
     }
 }
