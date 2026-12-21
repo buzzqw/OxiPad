@@ -717,9 +717,18 @@ pub fn prefill(state: &mut State, text: &str) -> Task<Msg> {
     open
 }
 
-/// Voci del menu contestuale e pulsanti: contesto nella casella o invio.
+/// Contesto del documento attivo per i messaggi normali: se c'è una
+/// selezione di testo non vuota allega solo quella, altrimenti il file.
+fn message_context(state: &State) -> Option<String> {
+    file_context_with(state, true)
+}
+
 /// Contesto «Chiedi sul file»: nome, linguaggio e contenuto del file attivo.
 fn file_context(state: &State) -> Option<String> {
+    file_context_with(state, false)
+}
+
+fn file_context_with(state: &State, selection_first: bool) -> Option<String> {
     let name = crate::active_path(state)
         .and_then(|path| path.file_name().map(|n| n.to_string_lossy().into_owned()))
         .unwrap_or_else(|| "file".to_string());
@@ -739,8 +748,29 @@ fn file_context(state: &State) -> Option<String> {
             sheet.ai_address(),
         ));
     }
-    let (language, code) = code_of(state, 10_000, false)?;
-    Some(format!("File: {name}\n\n```{language}\n{code}\n```\n\n"))
+    let editor = state.active_editor()?;
+    let selected = editor.selected_text();
+    let use_selection = selection_first && !selected.trim().is_empty();
+    let code = if use_selection {
+        selected.to_string()
+    } else {
+        editor.text().to_string()
+    };
+    if code.trim().is_empty() {
+        return None;
+    }
+    let code: String = code.chars().take(10_000).collect();
+    let language = crate::active_path(state)
+        .and_then(|path| path.extension().map(|e| e.to_string_lossy().into_owned()))
+        .unwrap_or_default();
+    let suffix = if use_selection {
+        " (selected text)"
+    } else {
+        ""
+    };
+    Some(format!(
+        "File: {name}{suffix}\n\n```{language}\n{code}\n```\n\n"
+    ))
 }
 
 pub fn ask_about_file(state: &mut State) -> Task<Msg> {
@@ -961,8 +991,9 @@ fn send(state: &mut State) -> Task<Msg> {
     } else if !text.contains("```") {
         // Finché l'utente non dice altrimenti si lavora sul file attivo
         // («Chiedi sul file»): lo si allega al primo messaggio e di nuovo
-        // solo se il file è cambiato o è stato modificato.
-        if let Some(context) = file_context(state) {
+        // solo se il file è cambiato o è stato modificato. Con una
+        // selezione attiva si manda solo il testo selezionato.
+        if let Some(context) = message_context(state) {
             use std::hash::{Hash, Hasher};
             let mut hasher = std::collections::hash_map::DefaultHasher::new();
             context.hash(&mut hasher);
@@ -2948,6 +2979,30 @@ mod tests {
             "ollama",
             "provider ricordato"
         );
+    }
+
+    #[test]
+    fn normal_message_context_uses_only_the_selected_text_when_present() {
+        use crate::menu_audit::{Doc, Env, fresh, select, set_text};
+        let env = Env::new("ai-selection-context");
+        let (mut state, _) = fresh(&env, 1, Doc::Md);
+        set_text(&mut state, "alfa beta\ngamma delta\n");
+        select(&mut state, 5, 9);
+        let context = message_context(&state).expect("contesto selezione");
+        assert!(context.contains("(selected text)"), "{context}");
+        assert!(context.contains("beta"), "{context}");
+        assert!(
+            !context.contains("gamma"),
+            "inviato tutto il file: {context}"
+        );
+        // «Chiedi sul file» resta il file intero anche con selezione.
+        let whole = file_context(&state).expect("contesto file");
+        assert!(whole.contains("gamma"), "{whole}");
+        assert!(!whole.contains("(selected text)"), "{whole}");
+        // Senza selezione il messaggio normale allega di nuovo tutto il file.
+        select(&mut state, 0, 0);
+        let whole = message_context(&state).expect("contesto file completo");
+        assert!(whole.contains("gamma") && !whole.contains("(selected text)"));
     }
 
     #[test]
