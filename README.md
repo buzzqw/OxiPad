@@ -4,8 +4,8 @@
 
 # OxiPad
 
-A native desktop text editor written in Rust. LaTeX, Markdown, Typst and code;
-one binary, no Electron, Qt or Python runtime.
+A native desktop text editor written in Rust. LaTeX, LyX, Markdown, Typst and
+code; one binary, no Electron, Qt or Python runtime.
 
 [Manual](docs/manuali/MANUAL_EN.md) · [Plugin guide](docs/plugin-format.md) · [Releases](https://github.com/buzzqw/OxiPad/releases)
 
@@ -26,7 +26,7 @@ Download the latest Linux x86_64 binary from
 [Releases](https://github.com/buzzqw/OxiPad/releases). It updates itself from
 inside the app.
 
-Or build it from source (Rust 1.92+):
+Or build it from source (Rust 1.97+; the toolchain used by CI and releases):
 
 ```bash
 git clone https://github.com/buzzqw/OxiPad.git
@@ -44,28 +44,41 @@ other options.
 
 Project-aware editing without a separate IDE: root detection (`% !TEX root`,
 `.latexmkrc`, `main.tex`), included files, a live outline, labels and citations
-with go-to-definition, a BibTeX wizard and editor, a table editor, ChkTeX and
-helper-tool integration, and index/glossary commands. Build profiles cover TeX
-engines, Python, C/C++, Rust, Go, Make, Bash and JavaScript, with per-project
-profiles and `% !TEX program` overrides. The built-in PDF preview supports
-SyncTeX in both directions and uses hayro, with optional Poppler
-(`pdftoppm`) rendering. Diagnostics are clickable.
+with go-to-definition, bibliography keys from project `.bib` files in Global
+References, a BibTeX wizard and editor, a table editor, ChkTeX and helper-tool
+integration, and index/glossary commands. Build profiles cover TeX engines,
+Python, C/C++, Rust, Go, Make, Bash and JavaScript, with per-project profiles
+and `% !TEX program` overrides. The built-in PDF preview supports SyncTeX in
+both directions (forward SyncTeX starts from the selection when text is
+selected) and uses hayro, with optional Poppler (`pdftoppm`) rendering, a
+configurable page-area background color, and clickable diagnostics.
+Document-defined commands and environments can be toggled in completion and
+tooltips (`latex/user_constructs`).
 
-## Markdown, Typst and rich text
+## Markdown, Typst, LyX and rich text
 
 Markdown preview renders natively, embeds local images, and exports to
 PDF/HTML/DOCX/ODT without an external renderer. Typst preview and compilation
-use the `typst` CLI when it is installed. Rich-text conversions (HTML, Markdown,
-RTF, plain text) are built in as a plugin.
+use the `typst` CLI when it is installed. LyX (`.lyx`) files open as editable
+text with XML-style highlighting; **File → Export as… → LaTeX (.tex)** converts
+them natively to compilable LaTeX (sections, lists, quotes, verbatim, formulas,
+labels/refs/citations, includes, graphics, floats with captions, footnotes,
+URLs and raw ERT) without pandoc. Rich-text conversions (HTML, Markdown, RTF,
+plain text) are built in as a plugin.
 
 ## Editing
 
 - Memory-mapped piece-table buffer; multi-gigabyte files open without loading
   everything into RAM.
-- Multi-cursor, word wrap, folding, minimap, bracket matching, gutter
-  bookmarks, paragraph focus and Vim mode.
+- Multi-cursor, word wrap (including a per-document override in the tab context
+  menu), folding, minimap, bracket matching, gutter bookmarks, paragraph focus
+  and Vim mode.
+- Inline diagnostic notes at the end of the affected line and a searchable
+  Preferences dialog (**Search settings…**) that jumps to the matching tab.
 - Recordable macros (menu actions or Rhai scripts), user-defined languages in
-  TOML, and a byte-level hex editor with atomic save.
+  TOML, and a byte-level hex editor with atomic save, a multi-encoding preview
+  at the cursor (UTF-8, UTF-16 LE/BE, Windows-1252, Shift-JIS, GBK) and a
+  selectable bytes-per-row layout (8 to 64 bytes).
 - Encoding detection, BOM toggling, line-ending preservation, permissions and
   timestamps preserved on atomic saves, and a conflict dialog when a file
   changes underneath you.
@@ -80,9 +93,23 @@ panel, hex viewer, AI assistant, FTP/SFTP browser, spreadsheet grid, REST
 client, database browser, clipboard history, word frequency, LaTeX references,
 character inspector, build log and terminal.
 
-Search covers the open document, a directory or all open documents; the
-incremental bar follows your typing (`F3`/`Shift+F3`), and regex uses
-Python-compatible semantics with a built-in tester.
+Search covers the open document, a directory or all open documents through one
+toolbar field (`Ctrl+F`, toggled with `Ctrl+Shift+F2`) that follows your typing;
+`F3`/`Shift+F3` navigate matches, Smart case and Python-compatible regex are
+built in, Find in Files prioritizes files open in tabs (using their in-memory
+contents), Advanced Search can load results beyond the 10,000 limit in 10,000
+row batches, and the Build log has a filter field.
+
+Git tooling offers a side-by-side split diff, editable comparison between
+`HEAD` and the working file, commit links for GitHub/GitLab/Gitea/Forgejo/
+Codeberg in the status-bar blame badge, and an on-demand, cancellable
+repository scan.
+
+The AI Assistant includes a local manual assistant (`/help <topic>`), message
+queueing while streaming, local tools (`/goto`, `/find`, `/build`,
+`/replace <old> => <new>` with diff preview), Git command preview/permissions
+with an audit log, and external Agent Client Protocol agents via `/acp` and
+`ai/acp_command`.
 
 Built-in Rust plugins: Text Tools, Git, Hex Viewer, Compare & Merge,
 Code Formatter, REST Client, Web Search, LanguageTool, Spreadsheet, AI
@@ -94,7 +121,9 @@ fuel/memory limits and a signed catalog in the Plugin Manager. Start from
 [`docs/plugin-format.md`](docs/plugin-format.md).
 
 The interface is translated into 9 languages (it, en, de, es, fr, pl, ru, zh,
-hi) and ships 17 built-in themes, plus importable user themes.
+hi); all UI language tables are complete, and every new string is covered by
+the strict i18n checks. OxiPad ships 17 built-in themes, plus importable user
+themes and a two-color theme generator in the Theme Editor.
 
 ## Coming from Notepad++ or NotePadPQ?
 
@@ -149,6 +178,7 @@ samples in [`docs/bench/2026-12-17-fast-ui.json`](docs/bench/2026-12-17-fast-ui.
 | [`docs/manuali/MANUAL_EN.md`](docs/manuali/MANUAL_EN.md) | User manual, shortcut reference and complete menu index |
 | [`docs/manuali/MANUAL_LATEX_EN.md`](docs/manuali/MANUAL_LATEX_EN.md) | LaTeX companion manual |
 | [`docs/plugin-format.md`](docs/plugin-format.md) | Plugin manifest, ABI 1 to 3, signing and catalog |
+| [`docs/RELEASE.md`](docs/RELEASE.md) | Linux/Windows release build, glibc gate and publication checklist |
 
 ## Development
 
@@ -156,6 +186,7 @@ samples in [`docs/bench/2026-12-17-fast-ui.json`](docs/bench/2026-12-17-fast-ui.
 cargo test --profile fast --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all -- --check
+python3 tools/i18n_check.py --strict
 python3 tools/ledger_check.py --strict
 ```
 
