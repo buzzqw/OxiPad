@@ -92,9 +92,10 @@ plain text) are built in as a plugin.
 
 Every panel docks to any side, stacks into tabbed groups, drags between areas,
 or detaches into its own OS window. There is a file browser, outline, Git
-panel, hex viewer, AI assistant, FTP/SFTP browser, spreadsheet grid, REST
-client, database browser, clipboard history, word frequency, LaTeX references,
-character inspector, build log and terminal.
+panel, hex viewer, AI assistant, FTP/SFTP browser, spreadsheet grid (with
+`Ctrl+F` cell search, filtering, formulas and charts), REST client, database
+browser, clipboard history, word frequency, LaTeX references, character
+inspector, build log and terminal.
 
 Search covers the open document, a directory or all open documents through one
 toolbar field (`Ctrl+F`, toggled with `Ctrl+Shift+F2`) that follows your typing;

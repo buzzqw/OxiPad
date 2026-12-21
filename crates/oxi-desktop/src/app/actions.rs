@@ -1234,6 +1234,11 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
                 );
         }
         Action::Find | Action::Replace => {
+            if let Some(tab) = state.active()
+                && state.sheet_tabs.contains_key(&tab)
+            {
+                return sheet_tab::open_search(state, tab);
+            }
             let selected = state
                 .active_editor()
                 .map(|editor| editor.selected_text().to_string())
@@ -1247,6 +1252,23 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
             return operation::focus(FIND_INPUT);
         }
         Action::FindNext | Action::FindPrevious => {
+            if let Some(tab) = state.active()
+                && state.sheet_tabs.contains_key(&tab)
+            {
+                let search_empty = state
+                    .sheet_tabs
+                    .get(&tab)
+                    .is_some_and(|sheet| sheet.search_text.trim().is_empty());
+                if search_empty {
+                    return sheet_tab::open_search(state, tab);
+                }
+                let edit = if action == Action::FindNext {
+                    sheet_tab::Edit::SearchNext
+                } else {
+                    sheet_tab::Edit::SearchPrevious
+                };
+                return sheet_tab::update(state, tab, edit);
+            }
             // Barra incrementale aperta (anche via Ctrl+F): F3 scorre le
             // sue occorrenze, non quelle del pannello «Trova».
             if state.incremental.is_some() {
@@ -1385,6 +1407,11 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
             state.set_editor_keyboard(false);
         }
         Action::QuickSearch => {
+            if let Some(tab) = state.active()
+                && state.sheet_tabs.contains_key(&tab)
+            {
+                return sheet_tab::open_search(state, tab);
+            }
             // Una sola barra di ricerca (quella rapida nella toolbar):
             // Ctrl+F la mostra se nascosta e le dà il fuoco.
             if !state.settings.toolbar() {

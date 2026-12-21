@@ -98,6 +98,9 @@ pub struct SheetTab {
     pub filter_open: bool,
     pub filter_col: Option<usize>,
     pub filter_text: String,
+    /// Ricerca nel foglio (Ctrl+F): tutte le celle visibili.
+    pub search_open: bool,
+    pub search_text: String,
     /// Cella corrente e capo della selezione: (riga visibile, colonna).
     pub cursor: (usize, usize),
     pub anchor: (usize, usize),
@@ -144,6 +147,11 @@ pub enum Edit {
     FilterColumn(Choice),
     FilterText(String),
     FilterClear,
+    SearchToggle,
+    SearchText(String),
+    SearchNext,
+    SearchPrevious,
+    SearchClose,
     Delimiter(char),
     Header(bool),
     Save,
@@ -202,6 +210,8 @@ impl SheetTab {
             filter_open: false,
             filter_col: None,
             filter_text: String::new(),
+            search_open: false,
+            search_text: String::new(),
             cursor: (0, 0),
             anchor: (0, 0),
             bar: String::new(),
@@ -401,6 +411,54 @@ impl SheetTab {
         let cols = self.header.len().max(1) - 1;
         self.cursor = (self.cursor.0.min(rows), self.cursor.1.min(cols));
         self.anchor = (self.anchor.0.min(rows), self.anchor.1.min(cols));
+    }
+
+    /// Celle visibili che contengono il testo di ricerca (case-insensitive).
+    pub fn search_matches(&self) -> Vec<(usize, usize)> {
+        let needle = self.search_text.trim().to_lowercase();
+        if needle.is_empty() {
+            return Vec::new();
+        }
+        let mut matches = Vec::new();
+        for (vrow, &row) in self.visible.iter().enumerate() {
+            for col in 0..self.header.len() {
+                if self.display(row, col).to_lowercase().contains(&needle) {
+                    matches.push((vrow, col));
+                }
+            }
+        }
+        matches
+    }
+
+    /// Seleziona la prossima (o precedente) cella corrispondente,
+    /// scorrendo in ordine riga/colonna e ricominciando dall'inizio.
+    fn select_search_match(&mut self, forward: bool) -> Option<(usize, usize, usize)> {
+        let matches = self.search_matches();
+        if matches.is_empty() {
+            self.status = if self.search_text.trim().is_empty() {
+                "Premi Ctrl+F per cercare".into()
+            } else {
+                "Nessuna occorrenza".into()
+            };
+            return None;
+        }
+        let current = self.cursor;
+        let position = matches.iter().position(|&cell| cell == current);
+        let index = match position {
+            Some(index) if forward => (index + 1) % matches.len(),
+            Some(index) => (index + matches.len() - 1) % matches.len(),
+            None if forward => matches.iter().position(|&cell| cell > current).unwrap_or(0),
+            None => matches
+                .iter()
+                .rposition(|&cell| cell < current)
+                .unwrap_or(matches.len() - 1),
+        };
+        let (vrow, col) = matches[index];
+        self.cursor = (vrow, col);
+        self.anchor = (vrow, col);
+        self.sync_bar();
+        self.status = format!("Cerca: {} di {} occorrenze", index + 1, matches.len());
+        Some((vrow, col, matches.len()))
     }
 
     pub fn display(&self, row: usize, col: usize) -> String {
@@ -777,6 +835,13 @@ pub fn key(
     modifiers: keyboard::Modifiers,
 ) -> Option<Task<Msg>> {
     let tab = state.active()?;
+    if state.sheet_tabs.contains_key(&tab)
+        && modifiers.control()
+        && let keyboard::Key::Character(ch) = key
+        && ch.eq_ignore_ascii_case("f")
+    {
+        return Some(open_search(state, tab));
+    }
     let sheet = state.sheet_tabs.get_mut(&tab)?;
     if sheet.rename.is_some() || sheet.export.is_some() || sheet.chart.is_some() {
         if matches!(key, keyboard::Key::Named(Named::Escape)) {
@@ -805,12 +870,7 @@ pub fn key(
                 }
                 "v" => Edit::Paste,
                 "s" => Edit::Save,
-                "f" => {
-                    if !sheet.filter_open {
-                        sheet.filter_open = true;
-                    }
-                    return Some(operation::focus(FILTER_ID));
-                }
+                "f" => return None,
                 "a" => {
                     sheet.anchor = (0, 0);
                     sheet.cursor = (rows, cols);
@@ -843,6 +903,12 @@ pub fn key(
             }
             Named::Delete | Named::Backspace => return Some(update(state, tab, Edit::Clear)),
             Named::Escape => {
+                if sheet.search_open {
+                    sheet.search_open = false;
+                    sheet.search_text.clear();
+                    state.set_editor_keyboard(true);
+                    return Some(operation::focus(NO_FOCUS));
+                }
                 sheet.anchor = sheet.cursor;
                 return Some(Task::none());
             }
@@ -873,6 +939,20 @@ pub fn key(
 }
 
 pub const FILTER_ID: &str = "oxipad-sheet-filter";
+pub const SEARCH_ID: &str = "oxipad-sheet-search";
+
+/// Apre la barra di ricerca del foglio e le dà il fuoco.
+pub fn open_search(state: &mut State, tab: TabId) -> Task<Msg> {
+    let Some(sheet) = state.sheet_tabs.get_mut(&tab) else {
+        return Task::none();
+    };
+    sheet.search_open = true;
+    state.set_editor_keyboard(false);
+    Task::batch([
+        operation::focus(SEARCH_ID),
+        operation::move_cursor_to_end(SEARCH_ID),
+    ])
+}
 
 fn insert_column_letters(sheet: &mut SheetTab, vrow: usize, col: usize) -> bool {
     if sheet.bar_active && sheet.bar.starts_with('=') {
@@ -1220,6 +1300,51 @@ pub fn update(state: &mut State, tab: TabId, edit: Edit) -> Task<Msg> {
             sheet.filter_text.clear();
             sheet.filter_col = None;
             sheet.recompute_filter();
+        }
+        Edit::SearchToggle => {
+            if sheet.search_open {
+                sheet.search_open = false;
+                sheet.search_text.clear();
+                state.set_editor_keyboard(true);
+                return operation::focus(NO_FOCUS);
+            }
+            sheet.search_open = true;
+            state.set_editor_keyboard(false);
+            return Task::batch([
+                operation::focus(SEARCH_ID),
+                operation::move_cursor_to_end(SEARCH_ID),
+            ]);
+        }
+        Edit::SearchText(text) => {
+            sheet.search_text = text;
+            sheet.search_open = true;
+            let matches = sheet.search_matches();
+            if !matches.is_empty() && !matches.contains(&sheet.cursor) {
+                let _ = sheet.select_search_match(true);
+            } else if matches.is_empty() {
+                sheet.status = if sheet.search_text.trim().is_empty() {
+                    "Premi Ctrl+F per cercare".into()
+                } else {
+                    "Nessuna occorrenza".into()
+                };
+            } else {
+                sheet.status = format!("{} occorrenze", matches.len());
+            }
+            return scroll_into_view(sheet);
+        }
+        Edit::SearchNext | Edit::SearchPrevious => {
+            sheet.search_open = true;
+            let forward = matches!(edit, Edit::SearchNext);
+            if sheet.select_search_match(forward).is_some() {
+                return scroll_into_view(sheet);
+            }
+            return Task::none();
+        }
+        Edit::SearchClose => {
+            sheet.search_open = false;
+            sheet.search_text.clear();
+            state.set_editor_keyboard(true);
+            return operation::focus(NO_FOCUS);
         }
         Edit::Delimiter(delimiter) => {
             if let Some(text) = sheet.source.clone() {
@@ -1674,10 +1799,18 @@ fn cell_style(
     selected: bool,
     current: bool,
     head: bool,
+    search_match: bool,
 ) -> impl Fn(&Theme) -> container::Style {
     move |_| container::Style {
         background: Some(Background::Color(if selected {
             Color { a: 0.35, ..ACCENT }
+        } else if search_match {
+            Color {
+                r: 0.95,
+                g: 0.78,
+                b: 0.20,
+                a: 0.35,
+            }
         } else if head {
             c.panel
         } else {
@@ -1727,6 +1860,14 @@ pub fn view<'a>(state: &'a State, tab: TabId, sheet: &'a SheetTab) -> Element<'a
             .push(button("− Righe sel.", Some(Edit::DeleteRows)));
     }
     tools = tools
+        .push(button(
+            if sheet.search_open {
+                "Cerca ✓"
+            } else {
+                "Cerca"
+            },
+            Some(Edit::SearchToggle),
+        ))
         .push(button(
             if sheet.filter_open {
                 "Filtro ✓"
@@ -1794,7 +1935,7 @@ pub fn view<'a>(state: &'a State, tab: TabId, sheet: &'a SheetTab) -> Element<'a
         container(text(address).size(12).font(Font::MONOSPACE))
             .width(Length::Fixed(70.0))
             .padding(Padding::from([3.0, 6.0]))
-            .style(cell_style(c, false, false, true)),
+            .style(cell_style(c, false, false, true, false)),
         bar_input,
     ]
     .spacing(4)
@@ -1804,6 +1945,33 @@ pub fn view<'a>(state: &'a State, tab: TabId, sheet: &'a SheetTab) -> Element<'a
         body = body.push(csv_row);
     }
     body = body.push(formula_row);
+    if sheet.search_open {
+        let matches = sheet.search_matches();
+        let count = if sheet.search_text.trim().is_empty() {
+            String::new()
+        } else if matches.is_empty() {
+            "Nessuna occorrenza".to_string()
+        } else {
+            format!("{} occorrenze", matches.len())
+        };
+        body = body.push(
+            row![
+                text("Cerca:").size(12).color(c.text),
+                text_input("testo da cercare…", &sheet.search_text)
+                    .id(SEARCH_ID)
+                    .on_input(move |v| Msg::Sheet(tab, Edit::SearchText(v)))
+                    .on_submit(msg(Edit::SearchNext))
+                    .size(12)
+                    .style(qt_line_edit_style(c)),
+                button("◀", Some(Edit::SearchPrevious)),
+                button("▶", Some(Edit::SearchNext)),
+                button("✕", Some(Edit::SearchClose)),
+                text(count).size(12).color(c.text_dim),
+            ]
+            .spacing(6)
+            .align_y(iced::Alignment::Center),
+        );
+    }
     if sheet.filter_open {
         let mut choices = vec![Choice(None, "Tutte le colonne".into())];
         choices.extend(
@@ -2012,6 +2180,12 @@ pub fn dialog<'a>(
 }
 
 fn grid<'a>(c: Chrome, tab: TabId, sheet: &'a SheetTab) -> Element<'a, Msg> {
+    let matching: std::collections::HashSet<(usize, usize)> =
+        if sheet.search_open && !sheet.search_text.trim().is_empty() {
+            sheet.search_matches().into_iter().collect()
+        } else {
+            std::collections::HashSet::new()
+        };
     let cols = sheet.header.len();
     let total_w: f32 = NUM_W + (0..cols).map(|col| sheet.width(col)).sum::<f32>();
     let first = (sheet.scroll.1 / ROW_H).floor() as usize;
@@ -2065,7 +2239,7 @@ fn grid<'a>(c: Chrome, tab: TabId, sheet: &'a SheetTab) -> Element<'a, Msg> {
             .height(Length::Fixed(HEAD_H))
             .padding(Padding::from([2.0, 6.0]))
             .clip(true)
-            .style(cell_style(c, false, false, true)),
+            .style(cell_style(c, false, false, true, false)),
         )
         .on_press(Msg::Sheet(tab, Edit::HeaderClick(col)))
         .on_right_press(Msg::Sheet(tab, Edit::HeaderMenu(col)))
@@ -2075,7 +2249,7 @@ fn grid<'a>(c: Chrome, tab: TabId, sheet: &'a SheetTab) -> Element<'a, Msg> {
         container(text(""))
             .width(Length::Fixed(NUM_W))
             .height(Length::Fixed(HEAD_H))
-            .style(cell_style(c, false, false, true)),
+            .style(cell_style(c, false, false, true, false)),
         Space::new().width(Length::Fixed(left_pad)),
     ];
     for col in col_first..col_last {
@@ -2094,7 +2268,7 @@ fn grid<'a>(c: Chrome, tab: TabId, sheet: &'a SheetTab) -> Element<'a, Msg> {
                     .width(Length::Fixed(NUM_W))
                     .height(Length::Fixed(ROW_H))
                     .padding(Padding::from([3.0, 6.0]))
-                    .style(cell_style(c, false, false, true)),
+                    .style(cell_style(c, false, false, true, false)),
             )
             .on_press(Msg::Sheet(tab, Edit::RowClick(vrow))),
             Space::new().width(Length::Fixed(left_pad)),
@@ -2116,6 +2290,7 @@ fn grid<'a>(c: Chrome, tab: TabId, sheet: &'a SheetTab) -> Element<'a, Msg> {
             }
             let selected = sheet.selected(vrow, col);
             let current = sheet.cursor == (vrow, col);
+            let matched = matching.contains(&(vrow, col));
             line = line.push(
                 mouse_area(
                     container(label)
@@ -2123,7 +2298,7 @@ fn grid<'a>(c: Chrome, tab: TabId, sheet: &'a SheetTab) -> Element<'a, Msg> {
                         .height(Length::Fixed(ROW_H))
                         .padding(Padding::from([3.0, 6.0]))
                         .clip(true)
-                        .style(cell_style(c, selected, current, false)),
+                        .style(cell_style(c, selected, current, false, matched)),
                 )
                 .on_press(Msg::Sheet(tab, Edit::Click(vrow, col)))
                 .on_double_click(Msg::Sheet(tab, Edit::Open(vrow, col)))
@@ -2385,5 +2560,52 @@ mod tests {
         assert_eq!(fs::read_to_string(&path).unwrap(), "a,b,C\n1,x,y\n,z,w\n");
         let workspace = state.workspace_snapshot();
         assert!(workspace.tabs.iter().any(|t| t.path == path && t.sheet));
+    }
+
+    #[test]
+    fn sheet_search_finds_navigates_and_closes_with_ctrl_f_and_f3() {
+        use crate::menu_audit::{Doc, Env, fresh};
+        let env = Env::new("sheet-search");
+        let (mut state, _) = fresh(&env, 1, Doc::Md);
+        let path = env.file("nomi.csv");
+        fs::write(&path, "nome,voto\nAnna,28\nBruno,30\nAnnina,29\n").unwrap();
+        open_path(&mut state, path);
+        let tab = state.active().unwrap();
+        // Ctrl+F apre la ricerca anche con la tastiera del foglio disattivata.
+        state.set_editor_keyboard(false);
+        let _ = crate::run_action(&mut state, Action::QuickSearch);
+        assert!(state.sheet_tabs[&tab].search_open);
+        let _ = update(&mut state, tab, Edit::SearchText("ann".into()));
+        assert_eq!(state.sheet_tabs[&tab].search_matches().len(), 2);
+        let _ = update(&mut state, tab, Edit::SearchNext);
+        assert_eq!(state.sheet_tabs[&tab].cursor, (2, 0));
+        assert_eq!(state.sheet_tabs[&tab].bar, "Annina");
+        let _ = update(&mut state, tab, Edit::SearchNext);
+        assert_eq!(state.sheet_tabs[&tab].cursor, (0, 0));
+        let _ = update(&mut state, tab, Edit::SearchPrevious);
+        assert_eq!(state.sheet_tabs[&tab].cursor, (2, 0));
+        // F3 passa dal percorso globale delle scorciatoie.
+        let _ = crate::run_action(&mut state, Action::FindNext);
+        assert_eq!(state.sheet_tabs[&tab].cursor, (0, 0));
+        // Una ricerca che parte da una cella non corrispondente salta
+        // subito alla prima occorrenza.
+        let _ = update(&mut state, tab, Edit::Click(3, 1));
+        let _ = update(&mut state, tab, Edit::SearchText("30".into()));
+        assert_eq!(state.sheet_tabs[&tab].cursor, (1, 1));
+        let _ = update(&mut state, tab, Edit::SearchText("zzz".into()));
+        assert!(state.sheet_tabs[&tab].search_matches().is_empty());
+        assert_eq!(state.sheet_tabs[&tab].status, "Nessuna occorrenza");
+        // Ctrl+F da tastiera e chiusura con Esc.
+        state.set_editor_keyboard(true);
+        let task = key_hook(
+            &mut state,
+            &keyboard::Key::Character("f".into()),
+            keyboard::Modifiers::CTRL,
+        );
+        assert!(task.is_some());
+        assert!(state.sheet_tabs[&tab].search_open);
+        let _ = update(&mut state, tab, Edit::SearchClose);
+        assert!(!state.sheet_tabs[&tab].search_open);
+        assert!(state.sheet_tabs[&tab].search_text.is_empty());
     }
 }

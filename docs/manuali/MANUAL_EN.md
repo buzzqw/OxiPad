@@ -1962,9 +1962,11 @@ Cells containing formulas are displayed in light blue; the fx bar always shows t
 - **Shift+Click**: adds the column to multi-column sorting; arrows in the header show priority (↑1, ↓2, ...)
 - Sorting distinguishes numeric values from text
 
-### Filter (`Ctrl+F`)
+### Search (`Ctrl+F`) and Filter
 
-Click **🔍 Filter** or press `Ctrl+F` to open the filter bar. Choose the column (or "All") and type the text to search for. The counter shows how many rows match out of the total. **✗ Clear** removes the filter.
+Press `Ctrl+F` (or the **Cerca** button) to open the spreadsheet search bar. Typing highlights every matching visible cell, jumps to the first match when the current cell does not match, and shows the number of occurrences; **▶** / **Enter** selects the next match (wrapping), **◀** selects the previous one, and `F3` / `Shift+F3` work through the global shortcut route too. `Esc` or **✕** closes the search and clears the highlights; the search is case-insensitive and covers cell values across all columns (and only rows visible through the active filter, if any).
+
+The separate **Filtro** button toggles the filter bar: choose a column (or "All") and type the text to keep only matching rows. The counter shows how many rows match out of the total. **✗ Pulisci** removes the filter.
 
 ### Cell Editing
 

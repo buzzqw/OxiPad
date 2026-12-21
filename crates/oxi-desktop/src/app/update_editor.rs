@@ -612,6 +612,19 @@ pub(crate) fn update_editor(state: &mut State, msg: Msg) -> Task<Msg> {
                     && state.open_top.is_none()
                     && state.popup.is_none()
                     && !state.dialog_open()
+                    && matches!(key, keyboard::Key::Named(Named::Escape))
+                    && let Some(tab) = state.active()
+                    && state
+                        .sheet_tabs
+                        .get(&tab)
+                        .is_some_and(|sheet| sheet.search_open)
+                {
+                    return sheet_tab::update(state, tab, sheet_tab::Edit::SearchClose);
+                }
+                if !state.terminal_focused
+                    && state.open_top.is_none()
+                    && state.popup.is_none()
+                    && !state.dialog_open()
                     && state.editor_keyboard
                     && let Some(task) = sheet_tab::key(state, &key, modifiers)
                 {
