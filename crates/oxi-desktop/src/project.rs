@@ -418,7 +418,7 @@ pub fn view(state: &State) -> Element<'_, Msg> {
                 file: Option<&Path>|
      -> Element<'_, Msg> {
         let active = project.selected == Some(selected);
-        let row = list_row_button(
+        let row = list_row_button_double(
             c,
             container(text(content).size(12))
                 .width(Length::Fill)
@@ -429,9 +429,9 @@ pub fn view(state: &State) -> Element<'_, Msg> {
             active,
             None,
             Msg::Project(press),
+            Msg::Project(double),
         );
         mouse_area(row)
-            .on_double_click(Msg::Project(double))
             .on_right_press(Msg::PopupOpen(menu(Some(selected), file)))
             .into()
     };

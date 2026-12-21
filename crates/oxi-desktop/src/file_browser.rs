@@ -233,7 +233,12 @@ pub fn view(state: &State) -> Element<'_, Msg> {
         } else {
             Msg::FileBrowserSelect(entry.path.clone())
         };
-        let row = list_row_button(
+        let double = if entry.is_dir {
+            Msg::FileBrowserToggle(entry.path.clone())
+        } else {
+            Msg::FileBrowserOpen(entry.path.clone())
+        };
+        let row = list_row_button_double(
             c,
             container(line).width(Length::Fill).padding(Padding {
                 left: 6.0 + entry.depth as f32 * 16.0,
@@ -242,14 +247,9 @@ pub fn view(state: &State) -> Element<'_, Msg> {
             selected || included,
             None,
             press,
+            double,
         );
-        let item = mouse_area(row)
-            .on_double_click(if entry.is_dir {
-                Msg::FileBrowserToggle(entry.path.clone())
-            } else {
-                Msg::FileBrowserOpen(entry.path.clone())
-            })
-            .on_right_press(Msg::PopupOpen(menu(state, Some(&entry.path))));
+        let item = mouse_area(row).on_right_press(Msg::PopupOpen(menu(state, Some(&entry.path))));
         list = list.push(item);
     }
 

@@ -134,6 +134,58 @@ pub(crate) fn list_row_button<'a>(
         .into()
 }
 
+/// Riga cliccabile che reagisce anche al doppio clic (apri/attiva).
+/// Il doppio clic deve stare nel `mouse_area` interno: un `button` cattura
+/// il press e non lascia arrivare l'evento a un `mouse_area` esterno.
+/// L'hover è un velo leggero disegnato sopra la riga dal widget `hover`,
+/// così si mantengono selezione, cursore a mano e doppio clic insieme.
+pub(crate) fn list_row_button_double<'a>(
+    c: Chrome,
+    content: impl Into<Element<'a, Msg>>,
+    selected: bool,
+    selected_bg: Option<Color>,
+    msg: Msg,
+    double: Msg,
+) -> Element<'a, Msg> {
+    let dark = color_lum(c.panel) < 0.5;
+    let base = selected_bg.unwrap_or(c.panel_alt);
+    let background = if selected { base } else { Color::TRANSPARENT };
+    let inner = container(content)
+        .width(Length::Fill)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(background)),
+            border: Border {
+                radius: 4.0.into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+    let area = mouse_area(inner)
+        .on_press(msg)
+        .on_double_click(double)
+        .interaction(iced::mouse::Interaction::Pointer);
+    let alpha = if selected {
+        if dark { 0.10 } else { 0.08 }
+    } else if dark {
+        0.12
+    } else {
+        0.09
+    };
+    let tint = Color { a: alpha, ..c.text };
+    let overlay = container(Space::new().width(Length::Fill).height(Length::Fill))
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(tint)),
+            border: Border {
+                radius: 4.0.into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+    iced::widget::hover(area, overlay)
+}
+
 /// Voce cliccabile di un dialogo/maschera: aspetto da pulsante sempre
 /// visibile (fondo e bordo, non solo testo nudo), hover/pressed come gli
 /// altri pulsanti dell'interfaccia, contenuto allineato a sinistra.

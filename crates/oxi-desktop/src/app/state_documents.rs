@@ -440,6 +440,7 @@ impl State {
                     }
                 }
                 Event::TabClosed { tab } => {
+                    self.remote_tabs.remove(&tab);
                     self.pdf_tabs.remove(&tab);
                     self.sheet_tabs.remove(&tab);
                     self.db_tabs.remove(&tab);

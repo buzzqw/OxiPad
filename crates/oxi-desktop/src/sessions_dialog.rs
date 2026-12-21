@@ -363,7 +363,7 @@ pub fn overlay(state: &State) -> Element<'_, Msg> {
             "Sessione «{}»: un clic la seleziona per «Carica»/«Elimina», il doppio clic la carica subito. Se ci sono documenti modificati, il caricamento viene rifiutato senza scartare nulla.",
             entry.name
         );
-        let row = list_row_button(
+        let row = list_row_button_double(
             c,
             row![
                 cell(entry.name.clone(), Length::Fill),
@@ -379,14 +379,9 @@ pub fn overlay(state: &State) -> Element<'_, Msg> {
             selected,
             Some(Color::from_rgba8(0x30, 0x8c, 0xc6, 0.35)),
             Msg::Sessions(Edit::Select(entry.path.clone())),
+            Msg::Sessions(Edit::Activate(entry.path.clone())),
         );
-        table = table.push(tip_wrap(
-            c,
-            mouse_area(row)
-                .on_double_click(Msg::Sessions(Edit::Activate(entry.path.clone())))
-                .into(),
-            &row_tip,
-        ));
+        table = table.push(tip_wrap(c, row, &row_tip));
     }
 
     let save_label = if overwrite_armed {

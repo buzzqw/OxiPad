@@ -281,7 +281,7 @@ pub fn view(state: &State) -> Element<'_, Msg> {
             preview.push('…');
         }
         let selected = state.clip.selected == Some(index);
-        let row = list_row_button(
+        let row = list_row_button_double(
             c,
             container(
                 text(preview.replace('\n', " ⏎ "))
@@ -296,30 +296,26 @@ pub fn view(state: &State) -> Element<'_, Msg> {
             selected,
             Some(Color::from_rgba8(0x30, 0x8c, 0xc6, 0.35)),
             Msg::Clip(Edit::Select(index)),
+            Msg::Clip(Edit::Paste(index)),
         );
         list = list.push(
             iced::widget::tooltip(
-                mouse_area(row)
-                    .on_double_click(Msg::Clip(Edit::Paste(index)))
-                    .on_right_press(Msg::PopupOpen(vec![
-                        PopupItem::Item(
-                            "Incolla nell'editor".to_string(),
-                            Msg::Clip(Edit::Paste(index)),
-                        ),
-                        PopupItem::Item(
-                            "Copia negli appunti".to_string(),
-                            Msg::CopyText(entry.clone()),
-                        ),
-                        PopupItem::Sep,
-                        PopupItem::Item(
-                            "Rimuovi dalla cronologia".to_string(),
-                            Msg::ClipboardRemove(index),
-                        ),
-                        PopupItem::Item(
-                            "Svuota cronologia".to_string(),
-                            Msg::ClipboardClearHistory,
-                        ),
-                    ])),
+                mouse_area(row).on_right_press(Msg::PopupOpen(vec![
+                    PopupItem::Item(
+                        "Incolla nell'editor".to_string(),
+                        Msg::Clip(Edit::Paste(index)),
+                    ),
+                    PopupItem::Item(
+                        "Copia negli appunti".to_string(),
+                        Msg::CopyText(entry.clone()),
+                    ),
+                    PopupItem::Sep,
+                    PopupItem::Item(
+                        "Rimuovi dalla cronologia".to_string(),
+                        Msg::ClipboardRemove(index),
+                    ),
+                    PopupItem::Item("Svuota cronologia".to_string(), Msg::ClipboardClearHistory),
+                ])),
                 menu_view::tooltip_box(
                     "Clic singolo: seleziona la voce e ne mostra l'anteprima completa qui \
                  sotto. Doppio clic: incolla il testo nell'editor attivo al cursore e \

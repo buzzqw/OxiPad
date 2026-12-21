@@ -3,7 +3,7 @@
 //! separatori, ripristino, OK/Annulla.
 
 use crate::menu::{self, Action};
-use crate::{Color, Msg, State, list_row_button, text, text_input};
+use crate::{Color, Msg, State, list_row_button, list_row_button_double, text, text_input};
 use iced::widget::{Space, column, container, mouse_area, row, scrollable};
 use iced::{Border, Element, Length, Padding};
 use std::collections::{BTreeMap, HashMap};
@@ -278,16 +278,14 @@ pub(crate) fn overlay(state: &State) -> Element<'_, Msg> {
             continue;
         }
         let selected = dialog.available.as_deref() == Some(choice.key.as_str());
-        let row = list_row_button(
+        available = available.push(list_row_button_double(
             c,
             row_of(line(&choice.key, &choice.label)),
             selected,
             Some(selected_bg),
             Msg::ToolbarEdit(Edit::PickAvailable(choice.key.clone())),
-        );
-        available = available.push(
-            mouse_area(row).on_double_click(Msg::ToolbarEdit(Edit::AddKey(choice.key.clone()))),
-        );
+            Msg::ToolbarEdit(Edit::AddKey(choice.key.clone())),
+        ));
     }
     let mut current = column![];
     for (index, key) in dialog.items.iter().enumerate() {

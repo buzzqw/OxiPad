@@ -973,7 +973,7 @@ fn task_view(state: &State) -> Element<'_, Msg> {
     }
     for (index, (name, command)) in state.build_tasks.iter().enumerate() {
         let chosen = task.command == *command;
-        let row = list_row_button(
+        list = list.push(list_row_button_double(
             c,
             container(
                 text(name.clone())
@@ -986,9 +986,8 @@ fn task_view(state: &State) -> Element<'_, Msg> {
             chosen,
             Some(c.tab_active),
             Msg::BuildPanel(Edit::TaskPick(index)),
-        );
-        list =
-            list.push(mouse_area(row).on_double_click(Msg::BuildPanel(Edit::TaskRunPicked(index))));
+            Msg::BuildPanel(Edit::TaskRunPicked(index)),
+        ));
     }
     let shown = terminal_display_text(&task.output);
     let lines: Vec<&str> = shown.lines().collect();

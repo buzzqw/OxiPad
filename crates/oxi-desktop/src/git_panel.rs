@@ -1575,49 +1575,47 @@ fn status_view<'a>(
                 line
             };
             let highlight = selected == Some(entry.path.as_str());
-            let row = list_row_button(
+            let double = if conflict {
+                Msg::Git(Edit::ConflictOpen(path.clone()))
+            } else {
+                Msg::Git(Edit::OpenFile(path.clone()))
+            };
+            let row = list_row_button_double(
                 c,
                 container(line).width(Length::Fill),
                 highlight,
                 Some(c.tab_active),
                 Msg::Git(Edit::Select(path.clone())),
+                double,
             );
-            list = list.push(
-                mouse_area(row)
-                    .on_double_click(if conflict {
-                        Msg::Git(Edit::ConflictOpen(path.clone()))
-                    } else {
-                        Msg::Git(Edit::OpenFile(path.clone()))
-                    })
-                    .on_right_press(Msg::PopupOpen(vec![
-                        PopupItem::Item(
-                            "Aggiungi allo stage".to_string(),
-                            Msg::Git(Edit::Stage(path.clone(), true)),
-                        ),
-                        PopupItem::Item(
-                            "Rimuovi dallo stage".to_string(),
-                            Msg::Git(Edit::Stage(path.clone(), false)),
-                        ),
-                        PopupItem::Sep,
-                        PopupItem::Item(
-                            "Mostra diff".to_string(),
-                            Msg::Git(Edit::ShowDiff(Some(path.clone()))),
-                        ),
-                        PopupItem::Item(
-                            "Apri nell'editor".to_string(),
-                            Msg::Git(Edit::OpenFile(path.clone())),
-                        ),
-                        PopupItem::Item(
-                            "Apri su GitHub/GitLab".to_string(),
-                            Msg::Git(Edit::OpenRemote(path.clone())),
-                        ),
-                        PopupItem::Sep,
-                        PopupItem::Item(
-                            "Annulla modifiche…".to_string(),
-                            Msg::Git(Edit::Discard(path.clone())),
-                        ),
-                    ])),
-            );
+            list = list.push(mouse_area(row).on_right_press(Msg::PopupOpen(vec![
+                PopupItem::Item(
+                    "Aggiungi allo stage".to_string(),
+                    Msg::Git(Edit::Stage(path.clone(), true)),
+                ),
+                PopupItem::Item(
+                    "Rimuovi dallo stage".to_string(),
+                    Msg::Git(Edit::Stage(path.clone(), false)),
+                ),
+                PopupItem::Sep,
+                PopupItem::Item(
+                    "Mostra diff".to_string(),
+                    Msg::Git(Edit::ShowDiff(Some(path.clone()))),
+                ),
+                PopupItem::Item(
+                    "Apri nell'editor".to_string(),
+                    Msg::Git(Edit::OpenFile(path.clone())),
+                ),
+                PopupItem::Item(
+                    "Apri su GitHub/GitLab".to_string(),
+                    Msg::Git(Edit::OpenRemote(path.clone())),
+                ),
+                PopupItem::Sep,
+                PopupItem::Item(
+                    "Annulla modifiche…".to_string(),
+                    Msg::Git(Edit::Discard(path.clone())),
+                ),
+            ])));
         }
     }
     let staged_count = visible.iter().filter(|entry| is_staged(entry)).count();
@@ -1799,7 +1797,14 @@ fn branch_row<'a>(
     if !info.upstream.is_empty() && !info.remote {
         detail = format!("→ {} · {detail}", info.upstream);
     }
-    let main = iced::widget::button(
+    let items = branch_menu(info);
+    let default = if info.remote {
+        BranchOp::CheckoutRemote
+    } else {
+        BranchOp::Checkout
+    };
+    let main = list_row_button_double(
+        c,
         container(
             column![
                 head,
@@ -1813,20 +1818,12 @@ fn branch_row<'a>(
         .padding(Padding::from([3.0, 8.0]))
         .width(Length::Fill)
         .clip(true),
-    )
-    .on_press(Msg::Nothing)
-    .padding(0)
-    .width(Length::Fill)
-    .style(list_row_style(c, info.current, Some(c.tab_active)));
-    let items = branch_menu(info);
-    let default = if info.remote {
-        BranchOp::CheckoutRemote
-    } else {
-        BranchOp::Checkout
-    };
-    let main = mouse_area(main)
-        .on_double_click(Msg::Git(Edit::BranchOp(default, info.name.clone())))
-        .on_right_press(Msg::PopupOpen(items.clone()));
+        info.current,
+        Some(c.tab_active),
+        Msg::Nothing,
+        Msg::Git(Edit::BranchOp(default, info.name.clone())),
+    );
+    let main = mouse_area(main).on_right_press(Msg::PopupOpen(items.clone()));
     // Il pulsante ⋯ compare solo sulla riga sotto il puntatore (o sulla
     // branca corrente): meno rumore nel pannello stretto.
     let action: Element<'a, Msg> = if (hovered || info.current) && !busy {

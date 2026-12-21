@@ -299,12 +299,14 @@ fn open_remote(state: &mut State, path: String, bytes: Vec<u8>) {
     let Some(profile) = state.ftp.connected.clone() else {
         return;
     };
-    // Una scheda già aperta per lo stesso file viene riattivata.
-    if let Some((&tab, _)) = state
-        .remote_tabs
-        .iter()
-        .find(|(_, r)| r.path == path && r.profile == profile)
-    {
+    // Una scheda già aperta per lo stesso file viene riattivata (solo se
+    // esiste ancora: dopo la chiusura il file si riapre in una scheda nuova).
+    let snapshot = state.model.snapshot();
+    let existing = state.remote_tabs.iter().find_map(|(tab, r)| {
+        (r.path == path && r.profile == profile && snapshot.tabs.iter().any(|open| open.id == *tab))
+            .then_some(*tab)
+    });
+    if let Some(tab) = existing {
         state.model.apply(Command::ActivateTab(tab));
         return;
     }
@@ -896,18 +898,15 @@ pub fn view(state: &State) -> Element<'_, Msg> {
         )
         .padding(Padding::from([2.0, 4.0]))
         .width(Length::Fill);
-        let row = list_row_button(
+        let row = list_row_button_double(
             c,
             line,
             selected,
             Some(Color::from_rgba8(0x30, 0x8c, 0xc6, 0.3)),
             Msg::Ftp(Edit::Select(index)),
+            Msg::Ftp(Edit::Open(index)),
         );
-        rows = rows.push(
-            mouse_area(row)
-                .on_double_click(Msg::Ftp(Edit::Open(index)))
-                .on_right_press(Msg::Ftp(Edit::Menu(index))),
-        );
+        rows = rows.push(mouse_area(row).on_right_press(Msg::Ftp(Edit::Menu(index))));
     }
     let list_area = mouse_area(
         container(scrollable(rows).height(Length::Fill))
@@ -1158,6 +1157,21 @@ mod tests {
             Edit::Done(Done::Uploaded(tab, "/www/index.html".into(), Ok(()))),
         );
         assert!(state.status.contains("Caricato"));
+        // Chiuso il tab, il file remoto si riapre in una scheda nuova.
+        let events = state.model.apply(Command::CloseTab {
+            tab,
+            unsaved: UnsavedPolicy::Discard,
+        });
+        state.handle_events(events);
+        assert!(!state.remote_tabs.contains_key(&tab));
+        open_remote(
+            &mut state,
+            "/www/index.html".into(),
+            b"<p>riaperto</p>".to_vec(),
+        );
+        let reopened = state.active().unwrap();
+        assert_ne!(reopened, tab);
+        assert_eq!(state.documents[&reopened].text(), "<p>riaperto</p>");
     }
 
     #[test]
