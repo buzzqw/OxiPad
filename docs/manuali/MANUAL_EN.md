@@ -1761,7 +1761,7 @@ The AI Assistant plugin (activatable from Plugin Manager) adds a chat-first dock
 
 **Open:** `Ctrl+Alt+A` or menu Plugins → AI Assistant.
 
-The last provider and model you chose are remembered and restored when OxiPad restarts, even if the panel was already open. If you type a message without picking any of the suggestions under *How can I help?*, it is treated as **Ask about the file**: the active file is attached as context (unless the message already contains a code block or is a slash command). Until you say otherwise the chat keeps working on that file: it is attached to the first message and again only when you switch file or edit it; **Clear chat** resets this. The full conversation history is always sent to the model.
+The last provider and model you chose are remembered and restored when OxiPad restarts, even if the panel was already open. If you type a message without picking any of the suggestions under *How can I help?*, it is treated as **Ask about the file**: the active file is attached as context (unless the message already contains a code block or is a slash command). Until you say otherwise the chat keeps working on that file: it is attached to the first message and again only when you switch file or edit it. Switching to another document attaches the new file on the next message, but the conversation history remains: to start over without closing the panel use the **🗑** button in the header (tooltip **Pulisci chat**) or type `/clear` (aliases `/reset`, `/new`); this clears history, file context, queued messages, pending edits and thoughts. The full conversation history is always sent to the model.
 
 When the active tab is a **spreadsheet/CSV**, the same context attaches the current sheet as CSV (headers and raw cell contents, including formulas), with the sheet name and active cell; the prompt asks the model to return a single ```csv block with the updated table. **⬇ To file** applies that CSV or Markdown table to the active sheet (replacing its contents, undoable with `Ctrl+Z`).
 
@@ -1791,7 +1791,7 @@ If HTTPS requests fail behind a local proxy or a network with a private CA (for 
 
 ### Layout
 
-- **Header:** provider selector, model selector, **↻** reload models, **⚙** AI settings, and **＋** clear chat.
+- **Header:** provider selector, model selector, **↻** reload models, **⚙** AI settings, and **🗑** clear chat / start a new chat.
 - **Conversation:** fills the panel; user messages are right-aligned bubbles, assistant answers use real Markdown rendering, and warnings appear as banners. With an empty chat a welcome screen offers starter suggestions (ask about file/selection, Explain, Refactor, Docstring, Fix bug).
 - **Latest answer actions:** **📋 Copy**, **↻ Regenerate**, **⬇ To file**, **↔ Diff**, and **📄 New tab** appear directly under the latest assistant answer.
 - **Composer:** fixed at the bottom with the message box, **＋** add context, **📎** attach file, **⚡ Actions** quick-action menu, token/cost estimate, **Options ▾**, and the **Send** / **⏹ Stop** button. `Ctrl+Enter` sends.
@@ -1809,7 +1809,7 @@ If HTTPS requests fail behind a local proxy or a network with a private CA (for 
 | Extended Thinking | Available on reasoning-capable models, including Claude Opus and DeepSeek V4 Pro; enable it in **Options ▾** |
 | Send message | `Ctrl+Enter` or **Send** button; while streaming the button becomes **⏹ Stop** |
 | Attachments | **📎** button in the composer attaches text files or images (image support depends on the provider); queued images can be removed above the message box |
-| Slash commands | `/explain /fix /refactor /doc /test /review /optimize /file` in the message box |
+| Slash commands | `/explain /fix /refactor /doc /test /review /optimize /file` in the message box; `/clear` (aliases `/reset`, `/new`) starts a fresh chat and clears the previous file context without closing the panel |
 | Local manual assistant | `/help <argomento>` (or `/oxipad <argomento>`) searches the built-in OxiPad manual and answers locally without calling the AI provider |
 | Local tools | `/goto <line>` jumps in the active editor, `/find <text>` searches the document, `/build` starts the build, `/replace <old> => <new>` prepares a diff preview with **▶ Applica** / **✕** confirmation |
 | External ACP agent | `/acp <prompt>` runs an Agent Client Protocol command configured in ⚙ (**ai/acp_command**, e.g. `opencode acp`) over stdio JSON-RPC and streams the reply back into the chat |

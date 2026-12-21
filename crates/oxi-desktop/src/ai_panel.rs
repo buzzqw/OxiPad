@@ -831,6 +831,11 @@ fn send(state: &mut State) -> Task<Msg> {
     if text.is_empty() {
         return Task::none();
     }
+    if matches!(text.trim(), "/clear" | "/reset" | "/new") {
+        let _ = update(state, Edit::Clear);
+        state.ai.status = "✓ Nuova chat: contesto azzerato".into();
+        return Task::none();
+    }
     if let Some(query) = text
         .strip_prefix("/help")
         .or_else(|| text.strip_prefix("/oxipad"))
@@ -1665,6 +1670,7 @@ pub fn update(state: &mut State, edit: Edit) -> Task<Msg> {
             ai.queue.clear();
             ai.thoughts.clear();
             ai.pending_images.clear();
+            ai.input = text_editor::Content::new();
             ai.status.clear();
         }
         Edit::AcpDone(result) => {
@@ -2148,7 +2154,7 @@ pub fn view(state: &State) -> Element<'_, Msg> {
             Some(Msg::Ai(Edit::RefreshModels))
         ),
         icon_button(c, "⚙", "Impostazioni AI", Some(Msg::Ai(Edit::SettingsOpen))),
-        icon_button(c, "＋", "Pulisci chat", Some(Msg::Ai(Edit::Clear))),
+        icon_button(c, "🗑", "Pulisci chat", Some(Msg::Ai(Edit::Clear))),
     ]
     .spacing(4)
     .align_y(iced::Alignment::Center)
@@ -3016,6 +3022,19 @@ mod agent_tool_tests {
         let _ = update(&mut state, Edit::ApplyPending);
         assert_eq!(state.active_editor().unwrap().text(), "gamma\nbeta gamma\n");
         assert!(state.ai.edit_pending.is_none());
+
+        // /clear (alias /reset, /new) azzera conversazione e contesto.
+        state
+            .ai
+            .history
+            .push(Message::new(Role::User, "domanda precedente".into()));
+        state.ai.file_ctx = Some(42);
+        set_input(&mut state.ai, "/clear");
+        let _ = update(&mut state, Edit::Send);
+        assert!(state.ai.history.is_empty());
+        assert!(state.ai.file_ctx.is_none());
+        assert!(state.ai.input.text().is_empty());
+        assert!(state.ai.status.contains("contesto azzerato"));
     }
 
     #[test]
