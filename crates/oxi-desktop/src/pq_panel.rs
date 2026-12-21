@@ -1667,6 +1667,19 @@ pub fn update(state: &mut State, edit: Edit) -> Task<Msg> {
 
 // ── Vista ────────────────────────────────────────────────────────────────
 
+/// Tooltip sopra l'elemento: il pannello sta in basso e i menu a
+/// tendina si aprono sotto i pulsanti, quindi mai in basso.
+fn tip<'a>(c: Chrome, elem: impl Into<Element<'a, Msg>>, text: &str) -> Element<'a, Msg> {
+    iced::widget::tooltip(
+        elem.into(),
+        menu_view::tooltip_box(text, c.panel_alt, c.border, c.text),
+        iced::widget::tooltip::Position::Top,
+    )
+    .delay(std::time::Duration::from_millis(500))
+    .gap(4)
+    .into()
+}
+
 fn small<'a>(c: Chrome, label: impl Into<String>, msg: Option<Msg>) -> Element<'a, Msg> {
     let mut b = iced::widget::button(text(crate::i18n::tr(label.into())).size(12))
         .padding(Padding::from([3.0, 8.0]))
@@ -1677,6 +1690,15 @@ fn small<'a>(c: Chrome, label: impl Into<String>, msg: Option<Msg>) -> Element<'
     b.into()
 }
 
+fn small_tip<'a>(
+    c: Chrome,
+    label: impl Into<String>,
+    msg: Option<Msg>,
+    help: &str,
+) -> Element<'a, Msg> {
+    tip(c, small(c, label, msg), help)
+}
+
 fn check<'a>(label: &'static str, on: bool, msg: fn(bool) -> Edit) -> Element<'a, Msg> {
     iced::widget::checkbox(on)
         .label(crate::i18n::tr(label))
@@ -1684,6 +1706,16 @@ fn check<'a>(label: &'static str, on: bool, msg: fn(bool) -> Edit) -> Element<'a
         .size(14)
         .text_size(12)
         .into()
+}
+
+fn check_tip<'a>(
+    c: Chrome,
+    label: &'static str,
+    on: bool,
+    msg: fn(bool) -> Edit,
+    help: &str,
+) -> Element<'a, Msg> {
+    tip(c, check(label, on, msg), help)
 }
 
 fn input<'a>(
@@ -1845,50 +1877,108 @@ pub fn view(state: &State) -> Element<'_, Msg> {
         (None, Mode::Regex) if !pq.query.is_empty() => text("✓").size(13).color(GREEN).into(),
         _ => Space::new().width(Length::Fixed(10.0)).into(),
     };
-    let help_button = small(c, "?", Some(Msg::Pq(Edit::Help(!pq.help_open))));
+    let help_button = small_tip(
+        c,
+        "?",
+        Some(Msg::Pq(Edit::Help(!pq.help_open))),
+        "Mostra o nasconde l'aiuto rapido sulla sintassi della modalità attiva.",
+    );
     let search_label = if folder { "Cerca nei file" } else { "Cerca" };
     let mut left = column![
         section(c, "Cerca"),
         row![
-            small(c, "▾", Some(Msg::Pq(Edit::History))),
-            small(c, "★", Some(Msg::Pq(Edit::SaveCurrentQuery))),
-            input(c, "Cerca nel documento aperto…", &pq.query, Edit::Query)
-                .id(QUERY_ID)
-                .on_submit(Msg::Pq(Edit::Search)),
+            small_tip(
+                c,
+                "▾",
+                Some(Msg::Pq(Edit::History)),
+                "Ricerche salvate e cronologia recente (query e opzioni).",
+            ),
+            small_tip(
+                c,
+                "★",
+                Some(Msg::Pq(Edit::SaveCurrentQuery)),
+                "Salva la ricerca corrente tra i preferiti.",
+            ),
+            tip(
+                c,
+                input(c, "Cerca nel documento aperto…", &pq.query, Edit::Query)
+                    .id(QUERY_ID)
+                    .on_submit(Msg::Pq(Edit::Search)),
+                "Testo o espressione da cercare. Il pulsante ? mostra la sintassi della modalità attiva.",
+            ),
             indicator,
             help_button,
         ]
         .spacing(4)
         .align_y(iced::Alignment::Center),
         row![
-            iced::widget::pick_list(
-                ScopeKind::ALL.map(crate::i18n::Tr),
-                Some(crate::i18n::Tr(scope)),
-                |crate::i18n::Tr(scope)| Msg::Pq(Edit::Scope(scope)),
-            )
-            .text_size(12),
-            iced::widget::pick_list(
-                Mode::ALL.map(crate::i18n::Tr),
-                Some(crate::i18n::Tr(mode_of(s.mode))),
-                |crate::i18n::Tr(m)| Msg::Pq(Edit::Mode(m)),
-            )
-            .text_size(12),
-            check("Aa", s.case, Edit::Case),
-            check("\\b", s.word, Edit::Word),
+            tip(
+                c,
+                iced::widget::pick_list(
+                    ScopeKind::ALL.map(crate::i18n::Tr),
+                    Some(crate::i18n::Tr(scope)),
+                    |crate::i18n::Tr(scope)| Msg::Pq(Edit::Scope(scope)),
+                )
+                .text_size(12),
+                "Ambito: documento attivo, selezione corrente o una cartella su disco.",
+            ),
+            tip(
+                c,
+                iced::widget::pick_list(
+                    Mode::ALL.map(crate::i18n::Tr),
+                    Some(crate::i18n::Tr(mode_of(s.mode))),
+                    |crate::i18n::Tr(m)| Msg::Pq(Edit::Mode(m)),
+                )
+                .text_size(12),
+                "Modalità di ricerca: parole smart (AND/NOT/frasi), regex Python o LIKE.",
+            ),
+            check_tip(
+                c,
+                "Aa",
+                s.case,
+                Edit::Case,
+                "Distingui maiuscole e minuscole.",
+            ),
+            check_tip(
+                c,
+                "\\b",
+                s.word,
+                Edit::Word,
+                "Richiedi confini di parola attorno alla ricerca.",
+            ),
             Space::new().width(Length::Fill),
-            small(c, search_label, Some(Msg::Pq(Edit::Search))),
+            small_tip(
+                c,
+                search_label,
+                Some(Msg::Pq(Edit::Search)),
+                "Avvia la ricerca nell'ambito scelto (Invio nel campo di ricerca).",
+            ),
         ]
         .spacing(6)
         .align_y(iced::Alignment::Center),
         row![
-            check("+ Accoda", s.append, Edit::Append),
-            check("Ricerca auto", s.auto_search, Edit::AutoSearch),
+            check_tip(
+                c,
+                "+ Accoda",
+                s.append,
+                Edit::Append,
+                "Aggiunge i nuovi risultati ai gruppi precedenti invece di sostituirli.",
+            ),
+            check_tip(
+                c,
+                "Ricerca auto",
+                s.auto_search,
+                Edit::AutoSearch,
+                "Avvia la ricerca 300 ms dopo la fine della digitazione (solo documento/selezione).",
+            ),
         ]
         .spacing(10),
-        check(
+        check_tip(
+            c,
             "Aggiorna risultati automaticamente",
             s.auto_refresh,
-            Edit::AutoRefresh
+            Edit::AutoRefresh,
+            "Ricalcola la ricerca nel documento dopo ogni modifica al testo.",
         ),
     ]
     .spacing(6);
@@ -1961,45 +2051,87 @@ pub fn view(state: &State) -> Element<'_, Msg> {
         left = left.push(section(c, "Cerca nei file"));
         left = left.push(
             row![
-                input(c, "Percorso directory…", &s.dir, Edit::Dir),
-                small(c, "…", Some(Msg::Pq(Edit::Browse))),
+                tip(
+                    c,
+                    input(c, "Percorso directory…", &s.dir, Edit::Dir),
+                    "Cartella di partenza per la ricerca nei file.",
+                ),
+                small_tip(
+                    c,
+                    "…",
+                    Some(Msg::Pq(Edit::Browse)),
+                    "Scegli la cartella di ricerca dal disco.",
+                ),
             ]
             .spacing(4),
         );
         left = left.push(
             row![
-                input(c, "*.py", &s.glob, Edit::Glob).width(Length::Fixed(110.0)),
-                check("Ricorsivo", s.recursive, Edit::Recursive),
-                check("Nascosti", s.hidden, Edit::Hidden),
+                tip(
+                    c,
+                    input(c, "*.py", &s.glob, Edit::Glob).width(Length::Fixed(110.0)),
+                    "Filtro sui nomi dei file (es. *.rs, *.md); vuoto = tutti.",
+                ),
+                check_tip(
+                    c,
+                    "Ricorsivo",
+                    s.recursive,
+                    Edit::Recursive,
+                    "Scende nelle sottocartelle.",
+                ),
+                check_tip(
+                    c,
+                    "Nascosti",
+                    s.hidden,
+                    Edit::Hidden,
+                    "Include anche file e cartelle il cui nome inizia con un punto.",
+                ),
                 Space::new().width(Length::Fill),
             ]
             .spacing(8)
             .align_y(iced::Alignment::Center),
         );
-        left = left.push(input(
+        left = left.push(tip(
             c,
-            "Escludi (glob: *.log vendor)…",
-            &s.exclude,
-            Edit::Exclude,
+            input(
+                c,
+                "Escludi (glob: *.log vendor)…",
+                &s.exclude,
+                Edit::Exclude,
+            ),
+            "Glob da escludere, separati da spazi o virgole (es. *.log vendor dist/**).",
         ));
         if searching {
             left = left.push(
-                row![small(c, "■ Stop", Some(Msg::Pq(Edit::StopFiles)))]
-                    .spacing(6)
-                    .align_y(iced::Alignment::Center),
+                row![small_tip(
+                    c,
+                    "■ Stop",
+                    Some(Msg::Pq(Edit::StopFiles)),
+                    "Ferma la ricerca nei file in corso.",
+                )]
+                .spacing(6)
+                .align_y(iced::Alignment::Center),
             );
         }
     }
     left = left.push(section(c, "Filtra nei risultati"));
     left = left.push(
         row![
-            input(c, "Filtra risultati…", &pq.filter, Edit::Filter),
-            iced::widget::pick_list(
-                FilterMode::ALL.map(crate::i18n::Tr),
-                Some(crate::i18n::Tr(filter_mode_of(s.filter_mode))),
-                |crate::i18n::Tr(m)| { Msg::Pq(Edit::FilterMode(m)) }
-            )
-            .text_size(12),
+            tip(
+                c,
+                input(c, "Filtra risultati…", &pq.filter, Edit::Filter),
+                "Filtra dal vivo i risultati già ottenuti, senza rifare la ricerca.",
+            ),
+            tip(
+                c,
+                iced::widget::pick_list(
+                    FilterMode::ALL.map(crate::i18n::Tr),
+                    Some(crate::i18n::Tr(filter_mode_of(s.filter_mode))),
+                    |crate::i18n::Tr(m)| { Msg::Pq(Edit::FilterMode(m)) }
+                )
+                .text_size(12),
+                "Modalità del filtro sui risultati: grep (AND/NOT), regex o LIKE.",
+            ),
         ]
         .spacing(4)
         .align_y(iced::Alignment::Center),
@@ -2013,11 +2145,36 @@ pub fn view(state: &State) -> Element<'_, Msg> {
     let last_from_files = pq.groups.last().is_some_and(|group| group.from_files);
     let last_from_doc = pq.groups.last().is_some_and(|group| !group.from_files);
     let toolbar = row![
-        small(c, "◀", has_results.then_some(Msg::Pq(Edit::Prev))),
-        small(c, "▶", has_results.then_some(Msg::Pq(Edit::Next))),
-        small(c, "Espandi tutto", Some(Msg::Pq(Edit::ExpandAll))),
-        small(c, "Comprimi tutto", Some(Msg::Pq(Edit::CollapseAll))),
-        small(c, "Pulisci", Some(Msg::Pq(Edit::Clear))),
+        small_tip(
+            c,
+            "◀",
+            has_results.then_some(Msg::Pq(Edit::Prev)),
+            "Risultato precedente (Shift+F4).",
+        ),
+        small_tip(
+            c,
+            "▶",
+            has_results.then_some(Msg::Pq(Edit::Next)),
+            "Risultato successivo (F4).",
+        ),
+        small_tip(
+            c,
+            "Espandi tutto",
+            Some(Msg::Pq(Edit::ExpandAll)),
+            "Espande tutti i gruppi e i file.",
+        ),
+        small_tip(
+            c,
+            "Comprimi tutto",
+            Some(Msg::Pq(Edit::CollapseAll)),
+            "Comprime tutti i file dell'albero.",
+        ),
+        small_tip(
+            c,
+            "Pulisci",
+            Some(Msg::Pq(Edit::Clear)),
+            "Pulisci tutti i risultati e le evidenziazioni.",
+        ),
         text(crate::i18n::tr(pq.summary.clone()))
             .size(12)
             .color(c.text),
@@ -2030,19 +2187,26 @@ pub fn view(state: &State) -> Element<'_, Msg> {
     .align_y(iced::Alignment::Center);
     let mut replace = row![
         text("Sostituisci con:").size(12).color(c.text_dim),
-        input(c, "Testo sostituzione…", &pq.replace, Edit::Replace).width(Length::Fixed(220.0)),
-        small(
+        tip(
+            c,
+            input(c, "Testo sostituzione…", &pq.replace, Edit::Replace)
+                .width(Length::Fixed(220.0)),
+            "Testo di sostituzione (in Regex usa \\1, \\2… per i gruppi).",
+        ),
+        small_tip(
             c,
             "Sostituisci selezionato",
             pq.selected
                 .filter(|r| matches!(r, Row::Hit(..)))
                 .filter(|_| !replacing)
-                .map(|_| Msg::Pq(Edit::ReplaceSelected))
+                .map(|_| Msg::Pq(Edit::ReplaceSelected)),
+            "Sostituisce solo l'occorrenza selezionata nel documento.",
         ),
-        small(
+        small_tip(
             c,
             "Sostituisci tutti",
-            (has_results && last_from_doc && !replacing).then_some(Msg::Pq(Edit::ReplaceAll))
+            (has_results && last_from_doc && !replacing).then_some(Msg::Pq(Edit::ReplaceAll)),
+            "Sostituisce tutte le occorrenze nelle righe che soddisfano la ricerca del documento corrente.",
         ),
     ]
     .spacing(6)
@@ -2056,24 +2220,32 @@ pub fn view(state: &State) -> Element<'_, Msg> {
                 .size(12)
                 .color(RED),
             )
-            .push(small(
+            .push(small_tip(
                 c,
                 "Sì",
                 Some(Msg::Pq(Edit::ReplaceFilesConfirm(true))),
+                "Conferma e scrive i file su disco.",
             ))
-            .push(small(
+            .push(small_tip(
                 c,
                 "No",
                 Some(Msg::Pq(Edit::ReplaceFilesConfirm(false))),
+                "Annulla la sostituzione su disco.",
             ));
     } else if last_from_files && has_results {
         if replacing {
-            replace = replace.push(small(c, "■ Stop", Some(Msg::Pq(Edit::StopReplace))));
+            replace = replace.push(small_tip(
+                c,
+                "■ Stop",
+                Some(Msg::Pq(Edit::StopReplace)),
+                "Ferma la sostituzione su disco in corso.",
+            ));
         } else {
-            replace = replace.push(small(
+            replace = replace.push(small_tip(
                 c,
                 "Sostituisci in tutti i file",
                 Some(Msg::Pq(Edit::ReplaceFiles)),
+                "Sostituisce nei file del gruppo corrente con risultati visibili (chiede conferma).",
             ));
         }
     }
