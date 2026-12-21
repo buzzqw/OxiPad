@@ -598,11 +598,8 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
         Action::DecryptText => return update(state, Msg::Crypto(crypto_dialog::Edit::Open(true))),
         Action::CryptoAlgorithm(algorithm) => {
             state.set_encrypt_algorithm(algorithm);
-            let label = if state.settings.encrypt_algorithm() == "chacha20" {
-                "ChaCha20-Poly1305"
-            } else {
-                "AES-256-GCM"
-            };
+            let label =
+                crate::settings::encrypt_algorithm_label(state.settings.encrypt_algorithm());
             state.status = format!("{}: {label}", i18n::tr("Algoritmo"));
         }
         Action::FormatDocument => {

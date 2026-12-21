@@ -2234,10 +2234,10 @@ fn check(
             state.crypto = None;
         }
         Action::CryptoAlgorithm(algorithm) => {
-            let expected = if *algorithm == "chacha20" {
-                "chacha20"
-            } else {
-                "aes-gcm"
+            let expected = match *algorithm {
+                "chacha20" => "chacha20",
+                "cbc-hmac" => "cbc-hmac",
+                _ => "aes-gcm",
             };
             ensure!(
                 state.settings.encrypt_algorithm() == expected,

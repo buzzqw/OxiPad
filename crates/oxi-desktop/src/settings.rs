@@ -1110,7 +1110,8 @@ impl AppSettings {
     }
 
     /// Algoritmo predefinito del plugin Cifra/Decifra
-    /// (`plugin/encrypt_algorithm`): `"aes-gcm"` o `"chacha20"`.
+    /// (`plugin/encrypt_algorithm`): `"aes-gcm"`, `"chacha20"` o
+    /// `"cbc-hmac"`.
     pub fn encrypt_algorithm(&self) -> &'static str {
         let value = self
             .file
@@ -2615,12 +2616,26 @@ impl AppSettings {
     }
 }
 
-/// Normalizza il nome dell'algoritmo di cifratura (`aes-gcm` /
-/// `chacha20`) con le stesse varianti accettate dal plugin.
+/// Normalizza il nome dell'algoritmo di cifratura (`aes-gcm`,
+/// `chacha20`, `cbc-hmac`) con le stesse varianti accettate dal plugin.
 fn normalize_encrypt_algorithm(value: &str) -> &'static str {
     match value.trim().to_ascii_lowercase().as_str() {
         "chacha20" | "chacha" | "c20p" | "chacha20-poly1305" => "chacha20",
+        "cbc-hmac"
+        | "aes-cbc-hmac"
+        | "aes-cbc-hmac-sha512"
+        | "cbc512"
+        | "aes-256-cbc-hmac-sha512" => "cbc-hmac",
         _ => "aes-gcm",
+    }
+}
+
+/// Etichetta mostrata per l'algoritmo predefinito di Cifra/Decifra.
+pub(crate) fn encrypt_algorithm_label(algorithm: &str) -> &'static str {
+    match normalize_encrypt_algorithm(algorithm) {
+        "chacha20" => "ChaCha20-Poly1305",
+        "cbc-hmac" => "AES-256-CBC-HMAC-SHA512",
+        _ => "AES-256-GCM",
     }
 }
 
@@ -2703,8 +2718,12 @@ mod tests {
         let mut settings = AppSettings::load_from(path.clone(), None);
         assert_eq!(settings.encrypt_algorithm(), "aes-gcm");
         settings.set_encrypt_algorithm("chacha");
-        let again = AppSettings::load_from(path, None);
+        let path_a = dir.join("settings-a.toml");
+        let again = AppSettings::load_from(path.clone(), None);
         assert_eq!(again.encrypt_algorithm(), "chacha20");
+        let mut settings = AppSettings::load_from(path_a, None);
+        settings.set_encrypt_algorithm("AES-256-CBC-HMAC-SHA512");
+        assert_eq!(settings.encrypt_algorithm(), "cbc-hmac");
         fs::remove_dir_all(dir).unwrap();
     }
 

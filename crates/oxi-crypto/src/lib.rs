@@ -6,6 +6,9 @@
 //!   AAD `b"NPQ1:AGCM"`, PBKDF2-HMAC-SHA256 with 600 000 iterations;
 //! - `NPQ1:C20P:` + base64(salt || nonce || ChaCha20-Poly1305 ciphertext+tag),
 //!   AAD `b"NPQ1:C20P"`, same KDF;
+//! - `NPQ1:CBC512:` + base64(salt[16] || iv[16] || ciphertext || tag[64]),
+//!   AES-256-CBC with PKCS#7 + HMAC-SHA512 (Encrypt-then-MAC, separate
+//!   encryption and MAC keys from the same 600 000-iteration PBKDF2);
 //! - legacy (pre-NPQ1) blobs: base64(salt || nonce || ciphertext+tag) with no
 //!   AAD and 100 000 iterations.
 //!
@@ -22,8 +25,9 @@ use aes_gcm::{Aes256Gcm, Nonce as AesNonce};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use chacha20poly1305::{ChaCha20Poly1305, Nonce as ChaChaNonce};
+use hmac::{Hmac, Mac};
 use pbkdf2::pbkdf2_hmac;
-use sha2::Sha256;
+use sha2::{Sha256, Sha512};
 
 pub const ENVELOPE_PREFIX: &str = "NPQ1";
 /// Iterations for the authenticated envelopes.
@@ -40,12 +44,18 @@ type EnvelopeParts = (Vec<u8>, Vec<u8>, Vec<u8>);
 
 const AAD_AES_GCM: &[u8] = b"NPQ1:AGCM";
 const AAD_CHACHA: &[u8] = b"NPQ1:C20P";
+const AAD_CBC_HMAC: &[u8] = b"NPQ1:CBC512";
+const CBC_HMAC_IV_LEN: usize = 16;
+const CBC_HMAC_TAG_LEN: usize = 64;
 
 /// Authenticated algorithm.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Algorithm {
     AesGcm,
     ChaCha20,
+    /// AES-256-CBC (PKCS#7) + HMAC-SHA512, Encrypt-then-MAC with separate
+    /// encryption and authentication keys.
+    AesCbcHmacSha512,
 }
 
 impl Algorithm {
@@ -53,6 +63,7 @@ impl Algorithm {
         match self {
             Algorithm::AesGcm => "AGCM",
             Algorithm::ChaCha20 => "C20P",
+            Algorithm::AesCbcHmacSha512 => "CBC512",
         }
     }
 
@@ -60,6 +71,7 @@ impl Algorithm {
         match self {
             Algorithm::AesGcm => AAD_AES_GCM,
             Algorithm::ChaCha20 => AAD_CHACHA,
+            Algorithm::AesCbcHmacSha512 => AAD_CBC_HMAC,
         }
     }
 }
@@ -209,6 +221,7 @@ fn aead_encrypt(
         Algorithm::ChaCha20 => ChaCha20Poly1305::new_from_slice(key)
             .map_err(|_| CryptoError::InvalidEnvelope)?
             .encrypt(ChaChaNonce::from_slice(nonce), payload),
+        Algorithm::AesCbcHmacSha512 => return Err(CryptoError::NotAnEnvelope),
     }
     .map_err(|_| CryptoError::AuthenticationFailed)
 }
@@ -231,8 +244,83 @@ fn aead_decrypt(
         Algorithm::ChaCha20 => ChaCha20Poly1305::new_from_slice(key)
             .map_err(|_| CryptoError::InvalidEnvelope)?
             .decrypt(ChaChaNonce::from_slice(nonce), payload),
+        Algorithm::AesCbcHmacSha512 => return Err(CryptoError::NotAnEnvelope),
     }
     .map_err(|_| CryptoError::AuthenticationFailed)
+}
+
+fn derive_cbc_hmac_keys(password: &str, salt: &[u8]) -> (Vec<u8>, Vec<u8>) {
+    let key = derive_key(password, salt, 64, MODERN_KDF_ITERATIONS);
+    (key[..32].to_vec(), key[32..].to_vec())
+}
+
+fn cbc_hmac_tag(
+    mac_key: &[u8],
+    salt: &[u8],
+    iv: &[u8],
+    ciphertext: &[u8],
+) -> Result<Vec<u8>, CryptoError> {
+    let mut mac =
+        <Hmac<Sha512> as Mac>::new_from_slice(mac_key).map_err(|_| CryptoError::InvalidEnvelope)?;
+    mac.update(AAD_CBC_HMAC);
+    mac.update(salt);
+    mac.update(iv);
+    mac.update(ciphertext);
+    Ok(mac.finalize().into_bytes().to_vec())
+}
+
+fn encrypt_cbc_hmac(text: &str, password: &str, salt: &[u8], iv: &[u8]) -> String {
+    use cbc::cipher::block_padding::Pkcs7;
+    use cbc::cipher::{BlockEncryptMut, KeyIvInit};
+
+    let (enc_key, mac_key) = derive_cbc_hmac_keys(password, salt);
+    let ciphertext = cbc::Encryptor::<aes::Aes256>::new_from_slices(&enc_key, iv)
+        .expect("valid key and iv lengths")
+        .encrypt_padded_vec_mut::<Pkcs7>(text.as_bytes());
+    let tag = cbc_hmac_tag(&mac_key, salt, iv, &ciphertext).expect("valid HMAC key");
+    let mut blob = Vec::with_capacity(salt.len() + iv.len() + ciphertext.len() + tag.len());
+    blob.extend_from_slice(salt);
+    blob.extend_from_slice(iv);
+    blob.extend_from_slice(&ciphertext);
+    blob.extend_from_slice(&tag);
+    format!("NPQ1:CBC512:{}", BASE64.encode(blob))
+}
+
+fn decrypt_cbc_hmac(envelope: &str, password: &str) -> Result<String, CryptoError> {
+    use cbc::cipher::block_padding::Pkcs7;
+    use cbc::cipher::{BlockDecryptMut, KeyIvInit};
+
+    let encoded = envelope
+        .trim()
+        .strip_prefix("NPQ1:CBC512:")
+        .ok_or(CryptoError::NotAnEnvelope)?;
+    let blob = BASE64
+        .decode(encoded)
+        .map_err(|_| CryptoError::InvalidEncoding)?;
+    if blob.len() < SALT_LEN + CBC_HMAC_IV_LEN + 16 + CBC_HMAC_TAG_LEN {
+        return Err(CryptoError::InvalidEnvelope);
+    }
+    let salt = &blob[..SALT_LEN];
+    let iv = &blob[SALT_LEN..SALT_LEN + CBC_HMAC_IV_LEN];
+    let rest = &blob[SALT_LEN + CBC_HMAC_IV_LEN..];
+    let (ciphertext, tag) = rest.split_at(rest.len() - CBC_HMAC_TAG_LEN);
+    if ciphertext.is_empty() || ciphertext.len() % 16 != 0 {
+        return Err(CryptoError::InvalidEnvelope);
+    }
+    let (enc_key, mac_key) = derive_cbc_hmac_keys(password, salt);
+    let mut mac = <Hmac<Sha512> as Mac>::new_from_slice(&mac_key)
+        .map_err(|_| CryptoError::InvalidEnvelope)?;
+    mac.update(AAD_CBC_HMAC);
+    mac.update(salt);
+    mac.update(iv);
+    mac.update(ciphertext);
+    mac.verify_slice(tag)
+        .map_err(|_| CryptoError::AuthenticationFailed)?;
+    let plain = cbc::Decryptor::<aes::Aes256>::new_from_slices(&enc_key, iv)
+        .map_err(|_| CryptoError::InvalidEnvelope)?
+        .decrypt_padded_vec_mut::<Pkcs7>(ciphertext)
+        .map_err(|_| CryptoError::AuthenticationFailed)?;
+    utf8(plain)
 }
 
 fn utf8(bytes: Vec<u8>) -> Result<String, CryptoError> {
@@ -259,6 +347,10 @@ pub fn encrypt_with(
 /// Encrypt into a versioned, authenticated text envelope.
 pub fn encrypt(algorithm: Algorithm, text: &str, password: &str) -> String {
     let salt = random_bytes(SALT_LEN);
+    if algorithm == Algorithm::AesCbcHmacSha512 {
+        let iv = random_bytes(CBC_HMAC_IV_LEN);
+        return encrypt_cbc_hmac(text, password, &salt, &iv);
+    }
     let nonce = random_bytes(NONCE_LEN);
     encrypt_with(algorithm, text, password, &salt, &nonce)
 }
@@ -269,6 +361,9 @@ pub fn decrypt(
     envelope: &str,
     password: &str,
 ) -> Result<String, CryptoError> {
+    if algorithm == Algorithm::AesCbcHmacSha512 {
+        return decrypt_cbc_hmac(envelope, password);
+    }
     let (salt, nonce, ciphertext) = decode_envelope(envelope, algorithm)?;
     let key = derive_key(password, &salt, 32, MODERN_KDF_ITERATIONS);
     utf8(aead_decrypt(
@@ -425,7 +520,11 @@ mod tests {
 
     #[test]
     fn round_trip_modern() {
-        for algorithm in [Algorithm::AesGcm, Algorithm::ChaCha20] {
+        for algorithm in [
+            Algorithm::AesGcm,
+            Algorithm::ChaCha20,
+            Algorithm::AesCbcHmacSha512,
+        ] {
             for text in ["", "hello", "Città – 日本語 😀", &"x".repeat(10_000)] {
                 let envelope = encrypt(algorithm, text, "pässwörd");
                 assert!(envelope.starts_with("NPQ1:"));
@@ -436,6 +535,36 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn cbc_hmac_rejects_tampering_and_wrong_format() {
+        let envelope = encrypt(Algorithm::AesCbcHmacSha512, "segreto", "pw");
+        assert!(envelope.starts_with("NPQ1:CBC512:"));
+        let encoded = envelope.strip_prefix("NPQ1:CBC512:").unwrap();
+        let mut blob = BASE64.decode(encoded).unwrap();
+        let last = blob.len() - 1;
+        blob[last] ^= 1;
+        let tampered = format!("NPQ1:CBC512:{}", BASE64.encode(blob));
+        assert_eq!(
+            decrypt(Algorithm::AesCbcHmacSha512, &tampered, "pw"),
+            Err(CryptoError::AuthenticationFailed)
+        );
+        let mut blob = BASE64.decode(encoded).unwrap();
+        blob[SALT_LEN + CBC_HMAC_IV_LEN] ^= 1;
+        let tampered = format!("NPQ1:CBC512:{}", BASE64.encode(blob));
+        assert_eq!(
+            decrypt(Algorithm::AesCbcHmacSha512, &tampered, "pw"),
+            Err(CryptoError::AuthenticationFailed)
+        );
+        assert_eq!(
+            decrypt(Algorithm::AesGcm, &envelope, "pw"),
+            Err(CryptoError::NotAnEnvelope)
+        );
+        assert_eq!(
+            decrypt(Algorithm::AesCbcHmacSha512, "NPQ1:CBC512:AAAA", "pw"),
+            Err(CryptoError::InvalidEnvelope)
+        );
     }
 
     #[test]
@@ -491,6 +620,7 @@ mod tests {
                         },
                     )
                     .unwrap(),
+                Algorithm::AesCbcHmacSha512 => unreachable!(),
             };
             let mut blob = salt.to_vec();
             blob.extend_from_slice(&nonce);

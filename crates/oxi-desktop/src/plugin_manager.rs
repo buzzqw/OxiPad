@@ -72,7 +72,7 @@ fn builtin_description(id: &str) -> &'static str {
             "Trasformazioni del testo selezionato: maiuscole, minuscole, ordinamento, Base64…"
         }
         "oxipad.encrypt" => {
-            "Cifratura AES-256-GCM, ChaCha20-Poly1305, AES-256/128-CBC, 3DES, DES, XOR e Caesar cipher sul testo selezionato."
+            "Cifratura AES-256-GCM, ChaCha20-Poly1305, AES-256-CBC-HMAC-SHA512, AES-256/128-CBC, 3DES, DES, XOR e Caesar cipher sul testo selezionato."
         }
         "oxipad.git" => {
             "Pannello Git con status, log, diff, branch, commit, push/pull e integrazione GitHub/GitLab."
@@ -345,11 +345,8 @@ pub fn update(state: &mut State, edit: Edit) -> Task<Msg> {
         }
         Edit::EncryptAlgorithm(algorithm) => {
             state.set_encrypt_algorithm(algorithm);
-            let label = if state.settings.encrypt_algorithm() == "chacha20" {
-                "ChaCha20-Poly1305"
-            } else {
-                "AES-256-GCM"
-            };
+            let label =
+                crate::settings::encrypt_algorithm_label(state.settings.encrypt_algorithm());
             state.status = format!("{}: {label}", i18n::tr("Algoritmo"));
         }
     }
@@ -619,7 +616,15 @@ pub fn overlay(state: &State) -> Element<'_, Msg> {
                     ),
                 ]
                 .spacing(6),
-            );
+            )
+            .push(row![button(
+                if algorithm == "cbc-hmac" {
+                    "● AES-256-CBC-HMAC-SHA512"
+                } else {
+                    "○ AES-256-CBC-HMAC-SHA512"
+                },
+                Some(Msg::PluginManager(Edit::EncryptAlgorithm("cbc-hmac"))),
+            )]);
     }
     let right = right
         .push(
@@ -755,6 +760,9 @@ mod tests {
             AppSettings::load_from(settings_path, None).encrypt_algorithm(),
             "chacha20"
         );
+        let _ = update(&mut state, Edit::EncryptAlgorithm("cbc-hmac"));
+        assert_eq!(state.settings.encrypt_algorithm(), "cbc-hmac");
+        assert_eq!(state.menu_context().crypto_algorithm, "cbc-hmac");
     }
 
     #[test]

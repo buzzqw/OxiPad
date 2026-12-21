@@ -2868,6 +2868,14 @@ fn tools_menu(ctx: &Context) -> Vec<Entry> {
                     enabled: true,
                     radio: true,
                 },
+                Entry::Item {
+                    label: "AES-256-CBC-HMAC-SHA512".to_string(),
+                    action: Action::CryptoAlgorithm("cbc-hmac"),
+                    shortcut: "".into(),
+                    check: Some(ctx.crypto_algorithm == "cbc-hmac"),
+                    enabled: true,
+                    radio: true,
+                },
             ],
         )
         // Extra di OxiPad (dopo le voci dell'upstream, come vuole il
@@ -3851,6 +3859,14 @@ fn plugin_menu(ctx: &Context) -> Vec<Entry> {
                 action: Action::CryptoAlgorithm("chacha20"),
                 shortcut: "".into(),
                 check: Some(ctx.crypto_algorithm == "chacha20"),
+                enabled: true,
+                radio: true,
+            });
+            items.push(Entry::Item {
+                label: "AES-256-CBC-HMAC-SHA512".to_string(),
+                action: Action::CryptoAlgorithm("cbc-hmac"),
+                shortcut: "".into(),
+                check: Some(ctx.crypto_algorithm == "cbc-hmac"),
                 enabled: true,
                 radio: true,
             });

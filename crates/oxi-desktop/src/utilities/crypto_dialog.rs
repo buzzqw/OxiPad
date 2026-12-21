@@ -41,7 +41,11 @@ impl CryptoDialog {
     }
 
     pub(crate) fn algorithms(&self) -> Vec<&'static str> {
-        let mut out = vec!["AES-256-GCM", "ChaCha20-Poly1305"];
+        let mut out = vec![
+            "AES-256-GCM",
+            "ChaCha20-Poly1305",
+            "AES-256-CBC-HMAC-SHA512",
+        ];
         if self.decrypt && self.legacy {
             // Ordine di `_set_algorithms` di upstream.
             out.extend([
@@ -108,6 +112,10 @@ pub(crate) fn submit_crypto(state: &mut State) -> Task<Msg> {
                 oxi_crypto::decrypt(Algorithm::ChaCha20, &text, &dialog.password)
                     .map_err(|error| error.to_string())
             }
+            "AES-256-CBC-HMAC-SHA512" => {
+                oxi_crypto::decrypt(Algorithm::AesCbcHmacSha512, &text, &dialog.password)
+                    .map_err(|error| error.to_string())
+            }
             "Legacy AES-256-GCM" => {
                 oxi_crypto::legacy_decrypt(Algorithm::AesGcm, &text, &dialog.password)
                     .map_err(|error| error.to_string())
@@ -152,6 +160,11 @@ pub(crate) fn submit_crypto(state: &mut State) -> Task<Msg> {
                 &text,
                 &dialog.password,
             )),
+            "AES-256-CBC-HMAC-SHA512" => Ok(oxi_crypto::encrypt(
+                Algorithm::AesCbcHmacSha512,
+                &text,
+                &dialog.password,
+            )),
             other => Err(format!("algoritmo non supportato: {other}")),
         }
     };
@@ -188,7 +201,11 @@ pub(crate) fn submit_crypto(state: &mut State) -> Task<Msg> {
 pub(crate) fn update(state: &mut State, edit: Edit) -> Task<Msg> {
     match edit {
         Edit::Open(decrypt) => {
-            let algorithm = usize::from(state.settings.encrypt_algorithm() == "chacha20");
+            let algorithm = match state.settings.encrypt_algorithm() {
+                "chacha20" => 1,
+                "cbc-hmac" => 2,
+                _ => 0,
+            };
             state.crypto = Some(CryptoDialog::new(decrypt, algorithm));
             state.info = None;
             state.chooser = None;
@@ -200,8 +217,8 @@ pub(crate) fn update(state: &mut State, edit: Edit) -> Task<Msg> {
             state.set_editor_keyboard(true);
         }
         Edit::Algorithm(index) => {
-            if index <= 1 {
-                state.set_encrypt_algorithm(if index == 0 { "aes-gcm" } else { "chacha20" });
+            if let Some(algorithm) = ["aes-gcm", "chacha20", "cbc-hmac"].get(index) {
+                state.set_encrypt_algorithm(algorithm);
             }
             if let Some(dialog) = &mut state.crypto {
                 dialog.algorithm = index;

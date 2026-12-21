@@ -263,8 +263,8 @@ impl EncryptPlugin {
                 "encrypt",
                 "Cifra / Decifra",
                 vec![
-                    lbl("La password viene chiesta in una finestra separata. Algoritmo per la cifratura: aes-gcm (default) o chacha20."),
-                    inp("algorithm", "Algoritmo cifratura (aes-gcm|chacha20)"),
+                    lbl("La password viene chiesta in una finestra separata. Algoritmo per la cifratura: aes-gcm (default), chacha20 o cbc-hmac (AES-256-CBC-HMAC-SHA512, più lento)."),
+                    inp("algorithm", "Algoritmo cifratura (aes-gcm|chacha20|cbc-hmac)"),
                     btn("encrypt", "Cifra selezione"),
                     btn("decrypt", "Decifra selezione"),
                 ],
@@ -292,9 +292,14 @@ impl BuiltinPlugin for EncryptPlugin {
                 let algo = match algorithm.as_str() {
                     "aes-gcm" | "aesgcm" | "aes" => oxi_crypto::Algorithm::AesGcm,
                     "chacha20" | "chacha" | "c20p" => oxi_crypto::Algorithm::ChaCha20,
+                    "cbc-hmac"
+                    | "aes-cbc-hmac"
+                    | "aes-cbc-hmac-sha512"
+                    | "cbc512"
+                    | "aes-256-cbc-hmac-sha512" => oxi_crypto::Algorithm::AesCbcHmacSha512,
                     other => {
                         return Err(PluginError::Protocol(format!(
-                            "algoritmo non supportato: {other} (aes-gcm|chacha20)"
+                            "algoritmo non supportato: {other} (aes-gcm|chacha20|cbc-hmac)"
                         )));
                     }
                 };
@@ -311,12 +316,34 @@ impl BuiltinPlugin for EncryptPlugin {
                     Some("aes-gcm" | "aesgcm" | "aes") => {
                         oxi_crypto::decrypt(oxi_crypto::Algorithm::AesGcm, text, password)
                     }
+                    Some(
+                        "cbc-hmac"
+                        | "aes-cbc-hmac"
+                        | "aes-cbc-hmac-sha512"
+                        | "cbc512"
+                        | "aes-256-cbc-hmac-sha512",
+                    ) => {
+                        oxi_crypto::decrypt(oxi_crypto::Algorithm::AesCbcHmacSha512, text, password)
+                    }
                     _ if text.contains(":AGCM") => {
                         oxi_crypto::decrypt(oxi_crypto::Algorithm::AesGcm, text, password)
+                    }
+                    _ if text.contains(":CBC512") => {
+                        oxi_crypto::decrypt(oxi_crypto::Algorithm::AesCbcHmacSha512, text, password)
+                    }
+                    _ if text.contains(":C20P") => {
+                        oxi_crypto::decrypt(oxi_crypto::Algorithm::ChaCha20, text, password)
                     }
                     _ => oxi_crypto::decrypt(oxi_crypto::Algorithm::ChaCha20, text, password)
                         .or_else(|_| {
                             oxi_crypto::decrypt(oxi_crypto::Algorithm::AesGcm, text, password)
+                        })
+                        .or_else(|_| {
+                            oxi_crypto::decrypt(
+                                oxi_crypto::Algorithm::AesCbcHmacSha512,
+                                text,
+                                password,
+                            )
                         }),
                 };
                 result.map_err(|error| PluginError::Protocol(error.to_string()))?

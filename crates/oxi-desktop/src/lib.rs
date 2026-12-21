@@ -10324,6 +10324,37 @@ mod tests {
         let _ = update(&mut state, Msg::PluginPasswordSubmit);
         let encrypted = text(&state);
         assert!(encrypted.starts_with("NPQ1:C20P:"), "{encrypted}");
+
+        // Terzo algoritmo: AES-256-CBC-HMAC-SHA512.
+        set_text(&mut state, "ciao mondo");
+        select(&mut state, 0, 10);
+        let _ = update(
+            &mut state,
+            Msg::Activate(Action::CryptoAlgorithm("cbc-hmac")),
+        );
+        assert_eq!(state.settings.encrypt_algorithm(), "cbc-hmac");
+        let _ = update(&mut state, Msg::Crypto(crypto_dialog::Edit::Open(false)));
+        assert_eq!(state.crypto.as_ref().unwrap().algorithm, 2);
+        state.crypto.as_mut().unwrap().password = "segreta".into();
+        let _ = update(&mut state, Msg::Crypto(crypto_dialog::Edit::Submit));
+        let encrypted = text(&state);
+        assert!(encrypted.starts_with("NPQ1:CBC512:"), "{encrypted}");
+        select(&mut state, 0, encrypted.len());
+        let _ = update(&mut state, Msg::Crypto(crypto_dialog::Edit::Open(true)));
+        state.crypto.as_mut().unwrap().password = "segreta".into();
+        let _ = update(&mut state, Msg::Crypto(crypto_dialog::Edit::Submit));
+        assert_eq!(text(&state), "ciao mondo");
+
+        set_text(&mut state, "ciao mondo");
+        select(&mut state, 0, 10);
+        let _ = update(
+            &mut state,
+            Msg::RunPlugin("oxipad.encrypt".into(), "encrypt".into()),
+        );
+        let _ = update(&mut state, Msg::PluginPassword("segreta".into()));
+        let _ = update(&mut state, Msg::PluginPasswordSubmit);
+        let encrypted = text(&state);
+        assert!(encrypted.starts_with("NPQ1:CBC512:"), "{encrypted}");
     }
 
     #[test]
