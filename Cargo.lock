@@ -4837,6 +4837,7 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "ctor",
+ "encoding_rs",
  "fancy-regex",
  "fontdb",
  "futures",
@@ -4860,6 +4861,7 @@ dependencies = [
  "oxi-latex",
  "oxi-latex-project",
  "oxi-lsp",
+ "oxi-lyx",
  "oxi-odf",
  "oxi-pdf",
  "oxi-plugin",
@@ -4962,6 +4964,10 @@ version = "1.0.0"
 dependencies = [
  "serde_json",
 ]
+
+[[package]]
+name = "oxi-lyx"
+version = "1.0.0"
 
 [[package]]
 name = "oxi-odf"

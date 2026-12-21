@@ -14,9 +14,11 @@
 //! salvataggio atomico in streaming ([`crate::hex_edit::ByteDoc`]). I byte
 //! modificati sono evidenziati.
 
+use std::io::{Read as _, Seek as _};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use encoding_rs::{Encoding, GBK, SHIFT_JIS, UTF_8, UTF_16BE, UTF_16LE, WINDOWS_1252};
 use iced::widget::{column, row};
 
 use super::*;
@@ -141,6 +143,76 @@ impl HexView {
         }
         self.refresh_window();
     }
+
+    /// Fino a `max` byte a partire dal cursore, per l'anteprima delle
+    /// decodifiche (dal documento modificabile o dalla sorgente).
+    pub fn preview_bytes(&self, max: usize) -> Vec<u8> {
+        if self.size == 0 {
+            return Vec::new();
+        }
+        let at = self.cursor.min(self.size.saturating_sub(1));
+        let len = (max as u64).min(self.size.saturating_sub(at)) as usize;
+        if len == 0 {
+            return Vec::new();
+        }
+        if let Some(doc) = &self.doc {
+            return doc.read(at, len);
+        }
+        match &self.source {
+            Some(Source::Bytes(bytes)) => {
+                let start = at as usize;
+                bytes
+                    .get(start..(start + len).min(bytes.len()))
+                    .map_or_else(Vec::new, <[u8]>::to_vec)
+            }
+            Some(Source::File(path)) => {
+                let Ok(mut file) = std::fs::File::open(path) else {
+                    return Vec::new();
+                };
+                if file.seek(std::io::SeekFrom::Start(at)).is_err() {
+                    return Vec::new();
+                }
+                let mut buf = vec![0u8; len];
+                let read = file.read(&mut buf).unwrap_or(0);
+                buf.truncate(read);
+                buf
+            }
+            None => Vec::new(),
+        }
+    }
+}
+
+/// Decodifiche dello stesso frammento in più encoding: `(nome, testo)`.
+/// I caratteri di controllo diventano `·` per restare leggibili.
+pub fn encoding_preview(bytes: &[u8]) -> Vec<(&'static str, String)> {
+    const DECODERS: [(&str, &Encoding); 6] = [
+        ("UTF-8", UTF_8),
+        ("UTF-16 LE", UTF_16LE),
+        ("UTF-16 BE", UTF_16BE),
+        ("Windows-1252", WINDOWS_1252),
+        ("Shift-JIS", SHIFT_JIS),
+        ("GBK", GBK),
+    ];
+    DECODERS
+        .iter()
+        .map(|(label, encoding)| {
+            let (decoded, _) = encoding.decode_without_bom_handling(bytes);
+            let text: String = decoded
+                .chars()
+                .map(|ch| {
+                    if ch == '\n' || ch == '\t' {
+                        ch
+                    } else if ch.is_control() {
+                        '·'
+                    } else {
+                        ch
+                    }
+                })
+                .take(120)
+                .collect();
+            (*label, text)
+        })
+        .collect()
 }
 
 /// Sequenza da cercare: byte esadecimali («4D 5A», «0x4d5a») oppure testo
@@ -772,12 +844,49 @@ pub fn view(state: &State) -> Element<'_, Msg> {
         }
         controls = controls.push(actions);
     }
+    let bytes = hex.preview_bytes(64);
+    let preview: Element<'_, Msg> = if bytes.is_empty() {
+        Space::new().height(Length::Fixed(0.0)).into()
+    } else {
+        let rows = encoding_preview(&bytes)
+            .into_iter()
+            .map(|(label, decoded)| {
+                row![
+                    text(format!("{label:>12}"))
+                        .size(10)
+                        .font(Font::MONOSPACE)
+                        .color(c.text_dim)
+                        .width(Length::Fixed(100.0)),
+                    text(decoded)
+                        .size(10)
+                        .font(Font::MONOSPACE)
+                        .color(c.text)
+                        .width(Length::Fill),
+                ]
+                .spacing(6)
+                .into()
+            });
+        container(column(rows).spacing(1))
+            .padding(Padding::from([4.0, 6.0]))
+            .width(Length::Fill)
+            .style(move |_| container::Style {
+                background: Some(Background::Color(c.bar)),
+                border: Border {
+                    color: c.border,
+                    width: 1.0,
+                    radius: 3.0.into(),
+                },
+                ..Default::default()
+            })
+            .into()
+    };
     column![
         top,
         search,
         offset,
         controls,
         body,
+        preview,
         text(hex.info.clone()).size(11).color(c.text_dim),
     ]
     .spacing(4)
@@ -800,6 +909,25 @@ mod tests {
         assert_eq!(parse_offset("0x10"), Some(16));
         assert_eq!(parse_offset("1.024"), Some(1024));
         assert_eq!(group_thousands(1_234_567), "1.234.567");
+    }
+
+    #[test]
+    fn encoding_preview_decodes_the_same_bytes_in_multiple_encodings() {
+        let utf8 = encoding_preview(b"caf\xc3\xa9");
+        assert_eq!(utf8[0].0, "UTF-8");
+        assert_eq!(utf8[0].1, "café");
+        let utf16: Vec<u8> = "ciao"
+            .encode_utf16()
+            .flat_map(|unit| unit.to_le_bytes())
+            .collect();
+        let decoded = encoding_preview(&utf16);
+        assert_eq!(decoded[1].0, "UTF-16 LE");
+        assert_eq!(decoded[1].1, "ciao");
+        let latin = encoding_preview(&[0x80, 0x41]);
+        assert_eq!(latin[3].0, "Windows-1252");
+        assert!(latin[3].1.contains('€'));
+        let control = encoding_preview(&[0x00]);
+        assert!(!control[0].1.is_empty());
     }
 
     #[test]

@@ -417,7 +417,9 @@ fn find_all_documents(state: &mut State) {
         let Some(editor) = state.documents.get(&tab) else {
             continue;
         };
-        match search_text(editor.text(), &pattern, !state.find.all_case, MAX_ROWS) {
+        let all_case = state.find.all_case
+            || (state.find_smart_case && state.find.all_query.chars().any(char::is_uppercase));
+        match search_text(editor.text(), &pattern, !all_case, MAX_ROWS) {
             Ok(outcome) => {
                 total += outcome.count;
                 hits.extend(outcome.hits.into_iter().map(|hit| AllHit {
@@ -446,8 +448,10 @@ fn replace_all_documents(state: &mut State) {
     }
     let pattern = build_search_pattern(&state.find.all_query, state.find.all_regex, false);
     let replacement = template(&state.find.all_replace, state.find.all_regex);
+    let all_case = state.find.all_case
+        || (state.find_smart_case && state.find.all_query.chars().any(char::is_uppercase));
     let flags = RegexFlags {
-        case_insensitive: !state.find.all_case,
+        case_insensitive: !all_case,
         multiline: true,
         dot_all: false,
         verbose: false,
@@ -763,6 +767,13 @@ fn options(state: &State, c: Chrome) -> iced::widget::Row<'_, Msg> {
             state.find_case_sensitive,
             Msg::FindToggleCase,
             "Distingue maiuscole e minuscole: con l'opzione attiva «Uno» non corrisponde a «uno» e «UNO» resta fuori dai risultati; le occorrenze si ricalcolano subito.",
+        ),
+        check_tip(
+            c,
+            "Smart case",
+            state.find_smart_case,
+            Msg::FindToggleSmartCase,
+            "Attiva maiuscole/minuscole solo quando la ricerca contiene almeno una maiuscola: «uno» trova anche «Uno», «Uno» trova solo «Uno».",
         ),
         check_tip(
             c,

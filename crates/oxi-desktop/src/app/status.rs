@@ -129,18 +129,28 @@ pub(crate) fn status_view(state: &State) -> Element<'_, Msg> {
         let short_sha: String = info.sha.chars().take(7).collect();
         let date = chrono::DateTime::from_timestamp(info.time, 0)
             .map_or_else(String::new, |dt| dt.format("%Y-%m-%d").to_string());
-        bar = bar.push(status_tooltip(
-            state,
-            text(format!("{} {short_sha} {date}", info.author))
-                .size(12)
-                .color(c.text_dim)
-                .into(),
-            format!(
-                "Ultima modifica della riga del cursore secondo git blame: commit \
-                 {short_sha} di {} del {date}.",
-                info.author
-            ),
-        ));
+        let commit_url = state
+            .active()
+            .and_then(|tab| state.git_cache.get(&tab))
+            .and_then(|cache| cache.snapshot.remote.as_deref())
+            .and_then(|remote| gitview::commit_url(remote, &info.sha));
+        let mut tip = format!(
+            "Ultima modifica della riga del cursore secondo git blame: commit \
+             {short_sha} di {} del {date}.",
+            info.author
+        );
+        if commit_url.is_some() {
+            tip.push_str("\nClic per aprire il commit nel browser.");
+        }
+        let label: Element<'_, Msg> = text(format!("{} {short_sha} {date}", info.author))
+            .size(12)
+            .color(c.text_dim)
+            .into();
+        let label: Element<'_, Msg> = match commit_url {
+            Some(url) => mouse_area(label).on_press(Msg::OpenExternalUrl(url)).into(),
+            None => label,
+        };
+        bar = bar.push(status_tooltip(state, label, tip));
     }
     // Punto 12 / oxi-note 4.5: un file enorme aperto a pezzi spegne
     // alcune funzioni; la barra lo dice invece di lasciarle inerti.

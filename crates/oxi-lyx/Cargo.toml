@@ -1,0 +1,11 @@
+[package]
+name = "oxi-lyx"
+version = "1.0.0"
+description = "LyX document reader and LaTeX exporter for OxiPad."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish = false
+
+[dependencies]

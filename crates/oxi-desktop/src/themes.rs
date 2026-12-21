@@ -290,6 +290,115 @@ pub fn export_theme_json(name: &str) -> Option<String> {
     serde_json::to_string_pretty(&def.raw).ok()
 }
 
+/// Genera un tema coordinato a partire da due soli colori (#rrggbb):
+/// sfondo e testo. Token e colori UI derivano da miscele e tinte armoniche.
+pub fn theme_from_two_colors(name: &str, fg: &str, bg: &str) -> Result<String, String> {
+    let (fr, fg_g, fb) =
+        parse_hex_color(fg).ok_or_else(|| format!("colore testo non valido: {fg}"))?;
+    let (br, bg_g, bb) =
+        parse_hex_color(bg).ok_or_else(|| format!("colore sfondo non valido: {bg}"))?;
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("nome tema vuoto".into());
+    }
+    let hex = |r: u8, g: u8, b: u8| format!("#{r:02x}{g:02x}{b:02x}");
+    let hex_rgb = |rgb: (u8, u8, u8)| hex(rgb.0, rgb.1, rgb.2);
+    let mix = |a: (u8, u8, u8), b: (u8, u8, u8), t: f32| -> (u8, u8, u8) {
+        let blend = |x: u8, y: u8| (f32::from(x) * (1.0 - t) + f32::from(y) * t).round() as u8;
+        (blend(a.0, b.0), blend(a.1, b.1), blend(a.2, b.2))
+    };
+    let bg_rgb = (br, bg_g, bb);
+    let fg_rgb = (fr, fg_g, fb);
+    let luminance =
+        (0.2126 * f32::from(br) + 0.7152 * f32::from(bg_g) + 0.0722 * f32::from(bb)) / 255.0;
+    let dark = luminance < 0.5;
+    let hue_color = |h: f32, s: f32| -> (u8, u8, u8) {
+        let l: f32 = if dark { 0.72 } else { 0.34 };
+        // HSL → RGB
+        let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
+        let h6 = h / 60.0;
+        let x = c * (1.0 - (h6 % 2.0 - 1.0).abs());
+        let (r1, g1, b1) = match h6 as u32 {
+            0 => (c, x, 0.0),
+            1 => (x, c, 0.0),
+            2 => (0.0, c, x),
+            3 => (0.0, x, c),
+            4 => (x, 0.0, c),
+            _ => (c, 0.0, x),
+        };
+        let m = l - c / 2.0;
+        (
+            ((r1 + m).clamp(0.0, 1.0) * 255.0).round() as u8,
+            ((g1 + m).clamp(0.0, 1.0) * 255.0).round() as u8,
+            ((b1 + m).clamp(0.0, 1.0) * 255.0).round() as u8,
+        )
+    };
+    let comment = mix(fg_rgb, bg_rgb, 0.45);
+    let muted = mix(fg_rgb, bg_rgb, 0.25);
+    let mut tokens = serde_json::Map::new();
+    let mut insert = |key: &str, color: (u8, u8, u8)| {
+        tokens.insert(
+            key.to_string(),
+            serde_json::json!({"fg": hex(color.0, color.1, color.2)}),
+        );
+    };
+    insert("default", fg_rgb);
+    insert("comment", comment);
+    insert("comment_block", comment);
+    insert("comment_line", comment);
+    insert("keyword", hue_color(212.0, 0.62));
+    insert("keyword_type", hue_color(190.0, 0.55));
+    insert("function", hue_color(275.0, 0.55));
+    insert("class", hue_color(45.0, 0.68));
+    insert("string", hue_color(125.0, 0.50));
+    insert("number", hue_color(28.0, 0.72));
+    insert("operator", mix(fg_rgb, bg_rgb, 0.12));
+    insert("constant", hue_color(335.0, 0.55));
+    insert("error", hue_color(0.0, 0.75));
+    insert("heading", hue_color(212.0, 0.66));
+    insert("link", hue_color(195.0, 0.62));
+    insert("command", hue_color(280.0, 0.52));
+    insert("environment", hue_color(165.0, 0.48));
+    insert("math", hue_color(150.0, 0.45));
+    insert("special", hue_color(48.0, 0.65));
+    insert("verbatim", mix(fg_rgb, bg_rgb, 0.10));
+    insert("option", hue_color(20.0, 0.60));
+    insert("refarg", hue_color(180.0, 0.50));
+    insert("builtin", hue_color(240.0, 0.55));
+    insert("decorator", hue_color(300.0, 0.50));
+    insert("namespace", hue_color(220.0, 0.42));
+    insert("preprocessor", hue_color(340.0, 0.60));
+    insert("escape", hue_color(55.0, 0.60));
+    insert("bold", fg_rgb);
+    insert("italic", fg_rgb);
+    insert("code", hue_color(125.0, 0.45));
+    insert("list", hue_color(200.0, 0.52));
+    insert("quote", comment);
+    let mut ui = serde_json::Map::new();
+    for (key, value) in [
+        ("editor_bg", hex(br, bg_g, bb)),
+        ("editor_fg", hex(fr, fg_g, fb)),
+        ("margin_bg", hex_rgb(mix(bg_rgb, fg_rgb, 0.06))),
+        ("margin_fg", hex_rgb(muted)),
+        ("caret_line_bg", hex_rgb(mix(bg_rgb, fg_rgb, 0.07))),
+        ("selection_bg", hex_rgb(mix(bg_rgb, fg_rgb, 0.28))),
+    ] {
+        ui.insert(key.to_string(), serde_json::json!(value));
+    }
+    let raw = serde_json::json!({
+        "meta": {"name": name, "dark": dark, "generated": "two-colors"},
+        "ui": ui,
+        "tokens": tokens,
+    });
+    serde_json::to_string_pretty(&raw).map_err(|e| e.to_string())
+}
+
+/// Genera e salva/attiva un tema da due colori.
+pub fn create_theme_from_colors(name: &str, fg: &str, bg: &str) -> Result<String, String> {
+    let json = theme_from_two_colors(name, fg, bg)?;
+    import_theme_json(&json)
+}
+
 /// Importa un tema da JSON: lo registra (o sostituisce l'omonimo) e
 /// lo persiste in `themes_custom.json`. Restituisce il nome.
 pub fn import_theme_json(text: &str) -> Result<String, String> {
@@ -756,11 +865,26 @@ mod tests {
 
 #[cfg(test)]
 mod panic_regression_themes {
-    use super::parse_hex_color;
+    use super::{parse_def, parse_hex_color, theme_from_two_colors};
 
     #[test]
     fn non_ascii_hex_color_is_rejected_without_panicking() {
         assert_eq!(parse_hex_color("#aééa"), None);
         assert_eq!(parse_hex_color("#abc"), Some((0xaa, 0xbb, 0xcc)));
+    }
+
+    #[test]
+    fn theme_from_two_colors_produces_a_valid_palette() {
+        let json = theme_from_two_colors("Seeded", "#e8e8e8", "#141414").unwrap();
+        let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(value["meta"]["dark"], serde_json::json!(true));
+        let def = parse_def("Seeded", &value).unwrap();
+        assert_eq!(def.ui.get("editor_bg").map(String::as_str), Some("#141414"));
+        assert_eq!(def.ui.get("editor_fg").map(String::as_str), Some("#e8e8e8"));
+        assert!(def.tokens.contains_key("keyword"));
+        let light = theme_from_two_colors("LightSeed", "#202020", "#f5f5f5").unwrap();
+        assert!(light.contains("\"dark\": false"));
+        assert!(theme_from_two_colors("Bad", "#zzz", "#000000").is_err());
+        assert!(theme_from_two_colors("", "#ffffff", "#000000").is_err());
     }
 }

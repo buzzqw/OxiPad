@@ -452,6 +452,7 @@ The same panel in floating mode, dragged over the editor (enable it with the **F
 | Option | Effect |
 |---|---|
 | Case sensitive | Distinguishes `Foo` from `foo` |
+| Smart case | Turns case sensitivity on only when the query contains at least one uppercase letter (`uno` also finds `Uno`, `Uno` finds only `Uno`) |
 | Whole word | Finds only `hello` and not `helloworld` |
 | Regular expression | Enables regex syntax (Rust `regex` engine, with a Python-compatibility layer — see [section 18](#18-regular-expressions-complete-reference)) |
 | Wrap search | Restarts from beginning/end at document end |
@@ -624,7 +625,7 @@ When enabled (**View → Minimap: hover preview**, or in **Preferences → Edito
 **View → Typewriter scrolling**: when active, the cursor line is always kept vertically centered on screen. Useful for long writing sessions.
 
 ### Git Blame Inline
-**View → Git Blame inline** (`editor/git_blame_inline`): shows, below the line where the cursor is positioned, the author, relative age ("3 days ago"), and commit message of the last git commit that touched that line. Only works on files inside a git repository. The companion **View → Git Changes in Margin (gutter)** (`editor/git_gutter`, on by default) marks added/modified/deleted lines in the margin.
+**View → Git Blame inline** (`editor/git_blame_inline`): shows, below the line where the cursor is positioned, the author, relative age ("3 days ago"), and commit message of the last git commit that touched that line. The status bar also shows the blame badge for the cursor line; its tooltip includes the commit hash and, when the repository has an `origin` remote (GitHub, GitLab, Gitea, Forgejo/Codeberg), clicking opens the commit page in the browser. Only works on files inside a git repository. The companion **View → Git Changes in Margin (gutter)** (`editor/git_gutter`, on by default) marks added/modified/deleted lines in the margin.
 
 ### Remaining View items
 
@@ -686,7 +687,7 @@ Opens the Preview panel alongside the editor. Supports:
 - **HTML**: direct preview in the integrated web widget
 - **LaTeX**: navigable structure tree (sections, labels, figures, tables)
 - **reStructuredText**: rendered when a converter (e.g. docutils/pandoc) is available; otherwise the Rust fallback is used
-- **PDF**: self-contained Rust viewer (`preview/renderer`: internal `hayro` by default, or Poppler `pdftoppm` when that toggle is on), continuous scrolling (`preview/continuous`), page navigation, zoom, margin crop (`preview/crop_*`, including auto-crop to content), link clicks (external and internal destinations; `/PageLabels` is still missing), text selection/search, and SyncTeX. Cursor ↔ preview sync is `preview/sync_cursor`; PDF-click → source is the reverse SyncTeX (`preview/sync_reverse`); an external viewer command (`zathura {PDF}`, empty = system default) can be set in Preferences → Preview.
+- **PDF**: self-contained Rust viewer (`preview/renderer`: internal `hayro` by default, or Poppler `pdftoppm` when that toggle is on), continuous scrolling (`preview/continuous`), page navigation, zoom, margin crop (`preview/crop_*`, including auto-crop to content), link clicks (external and internal destinations; `/PageLabels` is still missing), text selection/search, and SyncTeX. Cursor ↔ preview sync is `preview/sync_cursor`; when text is selected, forward SyncTeX (menu **SyncTeX: Show in PDF**) starts from the selection start instead of the caret; PDF-click → source is the reverse SyncTeX (`preview/sync_reverse`); an external viewer command (`zathura {PDF}`, empty = system default) can be set in Preferences → Preview.
 
 The preview updates automatically with a configurable delay (default 500ms). It does not update when the panel is hidden (saves CPU). For Markdown, the type is also recalculated when an untitled document is saved with a `.md` extension.
 
@@ -1070,7 +1071,7 @@ The Git panel (`Plugins → Git Panel`) updates automatically on tab change and 
 
 **Log**: last 60 commits with hash, date, author, message. Filterable by branch. Right-click for: show full diff, copy SHA, checkout, cherry-pick.
 
-**Diff**: color-coded diff (green=added, red=removed, blue=hunk header) of the current file or the entire repo, with staged option.
+**Diff**: color-coded diff (green=added, red=removed, blue=hunk header) of the current file or the entire repo, with staged option. **☐ Affiancato / ☑ Affiancato** switches to a two-column side-by-side view (left: before, right: after); with a file selected, **Apri confronto** opens the editable side-by-side comparison (Compare & Merge) between `HEAD` and the working file.
 
 **Branch** (IntelliJ-style): a search box filters the list, which is split into **Local** and **Remote** sections. Each row shows the branch name, the tracked upstream, ahead/behind counters (`↑2 ↓1`), a `✕ remote missing` marker when the upstream has been deleted, and the last commit with its age. Double-click checks the branch out (a remote branch creates a local tracking branch). The `⋯` button appears on the hovered row (and on the current branch) or right-click opens the actions: *Checkout*, *New branch from here…*, *Merge into current branch*, *Rebase current branch onto this one*, *Rename…*, *Delete* and *Delete (force)* (local branches only; the current branch cannot be deleted). Deleting a branch asks for confirmation (a stronger warning for *Delete (force)*). **New branch** and **Fetch** are above the list. Checkout and new branches refuse to run on a dirty working tree.
 
@@ -1080,7 +1081,7 @@ The Git panel (`Plugins → Git Panel`) updates automatically on tab change and 
 
 **Ask AI.** When a Git operation fails, or a merge/rebase is pending, the banner shows **✨ Ask AI**. It opens the AI Assistant with the message already written — the error, the repository overview (branch and upstream, remotes, last commits, local commits not yet published), the last Git log lines, the repository status, the conflict blocks (up to 4 files and about 5000 characters) and the files involved — those named in the error, the file selected in the panel and the one open in the editor (diff plus content, truncated) — asking for the cause, the exact git commands to fix it and, for conflicts, the merged version of each block. Nothing is sent until you press **Send**. The **Log** pane at the bottom of the panel is selectable: select text with the mouse and copy it with Ctrl+C. The **📋 Copia** button next to *▾ Log* copies the whole log.
 
-**AI and Git commands.** In a chat started with **✨ Ask AI**, the assistant can propose git commands in ```git blocks. Read-only commands (`status`, `log`, `show`, `diff`, `ls-files`, `branch -a`, `config --get`…) run immediately in the repository and their output is sent back to the AI (up to 5 automatic rounds per message). Commands that change the repository (`add`, `commit`, `checkout`, `merge`, `rebase`, `reset`, `push`, `stash`…) are listed above the message box with **▶ Run** / **✕**: nothing runs until you press Run; risky ones (force, `--hard`, `clean`, `restore`, `rm`, `rebase`, `push`…) are marked ⚠. After running, the command appears in the Git log, the panel refreshes and the output is written in the message box for you to send. Commands are run directly (no shell); global options (`-c`, `-C`, `--git-dir`), pipes, interactive modes and unknown subcommands are refused.
+**AI and Git commands.** In a chat started with **✨ Ask AI**, the assistant can propose git commands in ```git blocks. Read-only commands (`status`, `log`, `show`, `diff`, `ls-files`, `branch -a`, `config --get`…) run immediately in the repository and their output is sent back to the AI (up to 5 automatic rounds per message). Commands that change the repository (`add`, `commit`, `checkout`, `merge`, `rebase`, `reset`, `push`, `stash`…) are listed above the message box with **▶ Esegui** / **✕**: nothing runs until you press Run; non-destructive commands also offer **Sempre** (approve that subcommand for the rest of the session), and each pending command shows a short status/diff preview; risky ones (force, `--hard`, `clean`, `restore`, `rm`, `rebase`, `push`…) are marked ⚠ and can never be approved with Sempre. After running, the command appears in the Git log, the panel refreshes and the output is written in the message box for you to send. Commands are run directly (no shell); global options (`-c`, `-C`, `--git-dir`), pipes, interactive modes and unknown subcommands are refused.
 
 **Config**: current name and email, complete `git config --local`, button for the credentials dialog.
 
@@ -1277,7 +1278,7 @@ Open with `Ctrl+Alt+P` or **Tools → Preferences…**. The dialog has nine tabs
 Font size (`editor/font_size`, ±), font family (`editor/font_family`, “Automatic” + installed monospace families), tab width (`editor/tab_width`), side-panel width, toggles: Line numbers, Word wrap, Minimap, Use tabs instead of spaces (`editor/use_tabs`), Auto-indent, **Vim mode** (`editor/vim_mode_enabled`, applies to open documents at once), guide column (`editor/edge_column`, 0 = off), typewriter dead-zone rows (`editor/typewriter_deadzone`); under “Editor tiling”: Split editor by dragging files onto edges (`view/tiling_enabled`) and edge-zone size (`view/tiling_edge_percent`, default 25 %). Applied immediately.
 
 ### Appearance tab
-Active theme name with **Choose theme…**, **Import…**, **Export…** (JSON) and **Edit theme…** (live preview) buttons (`theme/active`, custom themes in `themes_custom.json`); Follow system theme (`theme/follow_system`); Toolbar visible (`view/toolbar`); Full file path in title bar (`view/window_title_full_path`, on by default: the window title bar shows the full path of the active file instead of just its name); under “Accessibility”: interface zoom 80–200 % (`view/ui_scale`, live), Minimum WCAG AA contrast (`theme/min_contrast`, raises editor palette and tokens of any theme to ≥ 4.5:1), Status bar (`view/statusbar`).
+Active theme name with **Choose theme…**, **Import…**, **Export…** (JSON) and **Edit theme…** (live preview) buttons (`theme/active`, custom themes in `themes_custom.json`); inside the theme editor, **Genera da 2 colori (sfondo + testo)** creates a complete coordinated theme from just two colors and saves/activates it as a custom theme; Follow system theme (`theme/follow_system`); Toolbar visible (`view/toolbar`); Full file path in title bar (`view/window_title_full_path`, on by default: the window title bar shows the full path of the active file instead of just its name); under “Accessibility”: interface zoom 80–200 % (`view/ui_scale`, live), Minimum WCAG AA contrast (`theme/min_contrast`, raises editor palette and tokens of any theme to ≥ 4.5:1), Status bar (`view/statusbar`).
 
 ### File tab
 Default encoding (UTF-8, UTF-8-BOM, Latin-1, CP1252, GB2312, UTF-16), default line ending (LF/CRLF/CR); toggles: Backup on save (`.bak`), Trim trailing spaces on save, Add newline at end of file, Autosave on focus loss, Reload files changed on disk (`file/autoreload_on_change`), Load session documents only on activation (`file/defer_session_tabs`), defer threshold MB (0 = never), maximum recent files (`file/recent_max`), Crash recovery every 30 s (`file/crash_recovery`), Periodic autobackup, Autosave into the backup folder (`file/autosave_to_backup`), autobackup interval minutes and folder (empty = next to the file); under “Session”: Restore session, Restore unsaved buffers.
@@ -1372,7 +1373,7 @@ checker and build infrastructure:
   used when texlab is not available; existing LSP navigation remains available.
 - **Project Dashboard**: shows resolved root, source count, output/PDF paths,
   selected profile, project health, auxiliary tools and toolchain availability.
-- **Global References**: scans definitions, references, citations, duplicate or
+- **Global References**: scans definitions, references, citations, duplicate or unique labels, **bibliography keys from the project `.bib` files** (`\bibliography`, `\addbibresource`, `\addglobalbib`), and
   unused labels, missing includes and missing assets in the resolved project.
   Double-clicking an item navigates to its source location.
 - **Toolchain**: displays paths and versions for LaTeX engines, latexmk,
@@ -1793,6 +1794,8 @@ The last provider and model you chose are remembered and restored when OxiPad re
 | Send message | `Ctrl+Enter` or **Send** button; while streaming the button becomes **⏹ Stop** |
 | Attachments | **📎** button in the composer attaches text files or images (image support depends on the provider); queued images can be removed above the message box |
 | Slash commands | `/explain /fix /refactor /doc /test /review /optimize /file` in the message box |
+| Local manual assistant | `/help <argomento>` (or `/oxipad <argomento>`) searches the built-in OxiPad manual and answers locally without calling the AI provider |
+| Message queue | While a response is streaming, new messages are queued (**Svuota coda** clears them) and sent automatically when the current generation ends |
 | Response | Status line shows elapsed time, token usage, cost and speed; copy, regenerate, apply or diff the latest answer from the buttons under it |
 
 ### Editor Interaction
@@ -2006,17 +2009,19 @@ The "Save as" dialog automatically updates the suggested extension when you chan
 
 ## 23. Rich Text Editor
 
-The built-in **Rich Text** plugin (`oxipad.richtext`) exposes five conversions on the selection (or the whole document): **Markdown → HTML**, **Markdown → plain text**, **HTML → text**, **plain text → HTML** and **RTF → text**, from the Plugins menu or its panel. There is no Jodit/WebEngine WYSIWYG editor in the Rust build: documents are edited as text, and rich formats go through **File → Generate PDF / Export as…** (DOCX/ODT exports are produced by the built-in exporters and embed local PNG/JPEG/GIF/BMP/WebP images resolved against the source folder; remote or unreadable images keep their alt-text placeholder). Opening a `.docx`/`.odt` for editing as rich text is **not** supported — convert to Markdown/HTML first. (The old Python build's Jodit-based editor was dropped in the Rust rewrite.)
+### LyX documents (`.lyx`)
+
+LyX files open as editable text documents (with XML-style highlighting for the LyX markup) and keep their original LyX format when saved. **File → Export as… → LaTeX (.tex)** converts the active `.lyx` document with the built-in native converter (document class, preamble, sections, lists, quotes, verbatim, emphasis/bold/typewriter, formulas, labels/refs/citations, includes, graphics, footnotes, URLs and raw ERT) without requiring pandoc. There is no Jodit/WebEngine WYSIWYG editor in the Rust build: documents are edited as text, and rich formats go through **File → Generate PDF / Export as…** (DOCX/ODT exports are produced by the built-in exporters and embed local PNG/JPEG/GIF/BMP/WebP images resolved against the source folder; remote or unreadable images keep their alt-text placeholder). Opening a `.docx`/`.odt` for editing as rich text is **not** supported — convert to Markdown/HTML first. (The old Python build's Jodit-based editor was dropped in the Rust rewrite.)
 
 ---
 
 ## 24. Advanced search
 
-The **Advanced search** plugin (`Ctrl+Alt+F`, or **Plugins → Advanced search**) opens a dedicated dock panel with one search bar for the document, the current selection or a folder. The panel does not open automatically during a normal search: it must be activated explicitly.
+The **Advanced search** plugin (`Ctrl+Alt+F`, or **Plugins → Advanced search**) opens a dedicated dock panel with one search bar for the document, the current selection or a folder. The Build panel **Log** tab also has a **Filtra log** field to show only output lines containing the typed text. The panel does not open automatically during a normal search: it must be activated explicitly.
 
 ### Search Bar and Scope
 
-A single query bar replaces the old separate document/file forms. Choose the **scope** next to the mode: **Document**, **Selection** or **Folder**. In **Folder** scope the path, glob, **Recursive**, **Hidden** and **Exclude** fields appear, and the search button becomes **Search in files**. The `?` button shows a short syntax reminder for the current mode; the summary row under the options lists the active criteria.
+A single query bar replaces the old separate document/file forms. Choose the **scope** next to the mode: **Document**, **Selection** or **Folder**. In **Folder** scope the path, glob, **Recursive**, **Hidden** and **Exclude** fields appear, and the search button becomes **Search in files**. Files currently open in editor tabs are visited first so results from the working set appear sooner. The `?` button shows a short syntax reminder for the current mode; the summary row under the options lists the active criteria.
 
 A search on a file is never launched automatically by typing: the automatic search and automatic refresh apply only to the document/selection scope.
 
@@ -3125,7 +3130,7 @@ Highlights:
 TOML files in `<config>/languages/` (`name`, `extensions`, line/block comment, keywords, types, builtins, string delimiters, operators, case option) become rule tables for the same engine as the shipped lexers; they win over a shipped language with the same extension and appear in **Document → Set File Type**. **Define User Language…** writes a commented template and opens it; saving any file in that folder reloads the languages and recolours open documents; invalid files are reported by name and reason. This is **not** a full Notepad++ UDL (no folding keywords, no nested delimiters).
 
 ### Hex editor
-The Hex Viewer dock (Plugins → Hex Viewer, `Ctrl+Alt+H`; left tab 8) edits files on disk: click a byte to place the cursor, overwrite/insert/delete, Replace All on byte sequences, undo/redo, changed bytes in red. A byte piece table keeps the original on disk — only visible rows are read, at any file size. Saving streams to a temp file in the same folder, syncs, keeps permissions and renames over the original; a text tab of the same file is reloaded, and saving is refused while that tab has unsaved edits. Unsaved documents stay read-only in the dock.
+The Hex Viewer dock (Plugins → Hex Viewer, `Ctrl+Alt+H`; left tab 8) edits files on disk: click a byte to place the cursor, overwrite/insert/delete, Replace All on byte sequences, undo/redo, changed bytes in red. Under the hex rows an **encoding preview** decodes the bytes at the cursor in UTF-8, UTF-16 LE/BE, Windows-1252, Shift-JIS and GBK. A byte piece table keeps the original on disk — only visible rows are read, at any file size. Saving streams to a temp file in the same folder, syncs, keeps permissions and renames over the original; a text tab of the same file is reloaded, and saving is refused while that tab has unsaved edits. Unsaved documents stay read-only in the dock.
 
 ### Crash recovery
 See [section 14](#14-sessions-and-restore): 30-second atomic snapshots to `<data>/recovery.json`, restore/discard dialog on the next start.

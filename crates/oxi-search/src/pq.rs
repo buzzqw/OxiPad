@@ -480,6 +480,8 @@ pub struct Scope {
     pub recursive: bool,
     pub hidden: bool,
     pub exclude: String,
+    /// File aperti da visitare per primi (tempo al primo risultato).
+    pub priority: Vec<PathBuf>,
 }
 
 /// Cartelle sempre saltate nella ricerca nei file: le stesse di Find in
@@ -574,9 +576,17 @@ pub fn search_files(
                 }),
         )
     };
-    let files: Vec<PathBuf> = candidates
+    let mut files: Vec<PathBuf> = candidates
         .filter(|path| path.is_file() && (hidden || !hidden_below(path, base)))
         .collect();
+    if !scope.priority.is_empty() {
+        files.sort_by_key(|path| {
+            !scope
+                .priority
+                .iter()
+                .any(|prio| prio == path || prio.canonicalize().ok().is_some_and(|p| p == *path))
+        });
+    }
     outcome.files = files.len();
     if files.is_empty() {
         outcome.cancelled = cancel.load(Ordering::Relaxed);
@@ -1034,6 +1044,7 @@ mod tests {
             recursive,
             hidden,
             exclude: exclude.to_string(),
+            priority: Vec::new(),
         };
         let out = search_files(dir, &scope, matcher, limit, cancel, |e| {
             if let FilesEvent::Batch(b) = e {

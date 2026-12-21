@@ -25,6 +25,8 @@ pub struct GitSnapshot {
     pub marks: GitMarks,
     pub blame: BTreeMap<u64, String>,
     pub blame_info: BTreeMap<u64, BlameInfo>,
+    /// URL del remoto `origin`, se il file è in un repository.
+    pub remote: Option<String>,
 }
 
 /// `git diff --unified=0` → righe aggiunte/modificate/cancellate (0-based).
@@ -367,6 +369,7 @@ pub fn inspect(path: &Path, with_blame: bool) -> GitSnapshot {
         marks: diff.as_deref().map_or_else(GitMarks::default, parse_diff),
         blame: BTreeMap::new(),
         blame_info: BTreeMap::new(),
+        remote: repo_root(directory).and_then(|root| origin_url(&root)),
     };
     if with_blame
         && let Some(output) = run_git(directory, &["blame", "--line-porcelain", "--"], path)
@@ -965,6 +968,8 @@ pub struct AiCommand {
     pub write: bool,
     /// Vero se può perdere lavoro (force, reset, clean…).
     pub danger: bool,
+    /// Anteprima breve dello stato/diff prima di eseguire (per la conferma).
+    pub preview: String,
 }
 
 impl AiCommand {
@@ -1148,7 +1153,31 @@ pub fn classify_ai_command(line: &str) -> Result<AiCommand, String> {
         args,
         write,
         danger: write && danger,
+        preview: String::new(),
     })
+}
+
+/// Riepilogo breve (max 8 righe) di ciò che il comando modificherà.
+pub fn command_preview(root: &Path, command: &AiCommand) -> String {
+    let sub = command.args.first().map(String::as_str).unwrap_or("");
+    let args: &[&str] = match sub {
+        "commit" => &["diff", "--cached", "--stat"],
+        "add" | "rm" | "restore" | "reset" | "checkout" | "clean" => &["status", "--short"],
+        "push" | "pull" | "fetch" => &["status", "--short", "--branch"],
+        _ => &["status", "--short"],
+    };
+    match git_ok(root, args) {
+        Ok(text) => text
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .take(8)
+            .collect::<Vec<_>>()
+            .join(
+                "
+",
+            ),
+        Err(_) => String::new(),
+    }
 }
 
 /// Esegue un comando già validato; restituisce stdout+stderr (troncato).
@@ -1285,7 +1314,115 @@ pub fn web_url(remote: &str, branch: &str, file: &str) -> Option<String> {
         return None;
     };
     let base = base.strip_suffix(".git").unwrap_or(&base);
-    Some(format!("{base}/blob/{branch}/{file}"))
+    let host = base
+        .strip_prefix("https://")
+        .or_else(|| base.strip_prefix("http://"))
+        .unwrap_or("")
+        .split('/')
+        .next()
+        .unwrap_or("");
+    // Gitea e Forgejo usano `/src/branch/<branch>/<file>`; GitHub e
+    // GitLab restano sui rispettivi percorsi storici.
+    let segment =
+        if host.contains("codeberg.org") || host.contains("gitea") || host.contains("forgejo") {
+            format!("src/branch/{branch}")
+        } else if host.contains("gitlab") {
+            format!("-/blob/{branch}")
+        } else {
+            format!("blob/{branch}")
+        };
+    Some(format!("{base}/{segment}/{file}"))
+}
+
+/// Link web al commit (GitHub/Gitea/Forgejo `/commit/`, GitLab `/-/commit/`).
+pub fn commit_url(remote: &str, sha: &str) -> Option<String> {
+    let remote = remote.trim();
+    let base = if let Some(rest) = remote.strip_prefix("git@") {
+        let (host, path) = rest.split_once(':')?;
+        format!("https://{host}/{path}")
+    } else if remote.starts_with("https://") || remote.starts_with("http://") {
+        remote.to_string()
+    } else {
+        return None;
+    };
+    let base = base.strip_suffix(".git").unwrap_or(&base);
+    let host = base
+        .split_once("://")
+        .map_or("", |(_, rest)| rest)
+        .split('/')
+        .next()
+        .unwrap_or("");
+    let short: String = sha.chars().take(40).collect();
+    if short.is_empty() {
+        return None;
+    }
+    if host.contains("gitlab") {
+        Some(format!("{base}/-/commit/{short}"))
+    } else {
+        Some(format!("{base}/commit/{short}"))
+    }
+}
+
+/// Contenuto di `path` in `HEAD` (`git show HEAD:<path>`), per aprire il
+/// diff del file nel confronto affiancato editabile.
+pub fn head_file(root: &Path, path: &str) -> Result<String, String> {
+    let spec = format!("HEAD:{path}");
+    let output = Command::new("git")
+        .args(["show", &spec])
+        .current_dir(root)
+        .output()
+        .map_err(|error| format!("git non disponibile: {error}"))?;
+    if output.status.success() {
+        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    } else {
+        Err(String::from_utf8_lossy(&output.stderr).trim().to_string())
+    }
+}
+
+/// Righe affiancate `(sinistra, destra)` di un diff unificato: le righe
+/// rimosse e aggiunte vicine vengono appaiate, il contesto resta uguale.
+pub fn split_rows(diff: &str) -> Vec<(String, String)> {
+    fn flush(rows: &mut Vec<(String, String)>, removed: &mut Vec<String>, added: &mut Vec<String>) {
+        let count = removed.len().max(added.len());
+        for index in 0..count {
+            rows.push((
+                removed.get(index).cloned().unwrap_or_default(),
+                added.get(index).cloned().unwrap_or_default(),
+            ));
+        }
+        removed.clear();
+        added.clear();
+    }
+    let mut rows = Vec::new();
+    let mut removed = Vec::new();
+    let mut added = Vec::new();
+    for line in diff.lines() {
+        if line.starts_with("diff --git")
+            || line.starts_with("index ")
+            || line.starts_with("--- ")
+            || line.starts_with("+++ ")
+            || line.starts_with("new file")
+            || line.starts_with("deleted file")
+            || line.starts_with("similarity ")
+            || line.starts_with("rename ")
+        {
+            flush(&mut rows, &mut removed, &mut added);
+            continue;
+        }
+        if line.starts_with("@@") {
+            flush(&mut rows, &mut removed, &mut added);
+            rows.push((line.to_string(), line.to_string()));
+        } else if line.starts_with('+') {
+            added.push(line.to_string());
+        } else if line.starts_with('-') {
+            removed.push(line.to_string());
+        } else {
+            flush(&mut rows, &mut removed, &mut added);
+            rows.push((line.to_string(), line.to_string()));
+        }
+    }
+    flush(&mut rows, &mut removed, &mut added);
+    rows
 }
 
 /// Limite per i comandi git del margine: un repository enorme, un lock o
@@ -1818,5 +1955,36 @@ mod action_tests {
         assert!(classify_ai_command("add -p").is_err());
         assert!(classify_ai_command("config --get user.name").is_ok_and(|c| !c.write));
         assert!(classify_ai_command("config user.name x").is_ok_and(|c| c.write));
+    }
+
+    #[test]
+    fn forge_urls_and_commit_links() {
+        assert_eq!(
+            web_url("https://codeberg.org/ada/repo.git", "main", "a.rs").as_deref(),
+            Some("https://codeberg.org/ada/repo/src/branch/main/a.rs")
+        );
+        assert_eq!(
+            web_url("git@github.com:ada/repo.git", "main", "a.rs").as_deref(),
+            Some("https://github.com/ada/repo/blob/main/a.rs")
+        );
+        assert_eq!(
+            commit_url("git@github.com:ada/repo.git", "0123456789abcdef").as_deref(),
+            Some("https://github.com/ada/repo/commit/0123456789abcdef")
+        );
+        assert_eq!(
+            commit_url("https://gitlab.com/x/y.git", "deadbeef").as_deref(),
+            Some("https://gitlab.com/x/y/-/commit/deadbeef")
+        );
+        assert_eq!(commit_url("/srv/repo", "deadbeef"), None);
+    }
+
+    #[test]
+    fn split_rows_pairs_removed_and_added_lines() {
+        let diff =
+            "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1,2 +1,2 @@\n context\n-old\n+new\n other\n";
+        let rows = split_rows(diff);
+        assert!(rows.iter().any(|(a, b)| a == "-old" && b == "+new"));
+        assert!(rows.iter().any(|(a, b)| a == " context" && b == " context"));
+        assert!(rows.iter().any(|(a, _)| a.starts_with("@@")));
     }
 }

@@ -121,7 +121,7 @@ pub const LANGUAGES: &[Language] = &[
         "xml",
         "XML",
         &[
-            ".xml", ".xsl", ".rss", ".xsd", ".wsdl", ".wsf", ".xbrl", ".pom", ".svg",
+            ".xml", ".xsl", ".rss", ".xsd", ".wsdl", ".wsf", ".xbrl", ".pom", ".svg", ".lyx",
         ],
         "",
         ("<!--", "-->"),

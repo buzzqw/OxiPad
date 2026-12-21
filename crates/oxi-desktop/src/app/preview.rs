@@ -334,8 +334,20 @@ pub(crate) fn sync_tex_forward(state: &mut State) -> Task<Msg> {
         state.status = "Nessun documento attivo".to_string();
         return Task::none();
     };
-    let (line, column) = editor.source_position();
-    state.status = "SyncTeX: cerco la pagina...".to_string();
+    let selection = editor.selection();
+    let (anchor, head) = (selection.anchor.0, selection.head.0);
+    let (line, column, from_selection) = if anchor != head {
+        let (line, column) = editor.cursor_position_of(oxi_editor::ByteOffset(anchor.min(head)));
+        (line, column, true)
+    } else {
+        let (line, column) = editor.source_position();
+        (line, column, false)
+    };
+    state.status = if from_selection {
+        "SyncTeX (selezione): cerco la pagina...".to_string()
+    } else {
+        "SyncTeX: cerco la pagina...".to_string()
+    };
     Task::perform(
         async move {
             SyncTex::new(path, pdf)

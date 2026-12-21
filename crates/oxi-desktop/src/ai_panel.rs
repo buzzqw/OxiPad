@@ -290,6 +290,10 @@ pub struct Ai {
     pub git_pending: Vec<gitview::AiCommand>,
     /// Giri automatici di comandi di sola lettura dall'ultimo messaggio dell'utente.
     git_rounds: u8,
+    /// Messaggi in attesa mentre una generazione è in corso.
+    pub queue: Vec<(String, Vec<Image>)>,
+    /// Sottocomandi git di scrittura approvati «sempre» in questa sessione.
+    git_allowed: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -345,8 +349,12 @@ pub enum Edit {
     GitReadDone(String),
     /// Esegue il comando in attesa con questo indice (dopo conferma).
     GitRun(usize),
+    /// Approva per tutta la sessione questo sottocomando non distruttivo ed esegue.
+    GitAlways(usize),
     GitRunDone(String, Result<String, String>),
     GitDismiss(usize),
+    /// Svuota la coda dei messaggi in attesa.
+    ClearQueue,
     Link(String),
     SettingsOpen,
     SettingsKey(usize, String),
@@ -710,11 +718,26 @@ pub struct Request {
 
 fn send(state: &mut State) -> Task<Msg> {
     ensure_loaded(state);
-    if state.ai.running.is_some() {
-        return Task::none();
-    }
     let mut text = state.ai.input.text().trim().to_string();
     if text.is_empty() {
+        return Task::none();
+    }
+    if let Some(query) = text
+        .strip_prefix("/help")
+        .or_else(|| text.strip_prefix("/oxipad"))
+    {
+        let reply = crate::manual_assistant_reply(query.trim());
+        state.ai.history.push(Message::new(Role::User, text));
+        state.ai.history.push(Message::new(Role::Assistant, reply));
+        state.ai.input = text_editor::Content::new();
+        state.ai.status = "✓ Manuale OxiPad (locale, senza provider)".into();
+        return Task::none();
+    }
+    if state.ai.running.is_some() {
+        let images = std::mem::take(&mut state.ai.pending_images);
+        state.ai.queue.push((text, images));
+        state.ai.input = text_editor::Content::new();
+        state.ai.status = format!("⏳ In coda: {} messaggi", state.ai.queue.len());
         return Task::none();
     }
     if text.starts_with('/') {
@@ -854,6 +877,17 @@ fn request(
     Task::run(receiver, move |event| {
         Msg::Ai(Edit::Event(generation, event))
     })
+}
+
+/// Avvia il prossimo messaggio in coda, se nessuna generazione è attiva.
+fn send_next_queued(state: &mut State) -> Task<Msg> {
+    if state.ai.running.is_some() || state.ai.queue.is_empty() {
+        return Task::none();
+    }
+    let (text, images) = state.ai.queue.remove(0);
+    set_input(&mut state.ai, &text);
+    state.ai.pending_images = images;
+    send(state)
 }
 
 /// Richiesta singola con il provider e il modello scelti nell'AI
@@ -1015,12 +1049,23 @@ fn git_followup(state: &mut State) -> Task<Msg> {
     let Some(reply) = last_response(&state.ai).map(str::to_string) else {
         return Task::none();
     };
+    let root = crate::git_panel::root(state);
     let mut reads = Vec::new();
     for line in gitview::parse_git_blocks(&reply) {
         match gitview::classify_ai_command(&line) {
-            Ok(command) if command.write => {
-                if !state.ai.git_pending.contains(&command) {
-                    state.ai.git_pending.push(command);
+            Ok(mut command) if command.write => {
+                let sub = command.args.first().cloned().unwrap_or_default();
+                let allowed =
+                    !command.danger && state.ai.git_allowed.iter().any(|entry| entry == &sub);
+                if allowed {
+                    reads.push(command);
+                } else {
+                    if !state.ai.git_pending.contains(&command) {
+                        if let Some(root) = &root {
+                            command.preview = gitview::command_preview(root, &command);
+                        }
+                        state.ai.git_pending.push(command);
+                    }
                 }
             }
             Ok(command) => reads.push(command),
@@ -1033,7 +1078,7 @@ fn git_followup(state: &mut State) -> Task<Msg> {
     if reads.is_empty() {
         return Task::none();
     }
-    let Some(root) = crate::git_panel::root(state) else {
+    let Some(root) = root else {
         return Task::none();
     };
     if state.ai.git_rounds >= 5 {
@@ -1104,12 +1149,15 @@ fn on_event(state: &mut State, event: Stream) -> Task<Msg> {
         Stream::Note(note) => push_system(ai, note),
         Stream::Done => {
             finish(state);
-            return git_followup(state);
+            let follow = git_followup(state);
+            let next = send_next_queued(state);
+            return Task::batch([follow, next]);
         }
         Stream::Error(error) => {
             push_system(ai, format!("❌ {error}"));
             ai.running = None;
             ai.status = "Errore".into();
+            return send_next_queued(state);
         }
     }
     Task::none()
@@ -1236,10 +1284,25 @@ pub fn update(state: &mut State, edit: Edit) -> Task<Msg> {
             );
             return crate::git_panel::update(state, crate::git_panel::Edit::Done(line, result));
         }
+        Edit::GitAlways(index) => {
+            if index < state.ai.git_pending.len() && !state.ai.git_pending[index].danger {
+                if let Some(sub) = state.ai.git_pending[index].args.first().cloned() {
+                    if !state.ai.git_allowed.contains(&sub) {
+                        state.ai.git_allowed.push(sub.clone());
+                    }
+                    state.ai.status = format!("✓ «git {sub}» approvato per la sessione");
+                }
+                return update(state, Edit::GitRun(index));
+            }
+        }
         Edit::GitDismiss(index) => {
             if index < state.ai.git_pending.len() {
                 state.ai.git_pending.remove(index);
             }
+        }
+        Edit::ClearQueue => {
+            state.ai.queue.clear();
+            state.ai.status.clear();
         }
         Edit::Stop => {
             if let Some(running) = state.ai.running.take() {
@@ -1247,6 +1310,7 @@ pub fn update(state: &mut State, edit: Edit) -> Task<Msg> {
                 push_system(&mut state.ai, "⏹ Generazione interrotta");
                 state.ai.status.clear();
             }
+            return send_next_queued(state);
         }
         Edit::Event(generation, event) => {
             if generation == state.ai.generation && state.ai.running.is_some() {
@@ -1339,6 +1403,8 @@ pub fn update(state: &mut State, edit: Edit) -> Task<Msg> {
             ai.file_ctx = None;
             ai.git_agent = false;
             ai.git_pending.clear();
+            ai.git_allowed.clear();
+            ai.queue.clear();
             ai.thoughts.clear();
             ai.pending_images.clear();
             ai.status.clear();
@@ -2029,6 +2095,20 @@ pub fn view(state: &State) -> Element<'_, Msg> {
             if command.danger { "⚠ " } else { "" },
             command.line()
         );
+        let mut action = row![
+            ghost_button(c, "▶ Esegui", Some(Msg::Ai(Edit::GitRun(index)))),
+            ghost_button(c, "✕", Some(Msg::Ai(Edit::GitDismiss(index)))),
+        ]
+        .spacing(4)
+        .align_y(iced::Alignment::Center);
+        if !command.danger {
+            action = row![
+                ghost_button(c, "Sempre", Some(Msg::Ai(Edit::GitAlways(index)))),
+                action,
+            ]
+            .spacing(4)
+            .align_y(iced::Alignment::Center);
+        }
         composer_parts = composer_parts.push(
             row![
                 text(label)
@@ -2036,8 +2116,36 @@ pub fn view(state: &State) -> Element<'_, Msg> {
                     .font(iced::Font::MONOSPACE)
                     .color(if command.danger { c.danger } else { c.text })
                     .width(Length::Fill),
-                ghost_button(c, "▶ Esegui", Some(Msg::Ai(Edit::GitRun(index)))),
-                ghost_button(c, "✕", Some(Msg::Ai(Edit::GitDismiss(index)))),
+                action,
+            ]
+            .spacing(4)
+            .align_y(iced::Alignment::Center),
+        );
+        if !command.preview.trim().is_empty() {
+            composer_parts = composer_parts.push(
+                container(
+                    text(command.preview.clone())
+                        .size(10)
+                        .font(iced::Font::MONOSPACE)
+                        .color(c.text_dim),
+                )
+                .padding(Padding::from([2.0, 6.0]))
+                .width(Length::Fill)
+                .style(move |_| container::Style {
+                    background: Some(Background::Color(c.bar)),
+                    ..Default::default()
+                }),
+            );
+        }
+    }
+    if !ai.queue.is_empty() {
+        composer_parts = composer_parts.push(
+            row![
+                text(format!("{} messaggi in coda", ai.queue.len()))
+                    .size(10)
+                    .color(c.text_dim),
+                Space::new().width(Length::Fill),
+                ghost_button(c, "Svuota coda", Some(Msg::Ai(Edit::ClearQueue))),
             ]
             .spacing(4)
             .align_y(iced::Alignment::Center),

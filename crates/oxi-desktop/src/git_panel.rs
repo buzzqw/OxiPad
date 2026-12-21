@@ -46,6 +46,8 @@ pub struct Panel {
     pub diff_staged: bool,
     /// (ambito, testo) dell'ultimo diff.
     pub diff: Option<(String, String)>,
+    /// Diff affiancato (sinistra/destra) invece che unificato.
+    pub diff_split: bool,
     pub branches: Vec<gitview::BranchInfo>,
     /// Filtro di ricerca sull'elenco delle branche.
     pub branch_filter: String,
@@ -145,6 +147,8 @@ pub enum Edit {
     LogLoaded(Result<Vec<gitview::LogEntry>, String>),
     ShowCommit(String),
     ShowDiff(Option<String>),
+    ToggleDiffSplit,
+    CompareDiff,
     DiffStaged(bool),
     DiffLoaded(String, Result<String, String>),
     BranchesLoaded(Vec<gitview::BranchInfo>),
@@ -790,6 +794,33 @@ pub fn update(state: &mut State, edit: Edit) -> Task<Msg> {
             state.git_panel.diff_staged = staged;
             return refresh_tab(state);
         }
+        Edit::ToggleDiffSplit => state.git_panel.diff_split = !state.git_panel.diff_split,
+        Edit::CompareDiff => {
+            let Some(path) = state.git_panel.selected.clone() else {
+                state.status = "Seleziona un file nel pannello Git.".into();
+                return Task::none();
+            };
+            let Some(root) = root(state) else {
+                return Task::none();
+            };
+            let Ok(head) = gitview::head_file(&root, &path) else {
+                state.status = format!("File non presente in HEAD: {path}");
+                return Task::none();
+            };
+            let full = root.join(&path);
+            if !state.open_path_at(full, 1, 1) {
+                state.status = format!("File non trovato: {path}");
+                return Task::none();
+            }
+            return compare_view::open(
+                state,
+                Some(compare_view::Source {
+                    name: format!("HEAD: {path}"),
+                    text: head,
+                    origin: compare_view::Origin::Text,
+                }),
+            );
+        }
         Edit::DiffLoaded(scope, result) => match result {
             Ok(diff) if scope == "commit" => {
                 // Come upstream: il dettaglio del commit va nel registro.
@@ -1353,7 +1384,7 @@ pub fn view(state: &State) -> Element<'_, Msg> {
     let body: Element<'_, Msg> = match panel.tab {
         Tab::Status => status_view(state, entries, c),
         Tab::Log => log_view(panel, c),
-        Tab::Diff => diff_view(panel, c),
+        Tab::Diff => diff_view(state, panel, c),
         Tab::Branch => branch_view(state, c),
         Tab::Config => config_view(panel, c),
     };
@@ -1622,8 +1653,8 @@ fn log_view(panel: &Panel, c: Chrome) -> Element<'_, Msg> {
     scrollable(rows).height(Length::Fill).into()
 }
 
-fn diff_view(panel: &Panel, c: Chrome) -> Element<'_, Msg> {
-    let top = row![
+fn diff_view<'a>(state: &'a State, panel: &'a Panel, c: Chrome) -> Element<'a, Msg> {
+    let mut top = row![
         tip(
             c,
             dynamic_button(
@@ -1642,24 +1673,77 @@ fn diff_view(panel: &Panel, c: Chrome) -> Element<'_, Msg> {
             dynamic_button(c, "Aggiorna diff", Msg::Git(Edit::ShowDiff(None))),
             "Ricalcola le differenze"
         ),
+        tip(
+            c,
+            dynamic_button(
+                c,
+                if panel.diff_split {
+                    "☑ Affiancato"
+                } else {
+                    "☐ Affiancato"
+                },
+                Msg::Git(Edit::ToggleDiffSplit),
+            ),
+            "Mostra il diff in due colonne affiancate (sinistra: prima, destra: dopo)",
+        ),
     ]
-    .spacing(4)
-    .padding(Padding::from([0.0, 6.0]));
+    .spacing(4);
+    if panel.selected.is_some() {
+        top = top.push(tip(
+            c,
+            dynamic_button(c, "Apri confronto", Msg::Git(Edit::CompareDiff)),
+            "Apri il confronto affiancato editabile tra HEAD e il file di lavoro",
+        ));
+    }
+    let top = top.padding(Padding::from([0.0, 6.0]));
     let (scope, diff) = panel
         .diff
         .as_ref()
         .map_or(("", ""), |(scope, diff)| (scope.as_str(), diff.as_str()));
-    let lines = column(diff.lines().take(5_000).map(|line| {
-        text(line.to_string())
-            .size(11)
-            .font(Font::MONOSPACE)
-            .color(diff_color(line, c))
+    let body: Element<'_, Msg> = if panel.diff_split {
+        let rows = gitview::split_rows(diff);
+        let lines = column(rows.into_iter().take(5_000).map(|(left, right)| {
+            row![
+                text(left.clone())
+                    .size(11)
+                    .font(Font::MONOSPACE)
+                    .color(diff_color(&left, c))
+                    .width(Length::FillPortion(1)),
+                container(Space::new().width(Length::Fixed(1.0)).height(Length::Fill)).style(
+                    move |_| container::Style {
+                        background: Some(Background::Color(c.border)),
+                        ..Default::default()
+                    }
+                ),
+                text(right.clone())
+                    .size(11)
+                    .font(Font::MONOSPACE)
+                    .color(diff_color(&right, c))
+                    .width(Length::FillPortion(1)),
+            ]
+            .spacing(6)
             .into()
-    }));
+        }));
+        scrollable(container(lines).padding(Padding::from([0.0, 8.0])))
+            .height(Length::Fill)
+            .into()
+    } else {
+        let lines = column(diff.lines().take(5_000).map(|line| {
+            text(line.to_string())
+                .size(11)
+                .font(Font::MONOSPACE)
+                .color(diff_color(line, c))
+                .into()
+        }));
+        scrollable(container(lines).padding(Padding::from([0.0, 8.0])))
+            .height(Length::Fill)
+            .into()
+    };
+    let _ = state;
     column![
         top,
         container(small(scope.to_string(), c)).padding(Padding::from([0.0, 8.0])),
-        scrollable(container(lines).padding(Padding::from([0.0, 8.0]))).height(Length::Fill),
+        body,
     ]
     .spacing(4)
     .into()
@@ -2360,7 +2444,7 @@ mod tests {
         );
         assert_eq!(
             gitview::web_url("https://gitlab.com/x/y.git", "dev", "f").as_deref(),
-            Some("https://gitlab.com/x/y/blob/dev/f")
+            Some("https://gitlab.com/x/y/-/blob/dev/f")
         );
         assert_eq!(gitview::web_url("/srv/repo.git", "m", "f"), None);
     }

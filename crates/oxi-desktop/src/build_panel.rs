@@ -65,6 +65,7 @@ pub enum TaskEvent {
 #[derive(Debug, Clone)]
 pub enum Edit {
     Override(String),
+    Filter(String),
     Clear,
     Terminal,
     Ai,
@@ -94,6 +95,7 @@ const AI_PREVIEW: usize = 3_000;
 
 pub fn update(state: &mut State, edit: Edit) -> Task<Msg> {
     match edit {
+        Edit::Filter(value) => state.build_filter = value,
         Edit::Override(name) => {
             let action = if name == AUTO {
                 Action::BuildProfileAuto
@@ -800,12 +802,31 @@ fn log_view(state: &State) -> Element<'_, Msg> {
     let body: Element<'_, Msg> = if state.build_terminal {
         terminal_view(state)
     } else {
-        let output = if state.build_output.is_empty() {
-            "Premi Compila (F6) per compilare il documento attivo."
+        let needle = state.build_filter.trim().to_lowercase();
+        let output: String = if state.build_output.is_empty() {
+            "Premi Compila (F6) per compilare il documento attivo.".to_string()
+        } else if needle.is_empty() {
+            state.build_output.clone()
         } else {
-            state.build_output.as_str()
+            state
+                .build_output
+                .lines()
+                .filter(|line| line.to_lowercase().contains(&needle))
+                .collect::<Vec<_>>()
+                .join("\n")
         };
-        scrollable(
+        let filter_bar = row![
+            text("Filtra log:").size(11).color(c.text_dim),
+            text_input("Filtra log…", &state.build_filter)
+                .on_input(|value| Msg::BuildPanel(Edit::Filter(value)))
+                .size(11)
+                .padding(Padding::from([2.0, 4.0]))
+                .width(Length::Fixed(240.0)),
+        ]
+        .spacing(6)
+        .align_y(iced::Alignment::Center)
+        .padding(Padding::from([2.0, 8.0]));
+        let log = scrollable(
             container(text(output).size(11).font(Font::MONOSPACE))
                 .padding(Padding::from([2.0, 8.0]))
                 .width(Length::Fill),
@@ -818,8 +839,8 @@ fn log_view(state: &State) -> Element<'_, Msg> {
             )
         })
         .height(Length::Fill)
-        .width(Length::Fill)
-        .into()
+        .width(Length::Fill);
+        column![filter_bar, log].height(Length::Fill).into()
     };
     column![container(body).height(Length::Fill), status_line(state, c)].into()
 }

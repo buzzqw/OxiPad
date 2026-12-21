@@ -36,6 +36,7 @@ oxi-ui-model = { path = "../oxi-ui-model" }
 oxi-fuzzy = { path = "../oxi-fuzzy" }
 oxi-editor = { path = "../oxi-editor", features = ["view"] }
 oxi-encoding = { path = "../oxi-encoding" }
+encoding_rs = "0.8.35"
 oxi-session = { path = "../oxi-session" }
 oxi-config = { path = "../oxi-config" }
 oxi-crypto = { path = "../oxi-crypto" }
@@ -50,6 +51,7 @@ oxi-build = { path = "../oxi-build" }
 oxi-latex = { path = "../oxi-latex" }
 oxi-bibtex = { path = "../oxi-bibtex" }
 oxi-latex-project = { path = "../oxi-latex-project" }
+oxi-lyx = { path = "../oxi-lyx" }
 oxi-cwl = { path = "../oxi-cwl" }
 portable-pty = "0.9"
 alacritty_terminal = "0.26"

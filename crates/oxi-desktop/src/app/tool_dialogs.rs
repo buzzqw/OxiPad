@@ -414,6 +414,49 @@ pub(crate) fn theme_editor_overlay(state: &State) -> Element<'_, Msg> {
                     ..Default::default()
                 })
             },
+            container(
+                column![
+                    text("Genera da 2 colori (sfondo + testo)")
+                        .size(12)
+                        .color(c.text_dim),
+                    row![
+                        text("Sfondo")
+                            .size(12)
+                            .color(c.text)
+                            .width(Length::Fixed(60.0)),
+                        text_input("#rrggbb", &state.th_bg)
+                            .style(qt_line_edit_style(c))
+                            .on_input(Msg::ThemeSeedBg)
+                            .padding(Padding::from([4.0, 8.0]))
+                            .width(Length::Fixed(110.0)),
+                        text("Testo")
+                            .size(12)
+                            .color(c.text)
+                            .width(Length::Fixed(48.0)),
+                        text_input("#rrggbb", &state.th_fg)
+                            .style(qt_line_edit_style(c))
+                            .on_input(Msg::ThemeSeedFg)
+                            .padding(Padding::from([4.0, 8.0]))
+                            .width(Length::Fixed(110.0)),
+                        Space::new().width(Length::Fill),
+                        settings_button(c, "Genera tema", Msg::ThemeGenerate),
+                    ]
+                    .spacing(6)
+                    .align_y(iced::Alignment::Center),
+                ]
+                .spacing(4),
+            )
+            .padding(Padding::from([8.0, 10.0]))
+            .width(Length::Fill)
+            .style(move |_| container::Style {
+                background: Some(Background::Color(c.bar)),
+                border: Border {
+                    color: c.border,
+                    width: 1.0,
+                    radius: 4.0.into(),
+                },
+                ..Default::default()
+            }),
             row![
                 text("Nome")
                     .size(13)

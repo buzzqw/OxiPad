@@ -701,6 +701,13 @@ fn search_files(state: &mut State) -> Task<Msg> {
     if let Some((_, stop)) = pq.files_run.take() {
         stop.store(true, Ordering::Relaxed);
     }
+    let priority: Vec<PathBuf> = state
+        .model
+        .snapshot()
+        .tabs
+        .iter()
+        .filter_map(|tab| tab.path.clone())
+        .collect();
     add_history(state, &pq_params);
     let id = add_group(state, pq_params, Vec::new(), true, None, None);
     let pq = &mut state.pq;
@@ -712,6 +719,7 @@ fn search_files(state: &mut State) -> Task<Msg> {
         recursive: pq.saved.recursive,
         hidden: pq.saved.hidden,
         exclude: pq.saved.exclude.clone(),
+        priority,
     };
     let (sender, receiver) = futures::channel::mpsc::unbounded();
     std::thread::spawn(move || {
@@ -2494,6 +2502,7 @@ mod tests {
                 recursive: true,
                 hidden: false,
                 exclude: String::new(),
+                priority: Vec::new(),
             },
             &matcher,
             pq::RESULT_LIMIT,

@@ -71,6 +71,86 @@ fn rebuild_visible(refs: &mut GlobalRefs) {
     }
 }
 
+/// File `.bib` referenziati nel sorgente (`\bibliography{a,b}`,
+/// `\addbibresource{x.bib}`), con il nome così scritto nel documento.
+pub fn bibliography_files(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut push = |name: &str| {
+        let name = name.trim().trim_matches(['{', '}', ' ', '"']).to_string();
+        if !name.is_empty() && !out.contains(&name) {
+            out.push(name);
+        }
+    };
+    let bytes = text.as_bytes();
+    for (needle, separator) in [
+        ("\\bibliography{", true),
+        ("\\addbibresource{", false),
+        ("\\addglobalbib{", false),
+    ] {
+        let mut from = 0;
+        while let Some(found) = text[from..].find(needle) {
+            let start = from + found + needle.len();
+            let Some(close) = text[start..].find('}') else {
+                break;
+            };
+            let body = &text[start..start + close];
+            if separator {
+                for item in body.split(',') {
+                    push(item);
+                }
+            } else {
+                push(body);
+            }
+            from = start + close;
+            if from >= bytes.len() {
+                break;
+            }
+        }
+    }
+    out
+}
+
+/// Voci `@tipo{chiave,` di un file BibTeX con riga 0-based.
+pub fn bib_entries(text: &str) -> Vec<(String, usize)> {
+    let mut out = Vec::new();
+    for (line, raw) in text.lines().enumerate() {
+        let trimmed = raw.trim_start();
+        if !trimmed.starts_with('@') {
+            continue;
+        }
+        let Some(open) = trimmed.find('{') else {
+            continue;
+        };
+        // Salta tipi di commento (@comment, @preamble, @string).
+        let kind = trimmed[1..open].trim().to_ascii_lowercase();
+        if matches!(kind.as_str(), "comment" | "preamble" | "string") {
+            continue;
+        }
+        let rest = &trimmed[open + 1..];
+        let key: String = rest
+            .chars()
+            .take_while(|ch| *ch != ',' && *ch != '}' && !ch.is_whitespace())
+            .collect();
+        if !key.is_empty() {
+            out.push((key, line));
+        }
+    }
+    out
+}
+
+fn bib_entries_push(list: &mut Vec<RefEntry>, key: String, file: PathBuf, line: usize) {
+    if !list
+        .iter()
+        .any(|entry| entry.key == key && entry.file.as_ref() == Some(&file))
+    {
+        list.push(RefEntry {
+            key,
+            file: Some(file),
+            line,
+        });
+    }
+}
+
 /// Raccolta definizioni dal progetto attivo. Falso se il documento non
 /// è LaTeX (come il vecchio info dialog: solo messaggio di stato).
 fn populate(state: &mut State) -> bool {
@@ -80,6 +160,7 @@ fn populate(state: &mut State) -> bool {
     };
     let mut sources = Vec::new();
     let mut seen = HashSet::new();
+    let mut bib_list = Vec::new();
     for file in files {
         let Ok(canonical) = file.canonicalize() else {
             continue;
@@ -97,10 +178,31 @@ fn populate(state: &mut State) -> bool {
         } else {
             fs::read_to_string(&file).unwrap_or_default()
         };
+        let bib_names = bibliography_files(&content);
+        if !bib_names.is_empty() {
+            let base = file.parent().unwrap_or(Path::new("."));
+            for name in bib_names {
+                let candidate = if Path::new(&name).is_absolute() {
+                    PathBuf::from(&name)
+                } else {
+                    base.join(&name)
+                };
+                let candidate = if candidate.extension().is_some() {
+                    candidate
+                } else {
+                    candidate.with_extension("bib")
+                };
+                if let Ok(bib_text) = fs::read_to_string(&candidate) {
+                    for (key, line) in bib_entries(&bib_text) {
+                        bib_entries_push(&mut bib_list, key, candidate.clone(), line);
+                    }
+                }
+            }
+        }
         sources.push(IndexedSource::new(Some(file), content));
     }
     let index = LatexIndex::build(sources, path.clone());
-    state.global_refs.entries = index
+    let mut entries: Vec<RefEntry> = index
         .definitions
         .iter()
         .map(|item| RefEntry {
@@ -109,6 +211,8 @@ fn populate(state: &mut State) -> bool {
             line: item.line,
         })
         .collect();
+    entries.extend(bib_list);
+    state.global_refs.entries = entries;
     state.global_refs.selected = None;
     state.global_refs.scroll = 0.0;
     rebuild_visible(&mut state.global_refs);
@@ -387,6 +491,18 @@ mod tests {
         );
         toggle(&mut state);
         assert!(!state.panels.panel_open(PANEL), "secondo click chiude");
+    }
+
+    #[test]
+    fn bibliography_files_and_entries_are_discovered() {
+        let tex =
+            "\\bibliography{refs, more}\\addbibresource{extra.bib}\\addbibresource{extra.bib}";
+        assert_eq!(bibliography_files(tex), vec!["refs", "more", "extra.bib"]);
+        let bib = "@comment{x}\n@article{knuth84,\n  title={Literate Programming}\n}\n@book{lamport94, title={LaTeX}}\n";
+        assert_eq!(
+            bib_entries(bib),
+            vec![("knuth84".to_string(), 1), ("lamport94".to_string(), 4)]
+        );
     }
 
     #[test]

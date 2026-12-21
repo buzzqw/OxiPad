@@ -37,6 +37,7 @@ pub(crate) fn update_tools_handles(msg: &Msg) -> bool {
             | Msg::FindInput(..)
             | Msg::FindStep(..)
             | Msg::FindToggleCase
+            | Msg::FindToggleSmartCase
             | Msg::FindToggleInSelection
             | Msg::FindToggleRegex
             | Msg::FindToggleWhole
@@ -77,6 +78,9 @@ pub(crate) fn update_tools_handles(msg: &Msg) -> bool {
             | Msg::ThemeEditorInput(..)
             | Msg::ThemeEditorOpen
             | Msg::ThemeEditorSave
+            | Msg::ThemeSeedFg(..)
+            | Msg::ThemeSeedBg(..)
+            | Msg::ThemeGenerate
             | Msg::ThemeExport
             | Msg::ThemeExportPicked(..)
             | Msg::ThemeImport
@@ -109,6 +113,10 @@ pub(crate) fn update_tools(state: &mut State, msg: Msg) -> Task<Msg> {
         }
         Msg::FindToggleCase => {
             state.find_case_sensitive = !state.find_case_sensitive;
+            refresh_find(state);
+        }
+        Msg::FindToggleSmartCase => {
+            state.find_smart_case = !state.find_smart_case;
             refresh_find(state);
         }
         Msg::FindToggleWhole => {
@@ -458,6 +466,16 @@ pub(crate) fn update_tools(state: &mut State, msg: Msg) -> Task<Msg> {
                 .iter()
                 .map(|key| def.ui.get(*key).cloned().unwrap_or_default())
                 .collect();
+            state.th_fg = def
+                .ui
+                .get("editor_fg")
+                .cloned()
+                .unwrap_or_else(|| "#e8e8e8".into());
+            state.th_bg = def
+                .ui
+                .get("editor_bg")
+                .cloned()
+                .unwrap_or_else(|| "#141414".into());
             state.th_editor_open = true;
             state.set_editor_keyboard(false);
         }
@@ -470,6 +488,29 @@ pub(crate) fn update_tools(state: &mut State, msg: Msg) -> Task<Msg> {
                 state.th_name = value;
             } else if let Some(slot) = state.th_fields.get_mut(field as usize) {
                 *slot = value;
+            }
+        }
+        Msg::ThemeSeedFg(value) => state.th_fg = value,
+        Msg::ThemeSeedBg(value) => state.th_bg = value,
+        Msg::ThemeGenerate => {
+            let name = if state.th_name.trim().is_empty() {
+                "Personalizzato".to_string()
+            } else {
+                state.th_name.trim().to_string()
+            };
+            match themes::create_theme_from_colors(&name, &state.th_fg, &state.th_bg) {
+                Ok(saved) => {
+                    state.settings.set_theme(&saved);
+                    state.apply_settings();
+                    if let Some(def) = themes::theme_named(&saved) {
+                        state.th_fields = themes::THEME_UI_KEYS
+                            .iter()
+                            .map(|key| def.ui.get(*key).cloned().unwrap_or_default())
+                            .collect();
+                    }
+                    state.status = format!("Tema generato da due colori e attivo: {saved}");
+                }
+                Err(error) => state.status = format!("Generazione tema: {error}"),
             }
         }
         Msg::ThemeEditorSave => {

@@ -9,8 +9,8 @@ use oxi_build::process::CancelHandle;
 use super::*;
 
 /// Sorgenti con una struttura che la conversione conserva.
-const RICH: [&str; 9] = [
-    "md", "markdown", "html", "htm", "rst", "tex", "latex", "org", "textile",
+const RICH: [&str; 10] = [
+    "md", "markdown", "html", "htm", "rst", "tex", "latex", "org", "textile", "lyx",
 ];
 
 fn source_extension(state: &State) -> String {
@@ -66,7 +66,8 @@ pub fn convert(state: &mut State, format: ExportFormat, path: PathBuf) -> Task<M
         state.status = "Nessun documento da esportare".to_string();
         return Task::none();
     };
-    let input = export::pandoc_input_format(&format!(".{}", source_extension(state)));
+    let source = source_extension(state);
+    let input = export::pandoc_input_format(&format!(".{source}"));
     // Come upstream, l'estensione segue il formato scelto.
     let path = path.with_extension(format.extension());
     let cancel = CancelHandle::new();
@@ -82,10 +83,27 @@ pub fn convert(state: &mut State, format: ExportFormat, path: PathBuf) -> Task<M
     // Cartella del documento sorgente: le immagini locali del Markdown
     // si risolvono lì e vengono incorporate in DOCX/ODT.
     let base_dir = active_path(state).and_then(|path| path.parent().map(Path::to_path_buf));
-    std::thread::spawn(move || {
-        let result = export::export_text_as_in(&text, input, &target, &cancel, base_dir.as_deref());
-        let _ = sender.send(result);
-    });
+    if source == "lyx" && format == ExportFormat::Tex {
+        // Conversione nativa LyX → LaTeX, senza pandoc.
+        std::thread::spawn(move || {
+            let result = if cancel.is_cancelled() {
+                Err("Esportazione annullata.".to_string())
+            } else {
+                oxi_lyx::to_latex(&text).and_then(|tex| {
+                    std::fs::write(&target, tex).map_err(|error| {
+                        format!("Scrittura non riuscita ({}): {error}", target.display())
+                    })
+                })
+            };
+            let _ = sender.send(result);
+        });
+    } else {
+        std::thread::spawn(move || {
+            let result =
+                export::export_text_as_in(&text, input, &target, &cancel, base_dir.as_deref());
+            let _ = sender.send(result);
+        });
+    }
     Task::perform(
         async move {
             receiver

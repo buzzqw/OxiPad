@@ -971,6 +971,7 @@ enum Msg {
     FindDock(find_dock::Edit),
     FindToggleRegex,
     FindToggleCase,
+    FindToggleSmartCase,
     FindToggleWhole,
     FindToggleWrap,
     FindToggleInSelection,
@@ -1040,6 +1041,9 @@ enum Msg {
     ThemeEditorClose,
     ThemeEditorSave,
     ThemeEditorInput(u8, String),
+    ThemeSeedFg(String),
+    ThemeSeedBg(String),
+    ThemeGenerate,
     SaveAsPicked(Option<PathBuf>),
     ResolveClose(CloseReply),
     ReloadConfirm,
@@ -1949,6 +1953,7 @@ struct State {
     /// Opzioni Trova (default upstream: wrap attivo, resto spento).
     find_regex: bool,
     find_case_sensitive: bool,
+    find_smart_case: bool,
     find_whole_word: bool,
     find_wrap: bool,
     find_in_selection: bool,
@@ -2103,6 +2108,8 @@ struct State {
     confirm_replace: bool,
     p2_bench: Option<P2Bench>,
     build_output: String,
+    /// Filtro testuale sul log di build (vuoto = tutto).
+    build_filter: String,
     /// Righe correnti in `build_output` (tetto `build/output_max_lines`).
     build_output_lines: usize,
     /// Il log di compilazione insegue la coda durante lo streaming,
@@ -2337,6 +2344,8 @@ struct State {
     th_editor_open: bool,
     th_name: String,
     th_fields: Vec<String>,
+    th_fg: String,
+    th_bg: String,
     /// Dialogo impostazioni LanguageTool (campi bozza).
     lt_open: bool,
     ai_open: bool,
@@ -7964,13 +7973,19 @@ fn piecewise_find_matches(
     Ok(found)
 }
 
+/// Maiuscole attive: con Smart case solo se la query contiene maiuscole.
+pub(crate) fn find_case_active(state: &State, query: &str) -> bool {
+    state.find_case_sensitive || (state.find_smart_case && query.chars().any(char::is_uppercase))
+}
+
 fn find_matches_for_state(state: &State, editor: &Editor) -> Result<Vec<(u64, u64)>, String> {
+    let case = find_case_active(state, &state.find_query);
     if editor.is_piecewise() {
         return piecewise_find_matches(
             editor,
             &state.find_query,
             state.find_regex,
-            state.find_case_sensitive,
+            case,
             state.find_whole_word,
             find_range(state, editor),
         );
@@ -7980,7 +7995,7 @@ fn find_matches_for_state(state: &State, editor: &Editor) -> Result<Vec<(u64, u6
             editor.text(),
             &state.find_query,
             state.find_regex,
-            state.find_case_sensitive,
+            case,
             state.find_whole_word,
         )?;
         if let Some((start, end)) = find_range(state, editor) {
@@ -7992,7 +8007,7 @@ fn find_matches_for_state(state: &State, editor: &Editor) -> Result<Vec<(u64, u6
         editor.text(),
         &state.find_query,
         state.find_regex,
-        state.find_case_sensitive,
+        case,
         state.find_whole_word,
         find_range(state, editor),
     )
@@ -8312,6 +8327,49 @@ fn help_query_from_cursor(state: &State) -> String {
     }
     let word: String = chars[start..end].iter().collect();
     clean_help_query(&word, false)
+}
+
+/// Risposta locale dell'assistente funzioni: cerca nel manuale incluso e
+/// restituisce il primo argomento con un estratto della sezione.
+pub(crate) fn manual_assistant_reply(query: &str) -> String {
+    let query = query.trim();
+    if query.is_empty() {
+        return "Uso: `/help <argomento>` (es. `/help ricerca avanzata`, `/help syncTeX`, `/help git`).\nConsulta il manuale locale, senza chiamare il provider AI.".to_string();
+    }
+    let entries = help_index(query);
+    let Some(entry) = entries.first() else {
+        return format!(
+            "Nessun argomento trovato nel manuale per «{query}». Prova con una parola chiave diversa (es. ricerca, git, latex, plugin, tema)."
+        );
+    };
+    let lines: Vec<&str> = MANUAL_TEXT.lines().collect();
+    let mut start = entry.line.min(lines.len().saturating_sub(1));
+    // Risali fino al titolo della sezione (al massimo 40 righe).
+    let floor = start.saturating_sub(40);
+    while start > floor && !lines[start].trim_start().starts_with('#') {
+        start -= 1;
+    }
+    let heading_level = lines.get(start).map_or(0, |line| {
+        line.trim_start().bytes().take_while(|b| *b == b'#').count()
+    });
+    let mut end = (entry.line + 28).min(lines.len());
+    for (index, line) in lines.iter().enumerate().skip(entry.line + 1) {
+        if index >= end {
+            break;
+        }
+        let level = line.trim_start().bytes().take_while(|b| *b == b'#').count();
+        if heading_level > 0 && level > 0 && level <= heading_level {
+            end = index;
+            break;
+        }
+    }
+    let excerpt = lines[start..end].join("\n");
+    let excerpt: String = excerpt.chars().take(1800).collect();
+    format!(
+        "**Manuale OxiPad — {}**\n\n{}\n\n_Fonte: docs/manuali/MANUAL_EN.md_",
+        entry.label.trim(),
+        excerpt.trim()
+    )
 }
 
 /// Query di ricerca nel manuale per un'etichetta di menu: inglese (la
@@ -9219,7 +9277,7 @@ fn replacement_for_match(state: &State, matched: &str) -> Result<String, String>
         return Ok(state.replace_text.clone());
     }
     let flags = oxi_regex::python_compat::Flags {
-        case_insensitive: !state.find_case_sensitive,
+        case_insensitive: !find_case_active(state, &state.find_query),
         multiline: false,
         dot_all: false,
         verbose: false,
@@ -10564,5 +10622,38 @@ mod gpu_selection_tests {
             gpu_driver_selection(&strings(&["0x10de"]), &strings(&["lvp_icd.json"])),
             None
         );
+    }
+}
+
+#[cfg(test)]
+mod recent_editor_features_tests {
+    use super::*;
+
+    #[test]
+    fn manual_assistant_answers_from_the_bundled_manual() {
+        let reply = manual_assistant_reply("ricerca avanzata");
+        assert!(
+            reply.contains("Advanced search") || reply.contains("Search"),
+            "{reply}"
+        );
+        assert!(reply.contains("MANUAL_EN.md"), "{reply}");
+        let missing = manual_assistant_reply("parolachenonesiste123");
+        assert!(missing.contains("Nessun argomento"), "{missing}");
+        assert!(manual_assistant_reply("").contains("/help"));
+    }
+
+    #[test]
+    fn smart_case_uses_explicit_case_or_uppercase_in_query() {
+        use crate::menu_audit::{Doc, Env, fresh};
+        let env = Env::new("smart-case");
+        let (mut state, _) = fresh(&env, 1, Doc::Md);
+        state.find_smart_case = true;
+        assert!(!find_case_active(&state, "uno"));
+        assert!(find_case_active(&state, "Uno"));
+        state.find_case_sensitive = true;
+        assert!(find_case_active(&state, "uno"));
+        state.find_case_sensitive = false;
+        state.find_smart_case = false;
+        assert!(!find_case_active(&state, "Uno"));
     }
 }
