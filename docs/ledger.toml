@@ -283,7 +283,7 @@ tests = ["crates/oxi-bibtex/src/lib.rs", "crates/oxi-bibtex/src/format.rs"]
 
 [[feature]]
 id = "crypto.envelopes"
-title = "Encrypted envelopes NPQ1:AGCM, NPQ1:C20P, legacy"
+title = "Encrypted envelopes NPQ1:AGCM, NPQ1:C20P, NPQ1:CBC512, legacy"
 area = "platform"
 source = []
 crate = "oxi-crypto"

@@ -84,9 +84,10 @@ Search covers the open document, a directory or all open documents; the
 incremental bar follows your typing (`F3`/`Shift+F3`), and regex uses
 Python-compatible semantics with a built-in tester.
 
-Built-in Rust plugins: Text Tools, Encrypt, Git, Hex Viewer, Compare & Merge,
+Built-in Rust plugins: Text Tools, Git, Hex Viewer, Compare & Merge,
 Code Formatter, REST Client, Web Search, LanguageTool, Spreadsheet, AI
 Assistant, Database, FTP/SFTP/SMB Navigator, Rich Text and Advanced Search.
+Encrypt/Decrypt is a native OxiPad feature (`Tools → Encrypt/Decrypt`).
 External plugins are signed WASM (ABI 1 to 3) with declared capabilities,
 fuel/memory limits and a signed catalog in the Plugin Manager. Start from
 [`samples/hello-plugin/`](samples/hello-plugin/) or read

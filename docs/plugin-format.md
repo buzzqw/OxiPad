@@ -372,8 +372,6 @@ Pure Rust, same interface (`oxi_plugin::BuiltinPlugin`):
 
 - **Text tools** (`oxipad.text`): sort lines, unique lines, trim,
   upper/lower case, Base64 encode/decode.
-- **Encrypt** (`oxipad.encrypt`): encrypt/decrypt the selection
-  with the AEAD envelopes (`oxi-crypto`).
 - **Git** (`oxipad.git`): read-only status, branch, log and diff.
 - **Hex viewer** (`oxipad.hex`): hex dump and decode.
 - **Compare** (`oxipad.compare`): unified diff against the clipboard,
