@@ -1792,7 +1792,7 @@ If HTTPS requests fail behind a local proxy or a network with a private CA (for 
 ### Layout
 
 - **Header:** provider selector, model selector, **↻** reload models, **⚙** AI settings, and **🗑** clear chat / start a new chat.
-- **Conversation:** fills the panel; user messages are right-aligned bubbles, assistant answers use real Markdown rendering, and warnings appear as banners. With an empty chat a welcome screen offers starter suggestions (ask about file/selection, Explain, Refactor, Docstring, Fix bug).
+- **Conversation:** fills the panel; user messages are right-aligned bubbles, assistant answers are selectable text by default (drag to select, `Ctrl+C` or right-click → **Copia selezione** / **Copia risposta** / **Seleziona tutto**), and warnings appear as banners. Enable **Options ▾ → Risposte Markdown formattate** to render assistant answers as formatted Markdown instead (not selectable). With an empty chat a welcome screen offers starter suggestions (ask about file/selection, Explain, Refactor, Docstring, Fix bug).
 - **Latest answer actions:** **📋 Copy**, **↻ Regenerate**, **⬇ To file**, **↔ Diff**, and **📄 New tab** appear directly under the latest assistant answer.
 - **Composer:** fixed at the bottom with the message box, **＋** add context, **📎** attach file, **⚡ Actions** quick-action menu, token/cost estimate, **Options ▾**, and the **Send** / **⏹ Stop** button. `Ctrl+Enter` sends.
 
@@ -1804,7 +1804,7 @@ If HTTPS requests fail behind a local proxy or a network with a private CA (for 
 | Ask about selection | Select text → **✏ Ask about selection** suggestion or context menu |
 | Quick actions | Starter cards in the empty chat or **⚡ Actions** in the composer (Explain, Refactor, Docstring, Fix bug, Optimize, Unit tests, Review, Translate comments) |
 | Context menu | Right-click in editor → 🤖 Ask AI |
-| Options | **Options ▾** above the composer: Extended Thinking, Inline edit, System prompt |
+| Options | **Options ▾** above the composer: Extended Thinking, Inline edit, Formatted Markdown responses, System prompt |
 | System prompt | Open **Options ▾** → **▶ System prompt** to customize behavior |
 | Extended Thinking | Available on reasoning-capable models, including Claude Opus and DeepSeek V4 Pro; enable it in **Options ▾** |
 | Send message | `Ctrl+Enter` or **Send** button; while streaming the button becomes **⏹ Stop** |
@@ -1824,6 +1824,7 @@ If HTTPS requests fail behind a local proxy or a network with a private CA (for 
 | **⬇ To file** *(under the latest answer)* | Applies the last AI response to the active editor, or to the active spreadsheet as CSV/Markdown table (undoable with `Ctrl+Z`); if the response contains a code block, it is extracted automatically |
 | **📄 New tab** *(under the latest answer)* | Opens the last AI response in a new empty tab |
 | **📋 Copy** *(under the latest answer)* | Copies the original Markdown response, preserving code, LaTeX, indentation, and line breaks |
+| **Select / copy part of an answer** | Drag over the assistant response text and press `Ctrl+C`, or right-click it for **Copia selezione** / **Copia risposta** / **Seleziona tutto** |
 | **↔ Diff** *(under the latest answer)* | Shows changes before applying a response to the editor |
 
 ### Thoughts Panel

@@ -275,6 +275,13 @@ pub struct Ai {
     pub system: String,
     pub input: text_editor::Content,
     pub history: Vec<Message>,
+    /// Vista formattata Markdown (opzionale); di default le risposte sono
+    /// testo selezionabile e copiabile.
+    pub formatted: bool,
+    /// Contenuti selezionabili delle risposte (indice nel messaggio).
+    response_editors: HashMap<usize, text_editor::Content>,
+    /// Testo sorgente per cui è stato creato ogni editor selezionabile.
+    response_sources: HashMap<usize, String>,
     pub pending_images: Vec<Image>,
     pub thoughts: String,
     pub thoughts_open: bool,
@@ -372,6 +379,10 @@ pub enum Edit {
     SettingsAcp(String),
     SettingsTls(bool),
     Link(String),
+    ResponseAction(usize, text_editor::Action),
+    ResponseMenu(usize),
+    SelectResponse(usize),
+    Formatted(bool),
     SettingsOpen,
     SettingsKey(usize, String),
     SettingsShow(usize),
@@ -1243,6 +1254,160 @@ fn last_response(ai: &Ai) -> Option<&str> {
         .map(|m| m.content.as_str())
 }
 
+/// Testo semplice leggibile di una risposta Markdown, usato nella vista
+/// selezionabile (senza i marcatori `**`, `#`, backtick, ecc.).
+fn markdown_plain_text(markdown: &str) -> String {
+    use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
+    let mut options = Options::empty();
+    options.insert(Options::ENABLE_TABLES);
+    options.insert(Options::ENABLE_STRIKETHROUGH);
+    options.insert(Options::ENABLE_TASKLISTS);
+    let mut out = String::with_capacity(markdown.len());
+    let mut lists: Vec<Option<u64>> = Vec::new();
+    let mut item_depth = 0usize;
+    let mut table_cell = 0usize;
+    let mut in_code = false;
+    let newline = |out: &mut String| {
+        if !out.is_empty() && !out.ends_with('\n') {
+            out.push('\n');
+        }
+    };
+    let blank_line = |out: &mut String| {
+        if !out.is_empty() && !out.ends_with("\n\n") {
+            if out.ends_with('\n') {
+                out.push('\n');
+            } else {
+                out.push_str("\n\n");
+            }
+        }
+    };
+    for event in Parser::new_ext(markdown, options) {
+        match event {
+            Event::Start(Tag::List(start)) => lists.push(start),
+            Event::End(TagEnd::List(_)) => {
+                lists.pop();
+                if item_depth == 0 {
+                    blank_line(&mut out);
+                }
+            }
+            Event::Start(Tag::Item) => {
+                item_depth += 1;
+                let marker = match lists.last_mut() {
+                    Some(Some(number)) => {
+                        let marker = format!("{number}. ");
+                        *number += 1;
+                        marker
+                    }
+                    _ => "• ".to_string(),
+                };
+                let indent = "  ".repeat(lists.len().saturating_sub(1));
+                if !out.is_empty() && !out.ends_with('\n') {
+                    out.push('\n');
+                }
+                out.push_str(&indent);
+                out.push_str(&marker);
+            }
+            Event::End(TagEnd::Item) => {
+                item_depth = item_depth.saturating_sub(1);
+                newline(&mut out);
+            }
+            Event::Start(Tag::CodeBlock(_)) => {
+                blank_line(&mut out);
+                in_code = true;
+            }
+            Event::End(TagEnd::CodeBlock) => {
+                in_code = false;
+                blank_line(&mut out);
+            }
+            Event::Start(Tag::Heading { .. }) => newline(&mut out),
+            Event::End(TagEnd::Heading(_)) => blank_line(&mut out),
+            Event::Start(Tag::Paragraph) => {}
+            Event::End(TagEnd::Paragraph) => {
+                if item_depth > 0 {
+                    newline(&mut out);
+                } else {
+                    blank_line(&mut out);
+                }
+            }
+            Event::Start(Tag::BlockQuote(_)) => {
+                newline(&mut out);
+                out.push_str("> ");
+            }
+            Event::End(TagEnd::BlockQuote(_)) => blank_line(&mut out),
+            Event::Start(Tag::Table(_)) => {
+                blank_line(&mut out);
+                table_cell = 0;
+            }
+            Event::Start(Tag::TableHead | Tag::TableRow) => table_cell = 0,
+            Event::End(TagEnd::TableRow | TagEnd::TableHead) => out.push('\n'),
+            Event::Start(Tag::TableCell) => {
+                if table_cell > 0 {
+                    out.push_str(" | ");
+                }
+                table_cell += 1;
+            }
+            Event::End(TagEnd::Table) => blank_line(&mut out),
+            Event::Start(Tag::Image { .. }) => {}
+            Event::Text(text) | Event::Code(text) => out.push_str(&text),
+            Event::SoftBreak => {
+                if in_code {
+                    out.push('\n');
+                } else {
+                    out.push(' ');
+                }
+            }
+            Event::HardBreak => out.push('\n'),
+            Event::Rule => {
+                newline(&mut out);
+                out.push_str("────────");
+                blank_line(&mut out);
+            }
+            Event::TaskListMarker(done) => {
+                out.push_str(if done { "[x] " } else { "[ ] " });
+            }
+            Event::Html(_) | Event::InlineHtml(_) => {}
+            Event::FootnoteReference(name) => {
+                out.push_str(&format!("[{name}]"));
+            }
+            Event::InlineMath(text) | Event::DisplayMath(text) => out.push_str(&text),
+            _ => {}
+        }
+    }
+    let mut cleaned = String::with_capacity(out.len());
+    for ch in out.chars() {
+        if ch == '\n' && cleaned.ends_with("\n\n") {
+            continue;
+        }
+        cleaned.push(ch);
+    }
+    cleaned.trim().to_string()
+}
+
+/// Allinea gli editor selezionabili delle risposte alla cronologia.
+fn sync_response_editors(ai: &mut Ai) {
+    let mut present = std::collections::HashSet::new();
+    for (index, message) in ai.history.iter().enumerate() {
+        if message.role != Role::Assistant {
+            continue;
+        }
+        present.insert(index);
+        let stale = ai
+            .response_sources
+            .get(&index)
+            .is_none_or(|source| source != &message.content);
+        if stale {
+            let plain = markdown_plain_text(&message.content);
+            ai.response_editors
+                .insert(index, text_editor::Content::with_text(&plain));
+            ai.response_sources.insert(index, message.content.clone());
+        }
+    }
+    ai.response_editors
+        .retain(|index, _| present.contains(index));
+    ai.response_sources
+        .retain(|index, _| present.contains(index));
+}
+
 /// Il codice della risposta, con l'a capo finale se il documento lo ha
 /// (altrimenti l'ultima riga risulterebbe cambiata).
 fn answer_like(answer: &str, document: &str) -> String {
@@ -1413,6 +1578,12 @@ fn on_event(state: &mut State, event: Stream) -> Task<Msg> {
 }
 
 pub fn update(state: &mut State, edit: Edit) -> Task<Msg> {
+    let task = update_inner(state, edit);
+    sync_response_editors(&mut state.ai);
+    task
+}
+
+fn update_inner(state: &mut State, edit: Edit) -> Task<Msg> {
     ensure_loaded(state);
     match edit {
         Edit::Provider(ProviderChoice(index)) => {
@@ -1754,6 +1925,57 @@ pub fn update(state: &mut State, edit: Edit) -> Task<Msg> {
         }
         Edit::ThoughtsToggle => state.ai.thoughts_open = !state.ai.thoughts_open,
         Edit::Link(url) => state.status = open_url(&url),
+        Edit::Formatted(on) => state.ai.formatted = on,
+        Edit::ResponseAction(index, action) => {
+            let is_edit = action.is_edit();
+            let is_pointer = matches!(
+                &action,
+                text_editor::Action::Click(_) | text_editor::Action::Drag(_)
+            );
+            if !is_edit {
+                if is_pointer {
+                    state.set_editor_keyboard(false);
+                }
+                if let Some(content) = state.ai.response_editors.get_mut(&index) {
+                    content.perform(action);
+                }
+            }
+        }
+        Edit::SelectResponse(index) => {
+            if let Some(content) = state.ai.response_editors.get_mut(&index) {
+                content.perform(text_editor::Action::SelectAll);
+            }
+            state.set_editor_keyboard(false);
+        }
+        Edit::ResponseMenu(index) => {
+            let Some(message) = state.ai.history.get(index) else {
+                return Task::none();
+            };
+            let selected = state
+                .ai
+                .response_editors
+                .get(&index)
+                .and_then(|content| content.selection())
+                .filter(|text| !text.trim().is_empty());
+            let mut items = Vec::new();
+            if let Some(selected) = selected {
+                items.push(PopupItem::Item(
+                    "Copia selezione".into(),
+                    Msg::CopyText(selected),
+                ));
+            }
+            items.push(PopupItem::Item(
+                "Copia risposta".into(),
+                Msg::CopyText(message.content.clone()),
+            ));
+            if !state.ai.formatted {
+                items.push(PopupItem::Item(
+                    "Seleziona tutto".into(),
+                    Msg::Ai(Edit::SelectResponse(index)),
+                ));
+            }
+            return crate::update(state, Msg::PopupOpen(items));
+        }
         Edit::SettingsOpen => {
             state.ai_settings = Some(SettingsUi {
                 keys: PROVIDERS
@@ -2055,6 +2277,18 @@ fn composer_editor_style(
     }
 }
 
+fn response_editor_style(
+    c: Chrome,
+) -> impl Fn(&iced::Theme, text_editor::Status) -> text_editor::Style {
+    move |_, _| text_editor::Style {
+        background: Background::Color(Color::TRANSPARENT),
+        border: Border::default(),
+        placeholder: c.text_dim,
+        value: c.text,
+        selection: Color::from_rgba8(0x30, 0x8c, 0xc6, 0.35),
+    }
+}
+
 fn with_tip<'a>(c: Chrome, elem: Element<'a, Msg>, tip: &str) -> Element<'a, Msg> {
     if tip.is_empty() {
         return elem;
@@ -2280,7 +2514,7 @@ pub fn view(state: &State) -> Element<'_, Msg> {
             Role::Assistant => {
                 let is_last = Some(index) == last_assistant;
                 let mut block = column![].spacing(4).width(Length::Fill);
-                block = block.push(
+                let markdown_view = || -> Element<'_, Msg> {
                     container(
                         markdown::view(message.items.items(), {
                             let mut settings =
@@ -2294,8 +2528,27 @@ pub fn view(state: &State) -> Element<'_, Msg> {
                         .map(|url| Msg::Ai(Edit::Link(url))),
                     )
                     .padding(Padding::from([2.0, 4.0]))
-                    .width(Length::Fill),
-                );
+                    .width(Length::Fill)
+                    .into()
+                };
+                let content: Element<'_, Msg> = if !ai.formatted
+                    && let Some(editor) = ai.response_editors.get(&index)
+                {
+                    let editor = text_editor(editor)
+                        .height(Length::Shrink)
+                        .size(12)
+                        .padding(Padding::from([2.0, 4.0]))
+                        .style(response_editor_style(c))
+                        .on_action(move |action| Msg::Ai(Edit::ResponseAction(index, action)));
+                    mouse_area(editor)
+                        .on_right_press(Msg::Ai(Edit::ResponseMenu(index)))
+                        .into()
+                } else {
+                    mouse_area(markdown_view())
+                        .on_right_press(Msg::Ai(Edit::ResponseMenu(index)))
+                        .into()
+                };
+                block = block.push(content);
                 if is_last && !ai.thoughts.is_empty() {
                     block = block.push(thoughts_block(ai, c));
                     thoughts_rendered = true;
@@ -2369,6 +2622,13 @@ pub fn view(state: &State) -> Element<'_, Msg> {
             iced::widget::checkbox(ai.inline)
                 .label(crate::i18n::tr("Modifica inline"))
                 .on_toggle(|on| Msg::Ai(Edit::Inline(on)))
+                .size(13)
+                .text_size(11),
+        );
+        toggles = toggles.push(
+            iced::widget::checkbox(ai.formatted)
+                .label(crate::i18n::tr("Risposte Markdown formattate"))
+                .on_toggle(|on| Msg::Ai(Edit::Formatted(on)))
                 .size(13)
                 .text_size(11),
         );
@@ -2979,6 +3239,34 @@ mod tests {
             "ollama",
             "provider ricordato"
         );
+    }
+
+    #[test]
+    fn ai_responses_are_selectable_plain_text_and_cannot_be_edited() {
+        use crate::menu_audit::{Doc, Env, fresh};
+        let env = Env::new("ai-selectable");
+        let (mut state, _) = fresh(&env, 1, Doc::Md);
+        assert!(!state.ai.formatted, "default selezionabile");
+        state.ai.history.push(Message::new(
+            Role::Assistant,
+            "Ciao **mondo**\n\n- uno\n- due\n".into(),
+        ));
+        let _ = update(&mut state, Edit::Formatted(false));
+        let text = state.ai.response_editors[&0].text();
+        assert_eq!(text, "Ciao mondo\n\n• uno\n• due");
+        let _ = update(&mut state, Edit::SelectResponse(0));
+        let selection = state.ai.response_editors[&0]
+            .selection()
+            .unwrap_or_default();
+        assert!(selection.contains("Ciao mondo"), "{selection}");
+        let _ = update(
+            &mut state,
+            Edit::ResponseAction(0, text_editor::Action::Edit(text_editor::Edit::Insert('x'))),
+        );
+        assert_eq!(state.ai.response_editors[&0].text(), text);
+        assert!(state.ai.response_editors[&0].selection().is_some());
+        let _ = update(&mut state, Edit::ResponseMenu(0));
+        assert!(state.popup_menu.is_some(), "menu contestuale Copia");
     }
 
     #[test]
