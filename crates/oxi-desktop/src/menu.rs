@@ -3836,6 +3836,25 @@ fn plugin_menu(ctx: &Context) -> Vec<Entry> {
         if upstream_items > 0 && items.len() > upstream_items {
             items.insert(upstream_items, Entry::Sep);
         }
+        if plugin.name == "Encrypt" {
+            items.push(Entry::Sep);
+            items.push(Entry::Item {
+                label: "AES-256-GCM".to_string(),
+                action: Action::CryptoAlgorithm("aes-gcm"),
+                shortcut: "".into(),
+                check: Some(ctx.crypto_algorithm == "aes-gcm"),
+                enabled: true,
+                radio: true,
+            });
+            items.push(Entry::Item {
+                label: "ChaCha20-Poly1305".to_string(),
+                action: Action::CryptoAlgorithm("chacha20"),
+                shortcut: "".into(),
+                check: Some(ctx.crypto_algorithm == "chacha20"),
+                enabled: true,
+                radio: true,
+            });
+        }
         // Il pannello Git si apre da qui: in Visualizza upstream non c'è.
         if plugin.name == "Git" {
             items.push(action_item("Pannello Git", Action::LeftPanel(6)));
