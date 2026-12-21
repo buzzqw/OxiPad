@@ -212,7 +212,11 @@ impl State {
     /// Applica una sola volta per sessione il layout LaTeX automatico
     /// quando viene caricato un documento `.tex` e l'opzione è attiva.
     pub(crate) fn maybe_apply_latex_layout(&mut self, is_latex: bool) {
-        if !is_latex || !self.settings.latex_layout_on_open() || self.latex_layout_auto_applied {
+        if self.restoring_session
+            || !is_latex
+            || !self.settings.latex_layout_on_open()
+            || self.latex_layout_auto_applied
+        {
             return;
         }
         apply_latex_layout(self);
@@ -695,26 +699,32 @@ pub(crate) fn update_panels(state: &mut State, msg: Msg) -> Task<Msg> {
                 state.panels.docks_open = 0;
                 state.set_editor_keyboard(true);
             }
+            let layout_task = reconcile_panel_layout(state);
             state.save_workspace();
+            return layout_task;
         }
         Msg::ToggleBottomPanel => {
             state.focus_mode = false;
             state.panels.bottom_open = !state.panels.bottom_open;
+            let layout_task = reconcile_panel_layout(state);
             state.save_workspace();
+            return layout_task;
         }
         Msg::ToggleRightPanel => {
             state.focus_mode = false;
             state.panels.right_open = !state.panels.right_open;
+            let layout_task = reconcile_panel_layout(state);
             state.save_workspace();
             if state.panels.right_open {
                 state.refresh_outline();
                 state.refresh_markdown();
                 let request = request_pdf_preview(state);
                 return match pdf_scroll_restore_active_task(state) {
-                    Some(scroll) => Task::batch([request, scroll]),
-                    None => request,
+                    Some(scroll) => Task::batch([layout_task, request, scroll]),
+                    None => Task::batch([layout_task, request]),
                 };
             }
+            return layout_task;
         }
         Msg::CloseDock(index) => {
             // I pannelli ≥12 (anteprima/inferiori) non hanno bit legacy:

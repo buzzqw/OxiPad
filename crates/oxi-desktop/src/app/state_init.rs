@@ -229,6 +229,7 @@ impl State {
             prefs_filter: String::new(),
             tab_word_wrap: HashMap::new(),
             latex_layout_auto_applied: false,
+            restoring_session: false,
             fl_preset: None,
             toolbar_dialog: None,
             focus_mode,
@@ -526,6 +527,7 @@ impl State {
         // il file richiesto si aggiunge dopo le schede salvate e diventa
         // attivo. Così non si perde il lavoro già aperto.
         let mut restored = false;
+        state.restoring_session = true;
         if let Some(workspace) = &workspace
             && !workspace.tabs.is_empty()
         {
@@ -566,6 +568,7 @@ impl State {
                 }
             }
         }
+        state.restoring_session = false;
         // Il file esplicito arriva dopo il ripristino e diventa la scheda
         // attiva (`OpenPaths` attiva l'ultimo percorso).
         if from_cli_paths {
@@ -583,6 +586,20 @@ impl State {
         }
         state.restore_cursors(workspace.as_ref());
         state.restore_unsaved(workspace.as_ref());
+        // I buffer senza nome ripristinati possono aver attivato un nuovo
+        // tab: riporta il focus sulla scheda attiva della sessione.
+        if !from_cli_paths
+            && gotos.is_empty()
+            && let Some(workspace) = &workspace
+            && let Some(tab) = state
+                .model
+                .snapshot()
+                .tabs
+                .get(workspace.active)
+                .map(|t| t.id)
+        {
+            state.model.apply(Command::ActivateTab(tab));
+        }
         // Gli specificatori `file:riga:colonna` arrivano per ultimi: il
         // cursore richiesto vince su quello ripristinato dalla sessione.
         for spec in gotos {

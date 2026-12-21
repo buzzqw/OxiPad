@@ -430,7 +430,8 @@ impl State {
                                     label.unwrap_or("UTF-8")
                                 );
                             }
-                            let is_latex = matches!(extension.as_str(), "tex" | "ltx" | "latex");
+                            let is_latex = matches!(extension.as_str(), "tex" | "ltx" | "latex")
+                                && self.active() == Some(tab);
                             self.maybe_apply_latex_layout(is_latex);
                         }
                         Err(error) => {

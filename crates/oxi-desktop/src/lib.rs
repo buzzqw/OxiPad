@@ -2177,6 +2177,9 @@ struct State {
     tab_word_wrap: HashMap<TabId, bool>,
     /// Il layout LaTeX automatico è già stato applicato in questa sessione.
     latex_layout_auto_applied: bool,
+    /// Ripristino di una sessione in corso: il layout salvato non va
+    /// toccato dal layout automatico dei `.tex` caricati in background.
+    restoring_session: bool,
     /// Preset Function List selezionato nelle Preferenze (per i pattern).
     fl_preset: Option<String>,
     toolbar_dialog: Option<customize_toolbar::Dialog>,
@@ -11071,6 +11074,79 @@ mod goal_completion_tests {
         assert!(state.panels.panel_open(5));
         assert!(state.panels.panel_open(13));
         assert!(state.panels.panel_open(oxi_session::PANEL_PREVIEW));
+    }
+
+    #[test]
+    fn restoring_a_session_keeps_closed_panels_and_active_tab_with_tex_in_background() {
+        use crate::menu_audit::Env;
+        let env = Env::new("restore-closed-panels");
+        let tex = env.file("sfondo.tex");
+        let md = env.file("nota.md");
+        fs::write(&tex, "\\section{Sfondo}\nTesto.\n").unwrap();
+        fs::write(&md, "# Nota\nTesto.\n").unwrap();
+        let mut settings =
+            AppSettings::load_from(env.root.join("cfg-restore-closed/settings.toml"), None);
+        assert!(settings.toggle_latex_layout_on_open());
+        let workspace = Workspace {
+            schema: WORKSPACE_SCHEMA,
+            active: 1,
+            tabs: vec![
+                WorkspaceTab::new(tex.clone()),
+                WorkspaceTab::new(md.clone()),
+            ],
+            panels: Panels::default(),
+            unsaved: vec![UnsavedContent {
+                content: "senza nome".into(),
+                path: None,
+                spreadsheet_source: None,
+                odt_source: None,
+                sheet: false,
+                line: 1,
+                col: 0,
+            }],
+        };
+        let (state, _task) = State::create(
+            settings.clone(),
+            Some(workspace),
+            Vec::new(),
+            false,
+            &[],
+            false,
+        );
+        assert!(!state.panels.panel_open(1), "Struttura riaperta");
+        assert!(!state.panels.panel_open(5), "Include riaperto");
+        assert!(
+            !state.panels.panel_open(oxi_session::PANEL_PREVIEW),
+            "Anteprima riaperta"
+        );
+        assert_eq!(
+            state.active().and_then(|tab| {
+                state
+                    .model
+                    .snapshot()
+                    .tabs
+                    .iter()
+                    .find(|entry| entry.id == tab)
+                    .and_then(|entry| entry.path.clone())
+            }),
+            Some(md.clone()),
+            "focus perso dopo il ripristino di un buffer senza nome"
+        );
+        // Anche con il layout salvato chiuso, un tex attivo ripristinato
+        // non riapre i pannelli.
+        let workspace_tex = Workspace {
+            schema: WORKSPACE_SCHEMA,
+            active: 0,
+            tabs: vec![WorkspaceTab::new(tex)],
+            panels: Panels::default(),
+            unsaved: Vec::new(),
+        };
+        let (state_tex, _) =
+            State::create(settings, Some(workspace_tex), Vec::new(), false, &[], false);
+        assert!(!state_tex.panels.panel_open(1));
+        assert!(!state_tex.panels.panel_open(5));
+        assert!(!state_tex.panels.panel_open(oxi_session::PANEL_PREVIEW));
+        let _ = fs::remove_dir_all(&env.root);
     }
 
     #[test]

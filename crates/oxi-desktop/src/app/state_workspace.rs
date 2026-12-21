@@ -280,6 +280,7 @@ impl State {
 
     /// Sostituisce lo stato corrente con una sessione salvata.
     pub(crate) fn load_workspace(&mut self, workspace: &Workspace) {
+        self.restoring_session = true;
         let tabs: Vec<TabId> = self
             .model
             .snapshot()
@@ -353,11 +354,21 @@ impl State {
         }
         self.restore_cursors(Some(workspace));
         self.restore_unsaved(Some(workspace));
+        if let Some(tab) = self
+            .model
+            .snapshot()
+            .tabs
+            .get(workspace.active)
+            .map(|tab| tab.id)
+        {
+            self.model.apply(Command::ActivateTab(tab));
+        }
         self.refresh_outline();
         self.refresh_markdown();
         self.refresh_spreadsheet();
         self.sync_file_browser_root();
         self.refresh_file_browser();
         self.refresh_project_includes();
+        self.restoring_session = false;
     }
 }
