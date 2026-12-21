@@ -38,6 +38,9 @@ A release is "complete" only when every item is verified:
    `oxipad-<tag>-windows-x86_64.exe` (+ `.sha256`) to the release.
 4. GitHub release `OxiPad <version>` with the 4 Linux assets
    (`gh release create v<version> dist/oxipad-<tag>-linux-x86_64*`).
+   Release notes must be in **English** and cover **everything done since
+   the previous published release** (`git log v<previous>..v<new>`), not
+   only the last commits.
 5. Wait for the Windows workflow to be `success` and verify that
    all 6 assets are present on the release page.
 6. `sha256sum -c` on the downloaded assets (or in `dist/`) before announcing.

@@ -72,6 +72,12 @@ reference data under `fixtures/`.
     the same batch and verify with `python3 tools/i18n_check.py --strict`
     (the Rust test `i18n::tests::all_ui_tables_have_the_english_keys`
     enforces the same rule).
+12. **Release notes in English and complete (maintainer rule, 2026-12-21):**
+    the GitHub release description must always be written in English and
+    must cover **everything done since the previous published release** to
+    the new one (all commits/features/fixes in between, not just the last
+    batch). Before publishing, review
+    `git log v<previous>..v<new>` and the diff to build the full changelog.
 
 ## Commands
 
