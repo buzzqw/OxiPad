@@ -2233,6 +2233,18 @@ fn check(
             ensure!(state.crypto.is_some(), "dialogo cifratura non aperto");
             state.crypto = None;
         }
+        Action::CryptoAlgorithm(algorithm) => {
+            let expected = if *algorithm == "chacha20" {
+                "chacha20"
+            } else {
+                "aes-gcm"
+            };
+            ensure!(
+                state.settings.encrypt_algorithm() == expected,
+                "algoritmo non salvato: {}",
+                state.settings.encrypt_algorithm()
+            );
+        }
         Action::ContextHelp => {
             ensure!(state.help.is_some(), "aiuto contestuale non aperto");
             state.help = None;
@@ -7495,7 +7507,11 @@ fn ctrl_f_quick_search_f3_advances_without_enter() {
     drive(&mut state, task, &mut rt);
     assert!(
         state.incremental.is_some(),
-        "Ctrl+F non apre la barra incrementale"
+        "Ctrl+F non apre la barra di ricerca"
+    );
+    assert!(
+        state.settings.quick_search() && state.settings.toolbar(),
+        "Ctrl+F non mostra la barra di ricerca rapida nella toolbar"
     );
     assert!(!state.editor_keyboard, "l'editor riceve ancora i tasti");
     // Digitazione nel campo toolbar: nessuna Invio, cerca subito.
@@ -9288,23 +9304,6 @@ fn floating_panels_toggle_drag_and_incremental_bar_moves() {
     let _ = update(&mut state, Msg::FloatPanelClose(13));
     assert!(!state.floating_panels.contains_key(&13));
     assert!(!state.panels.panel_open(13));
-    // Barra Ctrl+F: si apre, si trascina dalla maniglia, la posizione
-    // si salva al rilascio nelle impostazioni.
-    let _ = incremental::open(&mut state);
-    assert!(state.incremental.is_some());
-    let _ = update(&mut state, Msg::Pointer(iced::Point::new(400.0, 200.0)));
-    let _ = update(&mut state, Msg::Incremental(incremental::Edit::DragStart));
-    assert!(
-        state
-            .incremental
-            .as_ref()
-            .is_some_and(|bar| bar.float_drag.is_some())
-    );
-    let _ = update(&mut state, Msg::Pointer(iced::Point::new(600.0, 350.0)));
-    let bar_pos = state.incremental.as_ref().and_then(|bar| bar.float_pos);
-    assert_eq!(bar_pos, Some((410.0, 234.0)));
-    let _ = update(&mut state, Msg::PointerRelease);
-    assert_eq!(state.settings.incremental_pos(), bar_pos);
     let _ = fs::remove_dir_all(&env.root);
 }
 

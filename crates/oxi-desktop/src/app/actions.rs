@@ -596,6 +596,15 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
         }
         Action::EncryptText => return update(state, Msg::Crypto(crypto_dialog::Edit::Open(false))),
         Action::DecryptText => return update(state, Msg::Crypto(crypto_dialog::Edit::Open(true))),
+        Action::CryptoAlgorithm(algorithm) => {
+            state.set_encrypt_algorithm(algorithm);
+            let label = if state.settings.encrypt_algorithm() == "chacha20" {
+                "ChaCha20-Poly1305"
+            } else {
+                "AES-256-GCM"
+            };
+            state.status = format!("{}: {label}", i18n::tr("Algoritmo"));
+        }
         Action::FormatDocument => {
             let detected = state
                 .active_editor()
@@ -1381,8 +1390,14 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
             state.set_editor_keyboard(false);
         }
         Action::QuickSearch => {
-            // Ricerca rapida e incrementale sono la stessa barra: Ctrl+F
-            // la apre (cerca mentre si digita, F3/Shift+F3 scorrono).
+            // Una sola barra di ricerca (quella rapida nella toolbar):
+            // Ctrl+F la mostra se nascosta e le dà il fuoco.
+            if !state.settings.toolbar() {
+                state.settings.toggle_toolbar();
+            }
+            if !state.settings.quick_search() {
+                state.settings.toggle_quick_search();
+            }
             return incremental::open_for_quick_search(state);
         }
         Action::ToggleQuickSearch => {
@@ -1391,18 +1406,20 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
             if state.settings.quick_search() && state.settings.toolbar() {
                 // Il campo di ricerca rapida prende il fuoco: senza questo
                 // anche l'editor riceveva i tasti digitati e li inseriva nel
-                // documento. Un clic nell'editor riattiva la tastiera. Se la
-                // barra incrementale è aperta, il fuoco va lì (stessa query).
+                // documento. Un clic nell'editor riattiva la tastiera.
                 state.set_editor_keyboard(false);
                 return if state.incremental.is_some() {
-                    // operation::focus(FIELD) via open_for_quick_search.
                     incremental::open_for_quick_search(state)
                 } else {
                     operation::focus(QUICK_SEARCH_INPUT)
                 };
             }
-            if !state.settings.quick_search() && state.incremental.is_none() {
-                state.set_editor_keyboard(true);
+            if !state.settings.quick_search() {
+                if state.incremental.is_some() {
+                    incremental::close(state);
+                } else {
+                    state.set_editor_keyboard(true);
+                }
             }
         }
         Action::ToggleLangToolbar => {
@@ -1723,6 +1740,12 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
             if state.incremental.is_some() {
                 incremental::close(state);
             } else {
+                if !state.settings.toolbar() {
+                    state.settings.toggle_toolbar();
+                }
+                if !state.settings.quick_search() {
+                    state.settings.toggle_quick_search();
+                }
                 return incremental::open(state);
             }
         }

@@ -431,11 +431,9 @@ Navigate with `↑`/`↓`, confirm with `Enter`, close with `Esc`. In code files
 
 ### Quick Search Bar (`Ctrl+F`) and Incremental Search (`Ctrl+Shift+F2`)
 
-> **Area in evolution.** The quick-search field, the incremental bar and the Find dock below are being reworked in the current worktree; this documents the code as of the manual pass (`crates/oxi-desktop/src/incremental.rs`, `find_dock.rs`, `toolbars.rs`). Re-check these paragraphs when that work lands.
+**View → Quick Search Bar** (`view/quick_search`, off by default) shows the single search field in the toolbar. **Search → Quick Search…** (`Ctrl+F`) shows the bar if it is hidden, focuses the field so you can type immediately, and does not reset an already-active search. **Search → Incremental Search** (`Ctrl+Shift+F2`, a checkable menu item) toggles the same search bar. There is no second floating search bar: quick search and incremental search share this one field.
 
-**View → Quick Search Bar** (`view/quick_search`, off by default) shows a search field in the toolbar. **Search → Quick Search…** (`Ctrl+F`) shows it and focuses it — if a document is open — without resetting an already-open incremental bar. Typing in that field drives the same incremental engine: matches are computed for the active document (literal text with typographic-quote/dash and accent equivalence, or a regex when enabled), highlighted in the editor, and `◀`/`▶` step through them (`F3`/`Shift+F3` also advance). A single-line selection is copied into the field when the bar opens. (The prefixed `>`/`:`/`@` modes belong to **Goto Anything**, next paragraph.)
-
-**Search → Incremental Search** (`Ctrl+Shift+F2`, a checkable menu item) opens the incremental bar above the status bar: a query field with Case / Regex / Word toggles, a `current / total` counter (or “none”, or “regex ✗” for an invalid pattern), `F3`/`Shift+F3` stepping, and `Esc` to close (which also clears the editor highlights). Results refresh after edits or tab switches; at most 10,000 matches are kept. The navigation jump lands on the last occurrence starting before the caret.
+The bar contains the query field, a `current / total` counter (or “none”, or “regex ✗” for an invalid pattern), the **Case** (`Aa`), **Regex** (`.*`) and **Word** (`\b`) toggles, `◀`/`▶` stepping (`F3`/`Shift+F3` also advance), and `✕`/`Esc` to close (which clears the editor highlights and returns focus to the editor). Typing searches the active document as you type: matches are highlighted in the editor, and the navigation jump lands on the last occurrence starting before the caret. In literal mode typographic quotes/dashes and accented forms are equivalent. A single-line selection is copied into the field when the bar opens. Results refresh after edits or tab switches; at most 10,000 matches are kept. (The prefixed `>`/`:`/`@` modes belong to **Goto Anything**, next paragraph.)
 
 ### Find and Replace Panel (`Ctrl+Shift+F` / `Ctrl+H`)
 
@@ -505,9 +503,9 @@ Search (and optionally replace) in all files open in tabs.
 |---|---|
 | Go to line | `Ctrl+G` |
 | Go to matching bracket | `Ctrl+]` |
-| Inline incremental search | `Ctrl+Shift+F2` |
+| Search bar / incremental search (toggle) | `Ctrl+Shift+F2` |
 
-The incremental bar (above) recomputes matches whenever the document fingerprint changes, so results always belong to the current text. **Search → Replace in Files…** is a separate menu entry (no shortcut) opening the directory replace flow; **Search → Find and Replace in Directory…** is `Ctrl+Alt+F` and **Find and Replace in Open Documents** is `Ctrl+Shift+H` (requires a document). Replace requires a writable document; Quick Search, Find, Find Next/Previous, Go to Line, Go to Match and the bookmark/mark items require a document.
+The search bar above recomputes matches whenever the document fingerprint changes, so results always belong to the current text. **Search → Replace in Files…** is a separate menu entry (no shortcut) opening the directory replace flow; **Search → Find and Replace in Directory…** is `Ctrl+Alt+F` and **Find and Replace in Open Documents** is `Ctrl+Shift+H` (requires a document). Replace requires a writable document; Quick Search, Find, Find Next/Previous, Go to Line, Go to Match and the bookmark/mark items require a document.
 
 ---
 
@@ -939,7 +937,7 @@ about 3 seconds on an Intel N97).
 | **Reload Configuration** | Re-reads the settings file from disk |
 | **Open Terminal Here** | Opens the terminal panel in the current file's directory |
 | **Format Document / Format Selection** (`Ctrl+Alt+Shift+D` / `Ctrl+Alt+Shift+S`) | Run the configured external formatter (Tools → **Formatter Preferences…**); distinct from Text → Format Document and from the LSP formatter |
-| **Encrypt Selected Text… / Decrypt Selected Text…** (`Ctrl+Shift+E` / `Ctrl+Shift+W`) | AES-256-GCM (default) or ChaCha20-Poly1305 (see Plugins) |
+| **Encrypt Selected Text… / Decrypt Selected Text…** (`Ctrl+Shift+E` / `Ctrl+Shift+W`) | AES-256-GCM (default) or ChaCha20-Poly1305; the default is selectable in **Tools → Encrypt/Decrypt** (radio items) or **Plugins → Plugin Manager…** (Encrypt), and the dialog also lets you switch algorithm per operation |
 | **Open Settings (file)…** | Opens the TOML settings file itself in the editor |
 
 ### Line Operations (Tools → Line Operations)
@@ -983,6 +981,8 @@ Advanced operations on document lines. Applied to the selection (if present) or 
 ## 10. Plugins
 
 OxiPad has two plugin kinds. **Built-in Rust plugins** (in the `oxi-plugin` crate) are: Text Tools, Encrypt, Git, Hex Viewer, Compare & Merge, Code Formatter, REST Client, Web Search, LanguageTool, Spreadsheet, AI Assistant, Database, FTP/SFTP/SMB Navigator, Rich Text (conversions), Advanced Search — plus two built-in panels that are not registry plugins: Clipboard History and the PDF Viewer. Their commands appear under **Plugins → …** (Clipboard History `Ctrl+Alt+V`, Compare & Merge `F9`, Advanced Search `Ctrl+Alt+F`, AI Assistant `Ctrl+Alt+A`, REST Client `Ctrl+Alt+R`, Hex Viewer `Ctrl+Alt+H`), in upstream order; plugins disabled in the Plugin Manager (`plugin/disabled`) are hidden. Generic plugin commands need a document open.
+
+The built-in **Encrypt** plugin has an algorithm option (AES-256-GCM or ChaCha20-Poly1305) in **Plugins → Plugin Manager…** when Encrypt is selected, stored in `plugin/encrypt_algorithm`; the same choice is available as radio items in **Tools → Encrypt/Decrypt**, in the plugin panel (algorithm field) and in the Encrypt/Decrypt dialog. It is used by **Ctrl+Shift+E/W**, by **Plugins → Encrypt** and by the dialog.
 
 **External signed WASM plugins** are managed from **Plugins → Plugin Manager…** (*Installed* and *Catalog* tabs). The catalog is a signed `index.json` at `plugin/catalog_url` (default: `https://raw.githubusercontent.com/buzzqw/OxiPad/master/catalog/index.json`, i.e. the `catalog/` folder of this repository); install/update/uninstall verify the index signature (Ed25519), per-file size and SHA-256, the plugin signature and id/version match, and replace files atomically. `file://` catalogs work for local testing. **Honest state:** the repository is public, but no signed catalog is published yet (`catalog/` currently contains only an unsigned placeholder `index.json`) and builds without the official signing key refuse catalog installs — both are shown in the dialog. Maintainers build/sign a catalog with `oxipad-plugin-sign catalog`. The sample plugin in `samples/hello-plugin/` shows the manifest format.
 
@@ -1037,7 +1037,7 @@ Plugin command entries exposed in the Plugins submenus:
 | **Code Formatter** | `Ctrl+Alt+Shift+D` / `Ctrl+Alt+Shift+S` | Format the document or selection through the available formatter |
 | **Compare & Merge** | `F9` | Editable two- or three-way comparison with syntax highlighting and synchronized scrolling |
 | **Database** | — | SQL client for SQLite, PostgreSQL, MySQL with AI query generation |
-| **Encrypt/Decrypt** | `Ctrl+Shift+E` / `Ctrl+Shift+W` | AES-256-GCM and ChaCha20-Poly1305 encryption of selected text or the entire file |
+| **Encrypt/Decrypt** | `Ctrl+Shift+E` / `Ctrl+Shift+W` | AES-256-GCM and ChaCha20-Poly1305 encryption of selected text or the entire file; default algorithm selectable in the plugin options (Plugin Manager) or **Tools → Encrypt/Decrypt** |
 | **FTP Browser** | — | Browse and edit files on FTP servers |
 | **Rich Text** | — | Built-in conversions on the selection/document: Markdown → HTML, Markdown → plain text, HTML → text, plain text → HTML, RTF → text (see [section 23](#23-rich-text-editor)) |
 | **Spreadsheet** | — | Full editor for CSV, XLSX, XLS, ODS (see [section 22](#22-spreadsheet)) |
@@ -1101,7 +1101,7 @@ With tokens configured, you can create Pull Requests (GitHub) and Merge Requests
 
 ## 11. Side and Bottom Panels
 
-All panels dock to any of the four areas (left/right/top/bottom) and can be tabbed with each other: drag a panel title (or tab) to an edge/centre drop target — the drag is transacted, with snapshot cancel via `Esc`/right-click — or use the ▲▼◀▶ buttons in the panel header. The layout persists in the session. Every panel can also be **detached into its own OS window** ("Detach into window" in the header/tab context menu): the detached window shows only that panel — handy on a second monitor — and its header button (or closing the window) puts the panel back where it was. Every panel can also **float inside the main window**: drag its tab/title into the middle of the editor and release (or choose **Floating** in the header/tab context menu). The floating panel is dragged by its whole header; dragging it towards an edge lights the magnetic drop strip and docks it into that area on release (full height left/right, full width top/bottom); **Return to dock** in its header puts it back. Positions persist in `view/floating_panels` (detached windows in `view/detached_panels`); floating and detached are mutually exclusive. The Find panel uses its own floating mode (`find/floating`, section 4), and the incremental `Ctrl+F` bar is a draggable overlay whose position is remembered (`search/incremental_pos`). The left column holds 12 tabs (File, Structure, Plugins, Search in Files, Project, Include, Git, JSON/XML Structure, Hex Viewer, Web Search, AI Assistant, FTP/SFTP/SMB Navigator); the bottom panel holds Build, Terminal, Clipboard and Data (CSV). The bottom area is placed under the editor only, while left and right areas run the full height of the central row, so a side Preview panel extends down to the bottom edge. Clickable rows in panels and forms (search results, occurrences, references, history, file/project/git lists, presets, palette entries) show a hand cursor and highlight on hover, with a tooltip describing the click action where useful.
+All panels dock to any of the four areas (left/right/top/bottom) and can be tabbed with each other: drag a panel title (or tab) to an edge/centre drop target — the drag is transacted, with snapshot cancel via `Esc`/right-click — or use the ▲▼◀▶ buttons in the panel header. The layout persists in the session. Every panel can also be **detached into its own OS window** ("Detach into window" in the header/tab context menu): the detached window shows only that panel — handy on a second monitor — and its header button (or closing the window) puts the panel back where it was. Every panel can also **float inside the main window**: drag its tab/title into the middle of the editor and release (or choose **Floating** in the header/tab context menu). The floating panel is dragged by its whole header; dragging it towards an edge lights the magnetic drop strip and docks it into that area on release (full height left/right, full width top/bottom); **Return to dock** in its header puts it back. Positions persist in `view/floating_panels` (detached windows in `view/detached_panels`); floating and detached are mutually exclusive. The Find panel uses its own floating mode (`find/floating`, section 4); the `Ctrl+F` quick/incremental search bar lives in the main toolbar (section 4). The left column holds 12 tabs (File, Structure, Plugins, Search in Files, Project, Include, Git, JSON/XML Structure, Hex Viewer, Web Search, AI Assistant, FTP/SFTP/SMB Navigator); the bottom panel holds Build, Terminal, Clipboard and Data (CSV). The bottom area is placed under the editor only, while left and right areas run the full height of the central row, so a side Preview panel extends down to the bottom edge. Clickable rows in panels and forms (search results, occurrences, references, history, file/project/git lists, presets, palette entries) show a hand cursor and highlight on hover, with a tooltip describing the click action where useful.
 
 ### File Browser (`Ctrl+Shift+E`)
 Left panel with the directory structure. Double-click a file to open it in the editor.
@@ -1615,7 +1615,7 @@ comments) from the LaTeX menu; they stay in the command palette
 | `Ctrl+H` | Open Replace dialog |
 | `F3` | Find next |
 | `Shift+F3` | Find previous |
-| `Ctrl+Shift+F2` | Inline incremental search |
+| `Ctrl+Shift+F2` | Search bar / incremental search (toggle) |
 | `Ctrl+Alt+F` | Find and Replace in Directory |
 | `Ctrl+G` | Go to line |
 | `Ctrl+]` | Go to matching bracket |

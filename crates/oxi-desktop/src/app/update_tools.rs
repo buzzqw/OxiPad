@@ -272,6 +272,9 @@ pub(crate) fn update_tools(state: &mut State, msg: Msg) -> Task<Msg> {
             state.set_editor_keyboard(false);
         }
         Msg::PluginPanelInput(plugin, panel, widget, value) => {
+            if plugin == "oxipad.encrypt" && panel == "encrypt" && widget == "algorithm" {
+                state.settings.set_encrypt_algorithm(&value);
+            }
             state
                 .plugin_panel_inputs
                 .insert((plugin, panel, widget), value);

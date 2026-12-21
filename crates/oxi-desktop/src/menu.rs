@@ -95,6 +95,8 @@ pub enum Action {
     EncryptText,
     /// «Decifra testo selezionato…» (Ctrl+Shift+W).
     DecryptText,
+    /// Algoritmo predefinito di Cifra/Decifra (`aes-gcm` / `chacha20`).
+    CryptoAlgorithm(&'static str),
     WrapEnvironment,
     InsertLineBreak,
     Wrap(&'static str, &'static str),
@@ -1150,6 +1152,8 @@ pub struct Context {
     /// Il pannello laterale sta a destra invece che a sinistra.
     pub left_on_right: bool,
     pub preview_position: PreviewPosition,
+    /// Algoritmo predefinito del plugin Cifra/Decifra.
+    pub crypto_algorithm: &'static str,
 }
 
 struct Builder {
@@ -2847,6 +2851,23 @@ fn tools_menu(ctx: &Context) -> Vec<Entry> {
                     enabled: doc,
                     radio: false,
                 },
+                Entry::Sep,
+                Entry::Item {
+                    label: "AES-256-GCM".to_string(),
+                    action: Action::CryptoAlgorithm("aes-gcm"),
+                    shortcut: "".into(),
+                    check: Some(ctx.crypto_algorithm == "aes-gcm"),
+                    enabled: true,
+                    radio: true,
+                },
+                Entry::Item {
+                    label: "ChaCha20-Poly1305".to_string(),
+                    action: Action::CryptoAlgorithm("chacha20"),
+                    shortcut: "".into(),
+                    check: Some(ctx.crypto_algorithm == "chacha20"),
+                    enabled: true,
+                    radio: true,
+                },
             ],
         )
         // Extra di OxiPad (dopo le voci dell'upstream, come vuole il
@@ -4192,6 +4213,7 @@ mod tests {
             disabled_plugins: Vec::new(),
             left_on_right: false,
             preview_position: PreviewPosition::Right,
+            crypto_algorithm: "aes-gcm",
         }
     }
 

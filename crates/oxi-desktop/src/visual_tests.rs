@@ -1466,16 +1466,18 @@ fn incremental_search_bar_finds_while_typing() {
         })
     });
     let _ = run_action(&mut state, Action::IncrementalSearch);
-    let _ = update(
-        &mut state,
-        Msg::Incremental(incremental::Edit::Query("rosa".into())),
-    );
+    let _ = update(&mut state, Msg::QuickSearchInput("rosa".into()));
     let selection = |state: &State| {
         let editor = state.active_editor().unwrap();
         (editor.selection().anchor.0, editor.selection().head.0)
     };
     assert_eq!(selection(&state), (0, 4));
     assert!(visible(&state, "1 / 3").is_some(), "conteggio assente");
+    assert!(visible(&state, "☐ Aa").is_some(), "opzione Case assente");
+    assert!(visible(&state, "☐ .*").is_some(), "opzione Regex assente");
+    assert!(visible(&state, "☐ \\b").is_some(), "opzione Word assente");
+    let _ = update(&mut state, Msg::Incremental(incremental::Edit::Case));
+    assert!(visible(&state, "☑ Aa").is_some(), "opzione Case non attiva");
     ensure_key(&mut state, &mut rt, keyboard::key::Named::F3);
     assert_eq!(selection(&state), (5, 9));
     ensure_key(&mut state, &mut rt, keyboard::key::Named::Escape);

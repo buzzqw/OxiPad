@@ -1109,6 +1109,23 @@ impl AppSettings {
         a || b
     }
 
+    /// Algoritmo predefinito del plugin Cifra/Decifra
+    /// (`plugin/encrypt_algorithm`): `"aes-gcm"` o `"chacha20"`.
+    pub fn encrypt_algorithm(&self) -> &'static str {
+        let value = self
+            .file
+            .get_str("plugin/encrypt_algorithm")
+            .unwrap_or_default();
+        normalize_encrypt_algorithm(&value)
+    }
+
+    pub fn set_encrypt_algorithm(&mut self, algorithm: &str) -> bool {
+        self.set(
+            "plugin/encrypt_algorithm",
+            SettingValue::String(normalize_encrypt_algorithm(algorithm).to_string()),
+        )
+    }
+
     /// Indice del catalogo plugin (`plugin/catalog_url`, firmato).
     pub fn plugin_catalog_url(&self) -> String {
         self.file
@@ -1870,22 +1887,6 @@ impl AppSettings {
         self.set("view/floating_panels", SettingValue::String(text))
     }
 
-    /// Posizione dell'angolo della barra di ricerca incrementale
-    /// (Ctrl+F) quando è stata trascinata fuori dal suo ancoraggio.
-    pub fn incremental_pos(&self) -> Option<(f32, f32)> {
-        let raw = self
-            .file
-            .get_str("search/incremental_pos")
-            .unwrap_or_default();
-        let (x, y) = raw.split_once(',')?;
-        Some((x.trim().parse().ok()?, y.trim().parse().ok()?))
-    }
-
-    pub fn set_incremental_pos(&mut self, pos: (f32, f32)) {
-        let text = format!("{:.0},{:.0}", pos.0.round(), pos.1.round());
-        let _ = self.set("search/incremental_pos", SettingValue::String(text));
-    }
-
     pub fn preview_position(&self) -> String {
         let raw = self
             .file
@@ -2614,6 +2615,15 @@ impl AppSettings {
     }
 }
 
+/// Normalizza il nome dell'algoritmo di cifratura (`aes-gcm` /
+/// `chacha20`) con le stesse varianti accettate dal plugin.
+fn normalize_encrypt_algorithm(value: &str) -> &'static str {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "chacha20" | "chacha" | "c20p" | "chacha20-poly1305" => "chacha20",
+        _ => "aes-gcm",
+    }
+}
+
 /// Parsa una mappa JSON `{"cat:value": n}` (tollerante).
 fn parse_counts_json(raw: &str) -> std::collections::HashMap<String, i64> {
     let mut out = std::collections::HashMap::new();
@@ -2687,6 +2697,18 @@ mod tests {
     }
 
     #[test]
+    fn encrypt_algorithm_is_saved_and_normalized() {
+        let dir = temp_dir("encrypt-algorithm");
+        let path = dir.join("settings.toml");
+        let mut settings = AppSettings::load_from(path.clone(), None);
+        assert_eq!(settings.encrypt_algorithm(), "aes-gcm");
+        settings.set_encrypt_algorithm("chacha");
+        let again = AppSettings::load_from(path, None);
+        assert_eq!(again.encrypt_algorithm(), "chacha20");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn page_setup_extras_are_saved() {
         let dir = temp_dir("pagina");
         let path = dir.join("settings.toml");
@@ -2728,20 +2750,17 @@ mod tests {
     }
 
     #[test]
-    fn floating_panels_and_incremental_pos_round_trip() {
+    fn floating_panels_round_trip_and_filter() {
         let dir = temp_dir("floating-panels");
         let path = dir.join("settings.toml");
         let mut settings = AppSettings::load_from(path.clone(), None);
         assert!(settings.floating_panels().is_empty());
-        assert!(settings.incremental_pos().is_none());
         assert!(settings.set_floating_panels(&[(21, (100.0, 80.0)), (13, (250.0, 90.0))]));
-        settings.set_incremental_pos((450.0, 234.0));
         let again = AppSettings::load_from(path.clone(), None);
         assert_eq!(
             again.floating_panels(),
             [(21, (100.0, 80.0)), (13, (250.0, 90.0))]
         );
-        assert_eq!(again.incremental_pos(), Some((450.0, 234.0)));
         // Voci rotte, fuori intervallo o duplicate: ignorate.
         let mut settings = AppSettings::load_from(path.clone(), None);
         settings.set_string("view/floating_panels", "99@1@2,13@x@y,13@10@20");

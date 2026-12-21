@@ -916,7 +916,7 @@ pub(crate) fn toolbar_view(state: &State) -> Element<'_, Msg> {
             c,
         ));
     }
-    if state.settings.quick_search() {
+    if state.settings.quick_search() || state.incremental.is_some() {
         if shown_any {
             bar = bar.push(separator(c, TOOLBAR_H));
         }
@@ -929,23 +929,21 @@ pub(crate) fn toolbar_view(state: &State) -> Element<'_, Msg> {
         .into()
 }
 
-/// Campo della barra di ricerca rapida con i pulsanti occorrenza
-/// precedente/successiva. È la stessa barra incrementale: mostra la sua
-/// query e clic/pulsanti la aprono (Ctrl+F, F3/Shift+F3 la scorrono).
+/// Barra unica di ricerca rapida/incrementale: campo, contatore, opzioni
+/// Case / Regex / Word e pulsanti occorrenza precedente/successiva/chiudi.
+/// Ctrl+F la mostra e le dà il fuoco; F3/Shift+F3 scorrono i risultati.
 fn quick_search_bar<'a>(state: &'a State, id: u16) -> Element<'a, Msg> {
     let c = chrome(state);
     let dark = state.settings.is_dark();
-    let query = state
-        .incremental
-        .as_ref()
-        .map_or("", |bar| bar.query.as_str());
+    let bar = state.incremental.as_ref();
+    let query = bar.map_or("", |bar| bar.query.as_str());
     let input = text_input("Cerca… (Ctrl+F)", query)
         .id(super::QUICK_SEARCH_INPUT)
         .on_input(Msg::QuickSearchInput)
         .on_submit(Msg::QuickSearchSubmit)
         .size(12)
         .padding(3)
-        .width(Length::Fixed(210.0));
+        .width(Length::Fixed(190.0));
     let input = mouse_area(input).on_press(Msg::QuickSearchFocus);
     let input: Element<'a, Msg> = container(input)
         .height(Length::Fixed(TOOLBAR_H - 6.0))
@@ -961,6 +959,68 @@ fn quick_search_bar<'a>(state: &'a State, id: u16) -> Element<'a, Msg> {
     )
     .delay(std::time::Duration::from_millis(500))
     .gap(4);
+    let (count, wrong, case, regex, word) = if let Some(bar) = bar {
+        let count = if bar.invalid {
+            "regex ✗".to_string()
+        } else if bar.query.is_empty() {
+            String::new()
+        } else if bar.matches.is_empty() {
+            "nessuno".to_string()
+        } else {
+            format!("{} / {}", bar.current + 1, bar.matches.len())
+        };
+        let wrong = bar.invalid || (!bar.query.is_empty() && bar.matches.is_empty());
+        (count, wrong, bar.case, bar.regex, bar.word)
+    } else {
+        (String::new(), false, false, false, false)
+    };
+    let count: Element<'a, Msg> = container(text(count).size(11).width(Length::Fixed(74.0)).color(
+        if wrong {
+            Color::from_rgb8(0xcc, 0x33, 0x33)
+        } else {
+            c.text
+        },
+    ))
+    .height(Length::Fixed(TOOLBAR_H))
+    .center_y(Length::Fixed(TOOLBAR_H))
+    .into();
+    let toggle =
+        |on: bool, label: &str, message: Msg, tip_text: &str, button_id: u16| -> Element<'a, Msg> {
+            flat(
+                text(format!("{} {label}", if on { "☑" } else { "☐" }))
+                    .size(11)
+                    .color(c.text)
+                    .into(),
+                button_id,
+                state.tool_hover == Some(button_id),
+                dark,
+                TOOLBAR_H,
+                message,
+                tip_text,
+                c,
+            )
+        };
+    let case_button = toggle(
+        case,
+        "Aa",
+        Msg::Incremental(incremental::Edit::Case),
+        "Distingue maiuscole e minuscole nel confronto: con l'opzione attiva «Uno» non corrisponde a «uno», e le occorrenze evidenziate si ricalcolano subito.",
+        id + 2,
+    );
+    let regex_button = toggle(
+        regex,
+        ".*",
+        Msg::Incremental(incremental::Edit::Regex),
+        "Interpreta il testo come espressione regolare (per esempio «u.o» o «\\d+») invece di cercarlo alla lettera: un pattern non valido è segnalato in rosso accanto al contatore.",
+        id + 3,
+    );
+    let word_button = toggle(
+        word,
+        "\\b",
+        Msg::Incremental(incremental::Edit::Word),
+        "Accetta solo parole intere: «uno» trova la parola «uno» ma non le occorrenze dentro «unone» o simili.",
+        id + 4,
+    );
     let previous_tip = crate::i18n::tr(
         "Vai all'occorrenza precedente del testo cercato nella ricerca rapida. Utile per risalire ai risultati già superati senza ricominciare la ricerca. (Shift+F3)",
     );
@@ -987,10 +1047,29 @@ fn quick_search_bar<'a>(state: &'a State, id: u16) -> Element<'a, Msg> {
         &next_tip,
         c,
     );
-    row![input, previous, next]
-        .spacing(2)
-        .align_y(iced::alignment::Vertical::Center)
-        .into()
+    let close = flat(
+        text("✕").size(10).color(c.text).into(),
+        id + 5,
+        state.tool_hover == Some(id + 5),
+        dark,
+        TOOLBAR_H,
+        Msg::Incremental(incremental::Edit::Close),
+        "Nasconde la barra, rimuove le evidenziazioni delle occorrenze e restituisce il focus all'editor, lasciando la selezione sull'ultima occorrenza raggiunta. Scorciatoia: Esc.",
+        c,
+    );
+    row![
+        input,
+        count,
+        case_button,
+        regex_button,
+        word_button,
+        previous,
+        next,
+        close
+    ]
+    .spacing(2)
+    .align_y(iced::alignment::Vertical::Center)
+    .into()
 }
 
 fn label_width(label: &str) -> f32 {

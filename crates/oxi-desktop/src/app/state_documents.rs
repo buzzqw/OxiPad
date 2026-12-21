@@ -790,6 +790,7 @@ impl State {
             disabled_plugins,
             left_on_right: self.settings.left_panel_on_right(),
             preview_position: menu::PreviewPosition::from_key(&self.settings.preview_position()),
+            crypto_algorithm: self.settings.encrypt_algorithm(),
         }
     }
 

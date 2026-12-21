@@ -319,6 +319,7 @@ pub const KEYS: &[KeySpec] = &[
     s("ai/model", ""),
     // plugin
     s("plugin/database_path", ""),
+    s("plugin/encrypt_algorithm", "aes-gcm"),
     s(
         "plugin/catalog_url",
         "https://raw.githubusercontent.com/buzzqw/OxiPad/master/catalog/index.json",

@@ -49,6 +49,7 @@ pub enum Edit {
     Install(String),
     Installed(String, Result<String, String>),
     Uninstall(String),
+    EncryptAlgorithm(&'static str),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -342,6 +343,15 @@ pub fn update(state: &mut State, edit: Edit) -> Task<Msg> {
             }
             reload_external(state);
         }
+        Edit::EncryptAlgorithm(algorithm) => {
+            state.set_encrypt_algorithm(algorithm);
+            let label = if state.settings.encrypt_algorithm() == "chacha20" {
+                "ChaCha20-Poly1305"
+            } else {
+                "AES-256-GCM"
+            };
+            state.status = format!("{}: {label}", i18n::tr("Algoritmo"));
+        }
     }
     Task::none()
 }
@@ -560,8 +570,8 @@ pub fn overlay(state: &State) -> Element<'_, Msg> {
         None => String::new(),
     };
     let enabled = current.map(|entry| is_enabled(state, &entry.id));
-    let button = |label: &'static str, message: Option<Msg>| {
-        let mut button = iced::widget::button(text(label).size(12))
+    let button = |label: &str, message: Option<Msg>| {
+        let mut button = iced::widget::button(text(label.to_string()).size(12))
             .padding(Padding::from([5.0, 12.0]))
             .style(chrome_button_style(c, 4.0));
         if let Some(message) = message {
@@ -569,7 +579,7 @@ pub fn overlay(state: &State) -> Element<'_, Msg> {
         }
         button
     };
-    let right = column![
+    let mut right = column![
         text("Dettagli:").size(12).color(c.text_dim),
         container(scrollable(text(detail).size(12).color(c.text)).height(Length::Fill))
             .padding(8)
@@ -584,24 +594,53 @@ pub fn overlay(state: &State) -> Element<'_, Msg> {
                 },
                 ..Default::default()
             }),
-        row![
-            button(
-                "Abilita",
-                (enabled == Some(false)).then_some(Msg::PluginManager(Edit::Enable))
-            ),
-            button(
-                "Disabilita",
-                (enabled == Some(true)).then_some(Msg::PluginManager(Edit::Disable))
-            ),
-            button(
-                "Apri directory plugin",
-                Some(Msg::PluginManager(Edit::OpenDir))
-            ),
-        ]
-        .spacing(6),
-    ]
-    .spacing(6)
-    .width(Length::FillPortion(3));
+    ];
+    if current.is_some_and(|entry| entry.id == "oxipad.encrypt") {
+        let algorithm = state.settings.encrypt_algorithm();
+        right = right
+            .push(text("Algoritmo").size(12).color(c.text_dim))
+            .push(
+                row![
+                    button(
+                        if algorithm == "aes-gcm" {
+                            "● AES-256-GCM"
+                        } else {
+                            "○ AES-256-GCM"
+                        },
+                        Some(Msg::PluginManager(Edit::EncryptAlgorithm("aes-gcm"))),
+                    ),
+                    button(
+                        if algorithm == "chacha20" {
+                            "● ChaCha20-Poly1305"
+                        } else {
+                            "○ ChaCha20-Poly1305"
+                        },
+                        Some(Msg::PluginManager(Edit::EncryptAlgorithm("chacha20"))),
+                    ),
+                ]
+                .spacing(6),
+            );
+    }
+    let right = right
+        .push(
+            row![
+                button(
+                    "Abilita",
+                    (enabled == Some(false)).then_some(Msg::PluginManager(Edit::Enable))
+                ),
+                button(
+                    "Disabilita",
+                    (enabled == Some(true)).then_some(Msg::PluginManager(Edit::Disable))
+                ),
+                button(
+                    "Apri directory plugin",
+                    Some(Msg::PluginManager(Edit::OpenDir))
+                ),
+            ]
+            .spacing(6),
+        )
+        .spacing(6)
+        .width(Length::FillPortion(3));
     let left = column![
         text_input("Filtra plugin…", &ui.filter)
             .style(qt_line_edit_style(c))
@@ -689,6 +728,33 @@ mod tests {
                     .collect()
             })
             .unwrap_or_default()
+    }
+
+    #[test]
+    fn encrypt_plugin_exposes_the_algorithm_option() {
+        let env = Env::new("plugin-encrypt-algorithm");
+        let (mut state, _) = fresh(&env, 1, Doc::Md);
+        let _ = run_action(&mut state, Action::PluginManager);
+        let _ = update(&mut state, Edit::Select("oxipad.encrypt".into()));
+        let _ = update(&mut state, Edit::EncryptAlgorithm("chacha20"));
+        assert_eq!(state.settings.encrypt_algorithm(), "chacha20");
+        assert_eq!(state.menu_context().crypto_algorithm, "chacha20");
+        assert_eq!(
+            state
+                .plugin_panel_inputs
+                .get(&(
+                    "oxipad.encrypt".to_string(),
+                    "encrypt".to_string(),
+                    "algorithm".to_string()
+                ))
+                .map(String::as_str),
+            Some("chacha20")
+        );
+        let settings_path = state.settings.path().to_path_buf();
+        assert_eq!(
+            AppSettings::load_from(settings_path, None).encrypt_algorithm(),
+            "chacha20"
+        );
     }
 
     #[test]

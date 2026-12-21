@@ -400,10 +400,6 @@ pub(crate) fn view_inner(state: &State) -> Element<'_, Msg> {
     for panel in floating {
         root = root.push(floating_panel_view(state, panel));
     }
-    // Barra di ricerca incrementale (Ctrl+F): flottante e trascinabile.
-    if state.incremental.is_some() {
-        root = root.push(incremental::view(state));
-    }
     if state.inline_math.is_some()
         && !state.dialog_open()
         && !state.completion_open

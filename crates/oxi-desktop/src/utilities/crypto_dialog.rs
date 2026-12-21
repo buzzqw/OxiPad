@@ -29,10 +29,10 @@ pub(crate) struct CryptoDialog {
 }
 
 impl CryptoDialog {
-    pub(crate) fn new(decrypt: bool) -> Self {
+    pub(crate) fn new(decrypt: bool, algorithm: usize) -> Self {
         Self {
             decrypt,
-            algorithm: 0,
+            algorithm,
             password: String::new(),
             show: false,
             legacy: false,
@@ -188,7 +188,8 @@ pub(crate) fn submit_crypto(state: &mut State) -> Task<Msg> {
 pub(crate) fn update(state: &mut State, edit: Edit) -> Task<Msg> {
     match edit {
         Edit::Open(decrypt) => {
-            state.crypto = Some(CryptoDialog::new(decrypt));
+            let algorithm = usize::from(state.settings.encrypt_algorithm() == "chacha20");
+            state.crypto = Some(CryptoDialog::new(decrypt, algorithm));
             state.info = None;
             state.chooser = None;
             state.set_editor_keyboard(false);
@@ -199,6 +200,9 @@ pub(crate) fn update(state: &mut State, edit: Edit) -> Task<Msg> {
             state.set_editor_keyboard(true);
         }
         Edit::Algorithm(index) => {
+            if index <= 1 {
+                state.set_encrypt_algorithm(if index == 0 { "aes-gcm" } else { "chacha20" });
+            }
             if let Some(dialog) = &mut state.crypto {
                 dialog.algorithm = index;
             }

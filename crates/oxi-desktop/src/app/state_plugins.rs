@@ -92,6 +92,17 @@ impl State {
             .unwrap_or("")
             .trim()
             .to_string();
+        if plugin == "oxipad.encrypt"
+            && let Some(object) = args.as_object_mut()
+        {
+            // Il menu Plugin e il dialogo password non passano dal pannello
+            // dichiarativo: l'algoritmo predefinito arriva dalle impostazioni
+            // (gli input del pannello, se valorizzati, hanno priorità).
+            object.insert(
+                "algorithm".to_string(),
+                serde_json::Value::String(self.settings.encrypt_algorithm().to_string()),
+            );
+        }
         if plugin == "oxipad.db"
             && let Some(object) = args.as_object_mut()
         {
@@ -305,6 +316,21 @@ impl State {
                 }
             }
         }
+    }
+
+    /// Imposta l'algoritmo predefinito di Cifra/Decifra e aggiorna il campo
+    /// del pannello dichiarativo del plugin.
+    pub(crate) fn set_encrypt_algorithm(&mut self, algorithm: &str) {
+        self.settings.set_encrypt_algorithm(algorithm);
+        let value = self.settings.encrypt_algorithm().to_string();
+        self.plugin_panel_inputs.insert(
+            (
+                "oxipad.encrypt".to_string(),
+                "encrypt".to_string(),
+                "algorithm".to_string(),
+            ),
+            value,
+        );
     }
 
     pub(crate) fn remember_clipboard(&mut self, text: &str) {

@@ -280,18 +280,24 @@ pub(crate) fn plugin_panel_rows<'a>(
                 }
                 oxi_plugin::PanelWidget::Input { id, placeholder } => {
                     let key = (plugin_id.to_string(), panel.id.clone(), id.clone());
-                    // Il percorso del plugin Database parte dall'impostazione
-                    // salvata finché l'utente non digita nel campo.
-                    let saved_db_path;
+                    // I campi collegati a un'impostazione (Database,
+                    // algoritmo Cifra/Decifra) partono dal valore salvato
+                    // finché l'utente non digita nel campo.
+                    let saved;
                     let value = match state.plugin_panel_inputs.get(&key) {
                         Some(value) => value.as_str(),
                         None => {
-                            saved_db_path = if plugin_id == "oxipad.db" && id == "database" {
+                            saved = if plugin_id == "oxipad.db" && id == "database" {
                                 state.settings.database_path()
+                            } else if plugin_id == "oxipad.encrypt"
+                                && panel.id == "encrypt"
+                                && id == "algorithm"
+                            {
+                                state.settings.encrypt_algorithm().to_string()
                             } else {
                                 String::new()
                             };
-                            saved_db_path.as_str()
+                            saved.as_str()
                         }
                     };
                     rows.push(

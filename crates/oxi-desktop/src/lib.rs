@@ -3851,10 +3851,6 @@ fn pointer_followers_active(state: &State) -> bool {
         || state.floating_drag.is_some()
         || state.prefs_drag.is_some()
         || state.find.float_drag.is_some()
-        || state
-            .incremental
-            .as_ref()
-            .is_some_and(|bar| bar.float_drag.is_some())
 }
 
 fn update(state: &mut State, msg: Msg) -> Task<Msg> {
@@ -4002,7 +3998,6 @@ fn update_wrapped(state: &mut State, msg: Msg) -> Task<Msg> {
     float_remember(state, &msg);
     preferences::remember(state, &msg);
     dock_drag_remember(state, &msg);
-    incremental::remember(state, &msg);
     macros::record_find_msg(state, &msg);
     // Arma il watch di rinomina ambiente col nome PRE-modifica: senza,
     // la prima battuta con cursore già nel nome perderebbe il baseline.
@@ -4150,7 +4145,16 @@ fn plugin_panel_params(state: &State, plugin: &str, panel: &str) -> serde_json::
                         .plugin_panel_inputs
                         .get(&(plugin.to_string(), panel.id.clone(), id.clone()))
                         .cloned()
-                        .unwrap_or_default();
+                        .unwrap_or_else(|| {
+                            if plugin == "oxipad.encrypt"
+                                && panel.id == "encrypt"
+                                && id == "algorithm"
+                            {
+                                state.settings.encrypt_algorithm().to_string()
+                            } else {
+                                String::new()
+                            }
+                        });
                     inputs.insert(id.clone(), serde_json::Value::String(value));
                 }
                 oxi_plugin::PanelWidget::Checkbox { id, default, .. } => {
@@ -4348,6 +4352,23 @@ fn run_plugin_message(
         }
     }
     if plugin == "oxipad.encrypt" && matches!(command.as_str(), "encrypt" | "decrypt") {
+        let saved = state.settings.encrypt_algorithm().to_string();
+        let object = params.get_or_insert_with(|| serde_json::json!({"inputs": {}, "checks": {}}));
+        if let Some(object) = object.as_object_mut() {
+            let inputs = object
+                .entry("inputs".to_string())
+                .or_insert_with(|| serde_json::json!({}));
+            if let Some(inputs) = inputs.as_object_mut() {
+                let current = inputs
+                    .get("algorithm")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or_default()
+                    .trim();
+                if current.is_empty() {
+                    inputs.insert("algorithm".to_string(), serde_json::json!(saved));
+                }
+            }
+        }
         state.plugin_password.clear();
         state.pending_plugin = Some(PendingPlugin {
             plugin,
@@ -10270,6 +10291,39 @@ mod tests {
         assert_eq!(label, "includegraphics");
         assert_eq!(state.latex_hover_option.as_deref(), Some("width"));
         assert!(entry.options.iter().any(|option| option.name == "width"));
+    }
+
+    #[test]
+    fn crypto_dialog_and_plugin_use_configured_algorithm() {
+        use crate::menu_audit::{Doc, Env, fresh, select, set_text, text};
+        let env = Env::new("crypto-algorithm");
+        let (mut state, _) = fresh(&env, 1, Doc::Tex);
+        set_text(&mut state, "ciao mondo");
+        select(&mut state, 0, 10);
+        let _ = update(
+            &mut state,
+            Msg::Activate(Action::CryptoAlgorithm("chacha20")),
+        );
+        assert_eq!(state.settings.encrypt_algorithm(), "chacha20");
+        let _ = update(&mut state, Msg::Crypto(crypto_dialog::Edit::Open(false)));
+        assert_eq!(state.crypto.as_ref().unwrap().algorithm, 1);
+        state.crypto.as_mut().unwrap().password = "segreta".into();
+        let _ = update(&mut state, Msg::Crypto(crypto_dialog::Edit::Submit));
+        let encrypted = text(&state);
+        assert!(encrypted.starts_with("NPQ1:C20P:"), "{encrypted}");
+
+        // Anche il comando del menu Plugin usa l'algoritmo configurato.
+        set_text(&mut state, "ciao mondo");
+        select(&mut state, 0, 10);
+        let _ = update(
+            &mut state,
+            Msg::RunPlugin("oxipad.encrypt".into(), "encrypt".into()),
+        );
+        assert!(state.pending_plugin.is_some());
+        let _ = update(&mut state, Msg::PluginPassword("segreta".into()));
+        let _ = update(&mut state, Msg::PluginPasswordSubmit);
+        let encrypted = text(&state);
+        assert!(encrypted.starts_with("NPQ1:C20P:"), "{encrypted}");
     }
 
     #[test]
