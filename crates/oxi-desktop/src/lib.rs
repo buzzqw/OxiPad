@@ -182,7 +182,6 @@ const PALETTE_ROWS: f32 = 14.0;
 const FIND_INPUT: &str = "oxi-find-input";
 const QUICK_SEARCH_INPUT: &str = "oxi-quick-search-input";
 const TERMINAL_SCROLL_ID: &str = "oxi-terminal-scroll";
-const PASSWORD_INPUT: &str = "oxi-plugin-password";
 const CRYPTO_PASSWORD_INPUT: &str = "oxi-crypto-password";
 const HELP_INPUT: &str = "oxi-help-input";
 /// Manuale incorporato: F1 funziona anche installato fuori dal sorgente.
@@ -787,13 +786,6 @@ impl P2Bench {
 struct ExternalPlugin {
     manifest: oxi_plugin::Manifest,
     runtime: PluginRuntime,
-}
-
-struct PendingPlugin {
-    plugin: String,
-    command: String,
-    text: String,
-    params: Option<serde_json::Value>,
 }
 
 /// Eventi di un processo eseguito in streaming (build/terminale).
@@ -1415,9 +1407,6 @@ enum Msg {
     PluginPanelCheck(String, String, String, bool),
     /// Bottone pannello: (plugin, pannello, comando).
     PluginPanelButton(String, String, String),
-    PluginPassword(String),
-    PluginPasswordSubmit,
-    PluginPasswordCancel,
     CompareClipboard(Option<String>),
     /// Stacca un pannello in una finestra separata (gestita in
     /// `app/update_panels.rs`).
@@ -2388,9 +2377,7 @@ struct State {
     /// chiave (plugin, pannello, widget).
     plugin_panel_inputs: HashMap<(String, String, String), String>,
     plugin_panel_checks: HashMap<(String, String, String), bool>,
-    pending_plugin: Option<PendingPlugin>,
     pending_compare: Option<(String, String)>,
-    plugin_password: String,
     editor_keyboard: bool,
     resizing: Option<ResizeKind>,
     window_size: (f32, f32),
@@ -4145,16 +4132,7 @@ fn plugin_panel_params(state: &State, plugin: &str, panel: &str) -> serde_json::
                         .plugin_panel_inputs
                         .get(&(plugin.to_string(), panel.id.clone(), id.clone()))
                         .cloned()
-                        .unwrap_or_else(|| {
-                            if plugin == "oxipad.encrypt"
-                                && panel.id == "encrypt"
-                                && id == "algorithm"
-                            {
-                                state.settings.encrypt_algorithm().to_string()
-                            } else {
-                                String::new()
-                            }
-                        });
+                        .unwrap_or_default();
                     inputs.insert(id.clone(), serde_json::Value::String(value));
                 }
                 oxi_plugin::PanelWidget::Checkbox { id, default, .. } => {
@@ -4350,34 +4328,6 @@ fn run_plugin_message(
             }
             _ => {}
         }
-    }
-    if plugin == "oxipad.encrypt" && matches!(command.as_str(), "encrypt" | "decrypt") {
-        let saved = state.settings.encrypt_algorithm().to_string();
-        let object = params.get_or_insert_with(|| serde_json::json!({"inputs": {}, "checks": {}}));
-        if let Some(object) = object.as_object_mut() {
-            let inputs = object
-                .entry("inputs".to_string())
-                .or_insert_with(|| serde_json::json!({}));
-            if let Some(inputs) = inputs.as_object_mut() {
-                let current = inputs
-                    .get("algorithm")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or_default()
-                    .trim();
-                if current.is_empty() {
-                    inputs.insert("algorithm".to_string(), serde_json::json!(saved));
-                }
-            }
-        }
-        state.plugin_password.clear();
-        state.pending_plugin = Some(PendingPlugin {
-            plugin,
-            command,
-            text,
-            params,
-        });
-        state.set_editor_keyboard(false);
-        return operation::focus(PASSWORD_INPUT);
     }
     // Plugin esterno (WASM): l'esecuzione può durare anche secondi (rete,
     // processo, AI): gira su un thread e il risultato rientra come messaggio.
@@ -10294,7 +10244,7 @@ mod tests {
     }
 
     #[test]
-    fn crypto_dialog_and_plugin_use_configured_algorithm() {
+    fn crypto_dialog_uses_configured_algorithm() {
         use crate::menu_audit::{Doc, Env, fresh, select, set_text, text};
         let env = Env::new("crypto-algorithm");
         let (mut state, _) = fresh(&env, 1, Doc::Tex);
@@ -10306,19 +10256,6 @@ mod tests {
         assert_eq!(state.crypto.as_ref().unwrap().algorithm, 1);
         state.crypto.as_mut().unwrap().password = "segreta".into();
         let _ = update(&mut state, Msg::Crypto(crypto_dialog::Edit::Submit));
-        let encrypted = text(&state);
-        assert!(encrypted.starts_with("NPQ1:C20P:"), "{encrypted}");
-
-        // Anche il comando del menu Plugin usa l'algoritmo configurato.
-        set_text(&mut state, "ciao mondo");
-        select(&mut state, 0, 10);
-        let _ = update(
-            &mut state,
-            Msg::RunPlugin("oxipad.encrypt".into(), "encrypt".into()),
-        );
-        assert!(state.pending_plugin.is_some());
-        let _ = update(&mut state, Msg::PluginPassword("segreta".into()));
-        let _ = update(&mut state, Msg::PluginPasswordSubmit);
         let encrypted = text(&state);
         assert!(encrypted.starts_with("NPQ1:C20P:"), "{encrypted}");
 
@@ -10338,17 +10275,6 @@ mod tests {
         state.crypto.as_mut().unwrap().password = "segreta".into();
         let _ = update(&mut state, Msg::Crypto(crypto_dialog::Edit::Submit));
         assert_eq!(text(&state), "ciao mondo");
-
-        set_text(&mut state, "ciao mondo");
-        select(&mut state, 0, 10);
-        let _ = update(
-            &mut state,
-            Msg::RunPlugin("oxipad.encrypt".into(), "encrypt".into()),
-        );
-        let _ = update(&mut state, Msg::PluginPassword("segreta".into()));
-        let _ = update(&mut state, Msg::PluginPasswordSubmit);
-        let encrypted = text(&state);
-        assert!(encrypted.starts_with("NPQ1:CBC512:"), "{encrypted}");
     }
 
     #[test]

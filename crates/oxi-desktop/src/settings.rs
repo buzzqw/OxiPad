@@ -1109,20 +1109,21 @@ impl AppSettings {
         a || b
     }
 
-    /// Algoritmo predefinito del plugin Cifra/Decifra
-    /// (`plugin/encrypt_algorithm`): `"aes-gcm"`, `"chacha20"` o
-    /// `"cbc-hmac"`.
+    /// Algoritmo predefinito del dialogo nativo Cifra/Decifra
+    /// (`crypto/algorithm`): `"aes-gcm"`, `"chacha20"` o `"cbc-hmac"`.
     pub fn encrypt_algorithm(&self) -> &'static str {
         let value = self
             .file
-            .get_str("plugin/encrypt_algorithm")
+            .get_str("crypto/algorithm")
+            .filter(|value| !value.trim().is_empty())
+            .or_else(|| self.file.get_str("plugin/encrypt_algorithm"))
             .unwrap_or_default();
         normalize_encrypt_algorithm(&value)
     }
 
     pub fn set_encrypt_algorithm(&mut self, algorithm: &str) -> bool {
         self.set(
-            "plugin/encrypt_algorithm",
+            "crypto/algorithm",
             SettingValue::String(normalize_encrypt_algorithm(algorithm).to_string()),
         )
     }
@@ -2627,15 +2628,6 @@ fn normalize_encrypt_algorithm(value: &str) -> &'static str {
         | "cbc512"
         | "aes-256-cbc-hmac-sha512" => "cbc-hmac",
         _ => "aes-gcm",
-    }
-}
-
-/// Etichetta mostrata per l'algoritmo predefinito di Cifra/Decifra.
-pub(crate) fn encrypt_algorithm_label(algorithm: &str) -> &'static str {
-    match normalize_encrypt_algorithm(algorithm) {
-        "chacha20" => "ChaCha20-Poly1305",
-        "cbc-hmac" => "AES-256-CBC-HMAC-SHA512",
-        _ => "AES-256-GCM",
     }
 }
 

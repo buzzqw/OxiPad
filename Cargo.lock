@@ -4991,7 +4991,6 @@ dependencies = [
  "base64 0.22.1",
  "oxi-ai",
  "oxi-build",
- "oxi-crypto",
  "oxi-db",
  "oxi-http",
  "oxi-remote",

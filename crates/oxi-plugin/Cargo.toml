@@ -15,7 +15,6 @@ toml = "1"
 wasmi = "2.0.5"
 ring = "0.17"
 base64 = "0.22"
-oxi-crypto = { path = "../oxi-crypto" }
 oxi-build = { path = "../oxi-build" }
 oxi-http = { path = "../oxi-http" }
 oxi-ai = { path = "../oxi-ai" }

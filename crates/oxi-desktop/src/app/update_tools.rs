@@ -61,9 +61,6 @@ pub(crate) fn update_tools_handles(msg: &Msg) -> bool {
             | Msg::PluginPanelCheck(..)
             | Msg::PluginPanelFocus
             | Msg::PluginPanelInput(..)
-            | Msg::PluginPassword(..)
-            | Msg::PluginPasswordCancel
-            | Msg::PluginPasswordSubmit
             | Msg::QuickSearchFocus
             | Msg::QuickSearchInput(..)
             | Msg::QuickSearchStep(..)
@@ -272,9 +269,6 @@ pub(crate) fn update_tools(state: &mut State, msg: Msg) -> Task<Msg> {
             state.set_editor_keyboard(false);
         }
         Msg::PluginPanelInput(plugin, panel, widget, value) => {
-            if plugin == "oxipad.encrypt" && panel == "encrypt" && widget == "algorithm" {
-                state.settings.set_encrypt_algorithm(&value);
-            }
             state
                 .plugin_panel_inputs
                 .insert((plugin, panel, widget), value);
@@ -299,9 +293,7 @@ pub(crate) fn update_tools(state: &mut State, msg: Msg) -> Task<Msg> {
             }
             let params = plugin_panel_params(state, &plugin, &panel);
             let task = run_plugin_message(state, plugin, command, Some(params));
-            if state.pending_plugin.is_none() {
-                state.set_editor_keyboard(true);
-            }
+            state.set_editor_keyboard(true);
             return task;
         }
         Msg::CompareClipboard(other) => {
@@ -335,56 +327,6 @@ pub(crate) fn update_tools(state: &mut State, msg: Msg) -> Task<Msg> {
             state.set_editor_keyboard(false);
             state.plugin_output = "Confronto aperto: confronta e unisci".to_string();
             state.status = "Confronto aperto".to_string();
-        }
-        Msg::PluginPassword(value) => state.plugin_password = value,
-        Msg::PluginPasswordCancel => {
-            state.pending_plugin = None;
-            state.plugin_password.clear();
-            state.set_editor_keyboard(true);
-        }
-        Msg::PluginPasswordSubmit => {
-            let Some(pending) = state.pending_plugin.take() else {
-                return Task::none();
-            };
-            let password = std::mem::take(&mut state.plugin_password);
-            let args_text = pending.text;
-            let mut password_args = serde_json::json!({
-                "text": args_text,
-                "password": password,
-            });
-            if let Some(params) = pending.params.clone()
-                && let Some(object) = password_args.as_object_mut()
-            {
-                object.insert("params".to_string(), params);
-            }
-            let result = state
-                .plugins
-                .run(&pending.plugin, &pending.command, &password_args);
-            match result {
-                Ok(value) => {
-                    let replacement = value
-                        .get("replacement")
-                        .and_then(serde_json::Value::as_str)
-                        .unwrap_or_default()
-                        .to_string();
-                    match state.replace_active_selection(&replacement) {
-                        Ok(()) => {
-                            let message =
-                                format!("{}: {} applicato", pending.plugin, pending.command);
-                            state.plugin_output = message.clone();
-                            state.status = message;
-                        }
-                        Err(error) => {
-                            state.plugin_output = error.clone();
-                            state.status = error;
-                        }
-                    }
-                }
-                Err(error) => {
-                    state.plugin_output = error.to_string();
-                    state.status = error.to_string();
-                }
-            }
         }
         Msg::ExternalTerminalDone(result) => {
             if let Err(error) = result {

@@ -937,7 +937,7 @@ about 3 seconds on an Intel N97).
 | **Reload Configuration** | Re-reads the settings file from disk |
 | **Open Terminal Here** | Opens the terminal panel in the current file's directory |
 | **Format Document / Format Selection** (`Ctrl+Alt+Shift+D` / `Ctrl+Alt+Shift+S`) | Run the configured external formatter (Tools → **Formatter Preferences…**); distinct from Text → Format Document and from the LSP formatter |
-| **Encrypt Selected Text… / Decrypt Selected Text…** (`Ctrl+Shift+E` / `Ctrl+Shift+W`) | AES-256-GCM (default), ChaCha20-Poly1305, or AES-256-CBC-HMAC-SHA512 (slower, Encrypt-then-MAC with separate keys); the algorithm is chosen per operation in the dialog (the last choice is saved as default and can also be set in **Plugins → Plugin Manager…** → Encrypt) |
+| **Encrypt Selected Text… / Decrypt Selected Text…** (`Ctrl+Shift+E` / `Ctrl+Shift+W`) | AES-256-GCM (default), ChaCha20-Poly1305, or AES-256-CBC-HMAC-SHA512 (slower, Encrypt-then-MAC with separate keys); the algorithm is chosen per operation in the dialog (the last choice is saved in `crypto/algorithm` as default). This is a native OxiPad feature, no longer a plugin |
 | **Open Settings (file)…** | Opens the TOML settings file itself in the editor |
 
 ### Line Operations (Tools → Line Operations)
@@ -980,9 +980,9 @@ Advanced operations on document lines. Applied to the selection (if present) or 
 
 ## 10. Plugins
 
-OxiPad has two plugin kinds. **Built-in Rust plugins** (in the `oxi-plugin` crate) are: Text Tools, Encrypt, Git, Hex Viewer, Compare & Merge, Code Formatter, REST Client, Web Search, LanguageTool, Spreadsheet, AI Assistant, Database, FTP/SFTP/SMB Navigator, Rich Text (conversions), Advanced Search — plus two built-in panels that are not registry plugins: Clipboard History and the PDF Viewer. Their commands appear under **Plugins → …** (Clipboard History `Ctrl+Alt+V`, Compare & Merge `F9`, Advanced Search `Ctrl+Alt+F`, AI Assistant `Ctrl+Alt+A`, REST Client `Ctrl+Alt+R`, Hex Viewer `Ctrl+Alt+H`), in upstream order; plugins disabled in the Plugin Manager (`plugin/disabled`) are hidden. Generic plugin commands need a document open.
+OxiPad has two plugin kinds. **Built-in Rust plugins** (in the `oxi-plugin` crate) are: Text Tools, Git, Hex Viewer, Compare & Merge, Code Formatter, REST Client, Web Search, LanguageTool, Spreadsheet, AI Assistant, Database, FTP/SFTP/SMB Navigator, Rich Text (conversions), Advanced Search — plus two built-in panels that are not registry plugins: Clipboard History and the PDF Viewer. Their commands appear under **Plugins → …** (Clipboard History `Ctrl+Alt+V`, Compare & Merge `F9`, Advanced Search `Ctrl+Alt+F`, AI Assistant `Ctrl+Alt+A`, REST Client `Ctrl+Alt+R`, Hex Viewer `Ctrl+Alt+H`), in upstream order; plugins disabled in the Plugin Manager (`plugin/disabled`) are hidden. Generic plugin commands need a document open.
 
-The built-in **Encrypt** plugin supports **AES-256-GCM**, **ChaCha20-Poly1305**, and **AES-256-CBC-HMAC-SHA512** (slower, standard Encrypt-then-MAC with separate 256-bit encryption and MAC keys, random IV, HMAC-SHA512). The algorithm is chosen in the Encrypt/Decrypt dialog (the last choice is saved in `plugin/encrypt_algorithm` as the default), and the same default can be set in the Algorithm section of **Plugins → Plugin Manager…** → Encrypt or in the plugin panel (algorithm field, values `aes-gcm`, `chacha20`, `cbc-hmac`). The menus **Tools → Encrypt/Decrypt** and **Plugins → Encrypt** only contain the Encrypt/Decrypt commands; the choice is always in the dialog. It is used by **Ctrl+Shift+E/W**, by **Plugins → Encrypt** and by the dialog. The authenticated CBC-HMAC envelope uses `NPQ1:CBC512:` and the same 600,000-iteration PBKDF2-HMAC-SHA256 key derivation.
+**Encrypt/Decrypt** is a native OxiPad feature (not a plugin): **Tools → Encrypt/Decrypt** (`Ctrl+Shift+E` / `Ctrl+Shift+W`) supports **AES-256-GCM**, **ChaCha20-Poly1305**, and **AES-256-CBC-HMAC-SHA512** (slower, standard Encrypt-then-MAC with separate 256-bit encryption and MAC keys, random IV, HMAC-SHA512). The algorithm is chosen in the dialog for each operation; the last choice is saved in `crypto/algorithm` as the default for the next dialog. The authenticated CBC-HMAC envelope uses `NPQ1:CBC512:` and the same 600,000-iteration PBKDF2-HMAC-SHA256 key derivation.
 
 **External signed WASM plugins** are managed from **Plugins → Plugin Manager…** (*Installed* and *Catalog* tabs). The catalog is a signed `index.json` at `plugin/catalog_url` (default: `https://raw.githubusercontent.com/buzzqw/OxiPad/master/catalog/index.json`, i.e. the `catalog/` folder of this repository); install/update/uninstall verify the index signature (Ed25519), per-file size and SHA-256, the plugin signature and id/version match, and replace files atomically. `file://` catalogs work for local testing. **Honest state:** the repository is public, but no signed catalog is published yet (`catalog/` currently contains only an unsigned placeholder `index.json`) and builds without the official signing key refuse catalog installs — both are shown in the dialog. Maintainers build/sign a catalog with `oxipad-plugin-sign catalog`. The sample plugin in `samples/hello-plugin/` shows the manifest format.
 
@@ -996,8 +996,6 @@ Plugin command entries exposed in the Plugins submenus:
 | Enable LanguageTool check | Toggles LanguageTool grammar checking |
 | Check current document | Checks the active document with LanguageTool |
 | Settings... | Opens the LanguageTool settings |
-| Encrypt selection | Encrypts the selected text |
-| Decrypt selection | Decrypts the selected text |
 | Format (configured command) | Runs the configured formatter command |
 | Format with rustfmt | Runs rustfmt on the selection or document |
 | Format with black | Runs black on the selection or document |
@@ -1037,7 +1035,6 @@ Plugin command entries exposed in the Plugins submenus:
 | **Code Formatter** | `Ctrl+Alt+Shift+D` / `Ctrl+Alt+Shift+S` | Format the document or selection through the available formatter |
 | **Compare & Merge** | `F9` | Editable two- or three-way comparison with syntax highlighting and synchronized scrolling |
 | **Database** | — | SQL client for SQLite, PostgreSQL, MySQL with AI query generation |
-| **Encrypt/Decrypt** | `Ctrl+Shift+E` / `Ctrl+Shift+W` | AES-256-GCM, ChaCha20-Poly1305 or AES-256-CBC-HMAC-SHA512 encryption of selected text or the entire file; algorithm chosen in the dialog (last choice saved as default, configurable in Plugin Manager → Encrypt) |
 | **FTP Browser** | — | Browse and edit files on FTP servers |
 | **Rich Text** | — | Built-in conversions on the selection/document: Markdown → HTML, Markdown → plain text, HTML → text, plain text → HTML, RTF → text (see [section 23](#23-rich-text-editor)) |
 | **Spreadsheet** | — | Full editor for CSV, XLSX, XLS, ODS (see [section 22](#22-spreadsheet)) |

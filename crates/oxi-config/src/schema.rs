@@ -100,6 +100,7 @@ pub const SECTIONS: &[&str] = &[
     "function_list",
     "include_list",
     "plugin",
+    "crypto",
     "project",
     "git",
     "websearch",
@@ -319,7 +320,10 @@ pub const KEYS: &[KeySpec] = &[
     s("ai/model", ""),
     // plugin
     s("plugin/database_path", ""),
+    // Compatibilità con la precedente chiave del plugin Encrypt.
     s("plugin/encrypt_algorithm", "aes-gcm"),
+    // Algoritmo predefinito del dialogo nativo Cifra/Decifra.
+    s("crypto/algorithm", "aes-gcm"),
     s(
         "plugin/catalog_url",
         "https://raw.githubusercontent.com/buzzqw/OxiPad/master/catalog/index.json",

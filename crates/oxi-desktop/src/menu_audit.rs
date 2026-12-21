@@ -1066,7 +1066,7 @@ fn graceful_error(state: &State, what: &str) -> Result<(), String> {
 
 fn check_plugin(
     state: &mut State,
-    rt: &mut Runtime,
+    _rt: &mut Runtime,
     before: &Before,
     plugin: &str,
     command: &str,
@@ -1184,39 +1184,6 @@ fn check_plugin(
                 );
             }
             Ok(format!("resoconto di {} caratteri", body.len()))
-        }
-        ("oxipad.encrypt", "encrypt") => {
-            ensure!(state.pending_plugin.is_some(), "password non richiesta");
-            let _ = update(state, Msg::PluginPassword("segreta".into()));
-            let task = update(state, Msg::PluginPasswordSubmit);
-            drive(state, task, rt);
-            let cipher = text(state);
-            ensure!(cipher != before.text, "testo non cifrato");
-            select_all(state);
-            let task = update(
-                state,
-                Msg::RunPlugin("oxipad.encrypt".into(), "decrypt".into()),
-            );
-            drive(state, task, rt);
-            let _ = update(state, Msg::PluginPassword("segreta".into()));
-            let task = update(state, Msg::PluginPasswordSubmit);
-            drive(state, task, rt);
-            ensure!(
-                text(state) == before.text,
-                "decifratura non restituisce l'originale"
-            );
-            Ok("cifra e decifra con la stessa password".into())
-        }
-        ("oxipad.encrypt", "decrypt") => {
-            ensure!(state.pending_plugin.is_some(), "password non richiesta");
-            let _ = update(state, Msg::PluginPassword("x".into()));
-            let task = update(state, Msg::PluginPasswordSubmit);
-            drive(state, task, rt);
-            ensure!(
-                text(state) == before.text && !state.status.is_empty(),
-                "testo in chiaro: atteso errore spiegato senza modifiche"
-            );
-            Ok(format!("su testo non cifrato: {}", state.status))
         }
         ("oxipad.formatter", "rustfmt") => {
             ensure!(

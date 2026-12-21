@@ -230,134 +230,6 @@ impl BuiltinPlugin for TextToolsPlugin {
     }
 }
 
-/// Cifratura/decifratura AEAD con la stessa busta della 2.3.0.
-pub struct EncryptPlugin {
-    manifest: Manifest,
-}
-
-impl Default for EncryptPlugin {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl EncryptPlugin {
-    pub fn new() -> Self {
-        let command = |id: &str, title: &str| PluginCommand {
-            id: id.to_string(),
-            title: title.to_string(),
-            description: String::new(),
-            takes_selection: true,
-        };
-        Self {
-            manifest: Manifest::builtin(
-                "oxipad.encrypt",
-                "Encrypt",
-                vec![
-                    command("encrypt", "Cifra selezione"),
-                    command("decrypt", "Decifra selezione"),
-                ],
-                vec![],
-            )
-            .with_panels(vec![panel(
-                "encrypt",
-                "Cifra / Decifra",
-                vec![
-                    lbl("La password viene chiesta in una finestra separata. Algoritmo per la cifratura: aes-gcm (default), chacha20 o cbc-hmac (AES-256-CBC-HMAC-SHA512, più lento)."),
-                    inp("algorithm", "Algoritmo cifratura (aes-gcm|chacha20|cbc-hmac)"),
-                    btn("encrypt", "Cifra selezione"),
-                    btn("decrypt", "Decifra selezione"),
-                ],
-            )]),
-        }
-    }
-}
-
-impl BuiltinPlugin for EncryptPlugin {
-    fn manifest(&self) -> &Manifest {
-        &self.manifest
-    }
-
-    fn call(&self, command: &str, args: &Value) -> Result<Value, PluginError> {
-        let text = text_arg(args)?;
-        let password = args
-            .get("password")
-            .and_then(Value::as_str)
-            .ok_or_else(|| PluginError::Protocol("argomento `password` mancante".into()))?;
-        let algorithm = param_str(args, "algorithm")
-            .unwrap_or_else(|| "aes-gcm".to_string())
-            .to_ascii_lowercase();
-        let replacement = match command {
-            "encrypt" => {
-                let algo = match algorithm.as_str() {
-                    "aes-gcm" | "aesgcm" | "aes" => oxi_crypto::Algorithm::AesGcm,
-                    "chacha20" | "chacha" | "c20p" => oxi_crypto::Algorithm::ChaCha20,
-                    "cbc-hmac"
-                    | "aes-cbc-hmac"
-                    | "aes-cbc-hmac-sha512"
-                    | "cbc512"
-                    | "aes-256-cbc-hmac-sha512" => oxi_crypto::Algorithm::AesCbcHmacSha512,
-                    other => {
-                        return Err(PluginError::Protocol(format!(
-                            "algoritmo non supportato: {other} (aes-gcm|chacha20|cbc-hmac)"
-                        )));
-                    }
-                };
-                oxi_crypto::encrypt(algo, text, password)
-            }
-            "decrypt" => {
-                // Senza algoritmo esplicito si riconosce la busta (come 2.3.0);
-                // con uno esplicito lo si rispetta.
-                let explicit = param_str(args, "algorithm").map(|s| s.to_ascii_lowercase());
-                let result = match explicit.as_deref() {
-                    Some("chacha20" | "chacha" | "c20p") => {
-                        oxi_crypto::decrypt(oxi_crypto::Algorithm::ChaCha20, text, password)
-                    }
-                    Some("aes-gcm" | "aesgcm" | "aes") => {
-                        oxi_crypto::decrypt(oxi_crypto::Algorithm::AesGcm, text, password)
-                    }
-                    Some(
-                        "cbc-hmac"
-                        | "aes-cbc-hmac"
-                        | "aes-cbc-hmac-sha512"
-                        | "cbc512"
-                        | "aes-256-cbc-hmac-sha512",
-                    ) => {
-                        oxi_crypto::decrypt(oxi_crypto::Algorithm::AesCbcHmacSha512, text, password)
-                    }
-                    _ if text.contains(":AGCM") => {
-                        oxi_crypto::decrypt(oxi_crypto::Algorithm::AesGcm, text, password)
-                    }
-                    _ if text.contains(":CBC512") => {
-                        oxi_crypto::decrypt(oxi_crypto::Algorithm::AesCbcHmacSha512, text, password)
-                    }
-                    _ if text.contains(":C20P") => {
-                        oxi_crypto::decrypt(oxi_crypto::Algorithm::ChaCha20, text, password)
-                    }
-                    _ => oxi_crypto::decrypt(oxi_crypto::Algorithm::ChaCha20, text, password)
-                        .or_else(|_| {
-                            oxi_crypto::decrypt(oxi_crypto::Algorithm::AesGcm, text, password)
-                        })
-                        .or_else(|_| {
-                            oxi_crypto::decrypt(
-                                oxi_crypto::Algorithm::AesCbcHmacSha512,
-                                text,
-                                password,
-                            )
-                        }),
-                };
-                result.map_err(|error| PluginError::Protocol(error.to_string()))?
-            }
-            other => {
-                return Err(PluginError::Protocol(format!(
-                    "comando sconosciuto: {other}"
-                )));
-            }
-        };
-        Ok(json!({ "replacement": replacement }))
-    }
-}
-
 /// Git: comandi di lettura sul repository del documento attivo.
 pub struct GitPlugin {
     manifest: Manifest,
@@ -3591,7 +3463,6 @@ impl BuiltinRegistry {
         Self {
             plugins: vec![
                 Box::new(TextToolsPlugin::new()),
-                Box::new(EncryptPlugin::new()),
                 Box::new(GitPlugin::new()),
                 Box::new(HexPlugin::new()),
                 Box::new(ComparePlugin::new()),
@@ -3655,30 +3526,6 @@ mod tests {
                 .call("base64_decode", &json!({"text": encoded}))
                 .unwrap(),
             json!({"replacement": "città"})
-        );
-    }
-
-    #[test]
-    fn encrypt_round_trip_through_the_plugin() {
-        let plugin = EncryptPlugin::new();
-        let encrypted = plugin
-            .call("encrypt", &json!({"text": "segretò", "password": "pw"}))
-            .unwrap();
-        let envelope = encrypted["replacement"].as_str().unwrap();
-        assert!(envelope.contains("AGCM"));
-        assert_eq!(
-            plugin
-                .call("decrypt", &json!({"text": envelope, "password": "pw"}))
-                .unwrap(),
-            json!({"replacement": "segretò"})
-        );
-        assert!(
-            plugin
-                .call(
-                    "decrypt",
-                    &json!({"text": envelope, "password": "sbagliata"})
-                )
-                .is_err()
         );
     }
 
@@ -3896,31 +3743,6 @@ mod tests {
     }
 
     #[test]
-    fn encrypt_supports_chacha20_explicitly() {
-        let plugin = EncryptPlugin::new();
-        let encrypted = plugin
-            .call(
-                "encrypt",
-                &json!({"text": "segreto", "password": "pw", "algorithm": "chacha20"}),
-            )
-            .unwrap();
-        let envelope = encrypted["replacement"].as_str().unwrap();
-        assert!(envelope.contains("C20P"), "{envelope}");
-        let plain = plugin
-            .call("decrypt", &json!({"text": envelope, "password": "pw"}))
-            .unwrap();
-        assert_eq!(plain, json!({"replacement": "segreto"}));
-        assert!(
-            plugin
-                .call(
-                    "encrypt",
-                    &json!({"text": "x", "password": "pw", "algorithm": "rot13"})
-                )
-                .is_err()
-        );
-    }
-
-    #[test]
     fn search_find_and_replace_modes() {
         let plugin = SearchPlugin::new();
         let doc = "foo bar Foo\nfoobar\n";
@@ -4124,7 +3946,6 @@ mod tests {
     fn registry_exposes_builtin_manifests() {
         let registry = BuiltinRegistry::new();
         assert!(registry.find("oxipad.text").is_some());
-        assert!(registry.find("oxipad.encrypt").is_some());
         assert!(registry.find("oxipad.git").is_some());
         assert!(registry.find("oxipad.hex").is_some());
         assert!(registry.find("oxipad.compare").is_some());
@@ -4138,14 +3959,6 @@ mod tests {
         assert!(registry.find("oxipad.ftp").is_some());
         assert!(registry.find("oxipad.richtext").is_some());
         assert!(registry.find("oxipad.search").is_some());
-        assert!(
-            registry
-                .find("oxipad.encrypt")
-                .unwrap()
-                .manifest()
-                .capabilities
-                .is_empty()
-        );
         assert_eq!(
             registry
                 .run("oxipad.text", "uppercase", &json!({"text": "ciao"}))

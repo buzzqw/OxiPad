@@ -44,9 +44,9 @@ pub mod runtime;
 pub mod signature;
 
 pub use builtin::{
-    AiPlugin, BuiltinPlugin, BuiltinRegistry, ComparePlugin, DatabasePlugin, EncryptPlugin,
-    FormatterPlugin, FtpPlugin, GitPlugin, HexPlugin, LanguageToolPlugin, RestPlugin,
-    RichTextPlugin, SearchPlugin, SpreadsheetPlugin, TextToolsPlugin, WebSearchPlugin,
+    AiPlugin, BuiltinPlugin, BuiltinRegistry, ComparePlugin, DatabasePlugin, FormatterPlugin,
+    FtpPlugin, GitPlugin, HexPlugin, LanguageToolPlugin, RestPlugin, RichTextPlugin, SearchPlugin,
+    SpreadsheetPlugin, TextToolsPlugin, WebSearchPlugin,
 };
 pub use manifest::{
     API_VERSION, API_VERSION_2, API_VERSION_3, Capability, Manifest, PanelWidget, PluginCommand,

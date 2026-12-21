@@ -45,7 +45,6 @@ pub(crate) enum Modal {
     GitDiscard,
     GitConfirm,
     CustomizeToolbar,
-    PluginPassword,
     SpreadsheetSave,
     OdtSave,
     WindowClose,
@@ -63,7 +62,7 @@ pub(crate) enum Modal {
 
 impl Modal {
     /// Ordine di disegno di dialoghi aperti nello stesso messaggio.
-    pub(crate) const ALL: [Modal; 51] = [
+    pub(crate) const ALL: [Modal; 50] = [
         Modal::Sort,
         Modal::Prompt,
         Modal::Crypto,
@@ -101,7 +100,6 @@ impl Modal {
         Modal::GitDiscard,
         Modal::GitConfirm,
         Modal::CustomizeToolbar,
-        Modal::PluginPassword,
         Modal::SpreadsheetSave,
         Modal::OdtSave,
         Modal::WindowClose,
@@ -159,7 +157,6 @@ impl State {
             Modal::GitDiscard => self.git_discard.is_some(),
             Modal::GitConfirm => self.git_panel.confirm.is_some(),
             Modal::CustomizeToolbar => self.toolbar_dialog.is_some(),
-            Modal::PluginPassword => self.pending_plugin.is_some(),
             Modal::SpreadsheetSave => self.pending_spreadsheet_save.is_some(),
             Modal::OdtSave => self.pending_odt_save.is_some(),
             Modal::WindowClose => self.pending_quit || self.pending_window_close.is_some(),
@@ -387,10 +384,6 @@ impl State {
                 self.toolbar_dialog = None;
                 self.set_editor_keyboard(true);
             }
-            Modal::PluginPassword => {
-                self.pending_plugin = None;
-                self.set_editor_keyboard(true);
-            }
             Modal::SpreadsheetSave => {
                 self.pending_spreadsheet_save = None;
                 self.set_editor_keyboard(true);
@@ -504,7 +497,6 @@ impl State {
             Modal::GitDiscard => git_panel::discard_overlay(self),
             Modal::GitConfirm => git_panel::confirm_overlay(self),
             Modal::CustomizeToolbar => customize_toolbar::overlay(self),
-            Modal::PluginPassword => password_overlay(self),
             Modal::SpreadsheetSave => spreadsheet_save_overlay(self),
             Modal::OdtSave => odt_save_overlay(self),
             Modal::WindowClose => window_close_overlay(chrome(self), self.settings.is_dark()),

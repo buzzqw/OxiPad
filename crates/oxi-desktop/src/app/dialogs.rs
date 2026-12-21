@@ -393,45 +393,6 @@ pub(crate) fn completion_overlay(state: &State) -> Element<'_, Msg> {
     .into()
 }
 
-pub(crate) fn password_overlay(state: &State) -> Element<'_, Msg> {
-    let input = text_input("Password", &state.plugin_password)
-        .style(qt_line_edit_style(chrome(state)))
-        .id(PASSWORD_INPUT)
-        .on_input(Msg::PluginPassword)
-        .on_submit(Msg::PluginPasswordSubmit)
-        .padding(Padding::from([5.0, 8.0]));
-    let panel = container(
-        column![
-            text("Password per il plugin").size(14),
-            input,
-            row![
-                Space::new().width(Length::Fill),
-                setting_button("Annulla", Msg::PluginPasswordCancel),
-                setting_button("Esegui", Msg::PluginPasswordSubmit),
-            ]
-            .spacing(8),
-        ]
-        .spacing(10),
-    )
-    .width(Length::Fixed(360.0))
-    .padding(Padding::from(16))
-    .style(move |_| container::Style {
-        background: Some(Background::Color(chrome(state).panel_alt)),
-        border: Border {
-            color: chrome(state).border,
-            width: 1.0,
-            radius: 4.0.into(),
-        },
-        ..Default::default()
-    });
-    container(panel)
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .align_x(iced::alignment::Horizontal::Center)
-        .align_y(iced::alignment::Vertical::Center)
-        .into()
-}
-
 /// Overlay di conflitto: il file è stato modificato fuori da OxiPad
 /// mentre il buffer ha modifiche non salvate. Scelte: ricarica dal
 /// disco, mostra le differenze, mantieni questa versione, chiudi la
