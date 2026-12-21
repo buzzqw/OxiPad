@@ -64,6 +64,14 @@ reference data under `fixtures/`.
    `xdotool` and `import` screenshots, `--disable-gpu --no-session
    --user-data-dir <tmp>`), open the menu and look at it. Green menu tests
    alone are not enough.
+11. **Language files must always be complete (maintainer rule, 2026-12-21):**
+    every `assets/i18n/ui.*.yaml` table (`en`, `de`, `es`, `fr`, `pl`,
+    `ru`, `zh`, `hi`) must contain every key of `ui.en.yaml` with a
+    non-empty translation: no partial tables, no English fallback for new
+    strings. When adding or changing UI text, update all language tables in
+    the same batch and verify with `python3 tools/i18n_check.py --strict`
+    (the Rust test `i18n::tests::all_ui_tables_have_the_english_keys`
+    enforces the same rule).
 
 ## Commands
 

@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
-"""Testi italiani dell'interfaccia senza traduzione inglese (ADR 0019).
+"""Testi italiani dell'interfaccia senza traduzione inglese e tabelle incomplete (ADR 0019).
 
 Legge le stringhe letterali di `crates/oxi-desktop/src` (test esclusi) e
 segnala quelle che sembrano testo per l'utente ma non hanno una voce in
 `assets/i18n/ui.en.yaml` né un valore italiano con chiave tradotta in
-`assets/i18n/en.yaml`. Uscita 1 con `--strict` se ne trova.
+`assets/i18n/en.yaml`. Inoltre verifica che ogni tabella `ui.<lang>.yaml`
+(esclusa `ui.it.yaml`, che è il dizionario inglese→italiano) abbia
+esattamente le stesse chiavi non vuote di `ui.en.yaml`: le tabelle delle
+lingue devono essere sempre complete. Uscita 1 con `--strict` se trova
+problemi.
 
     python3 tools/i18n_check.py [--strict]
 """
@@ -44,7 +48,33 @@ def covered() -> set:
     return set(ui) | {value for key, value in italian.items() if key in english}
 
 
+def incomplete_tables() -> list[str]:
+    """Tabelle delle lingue non complete rispetto a ui.en.yaml."""
+    base = ROOT / "assets/i18n"
+    en = yaml.safe_load((base / "ui.en.yaml").read_text())["strings"]
+    problems = []
+    for path in sorted(base.glob("ui.*.yaml")):
+        if path.name in ("ui.en.yaml", "ui.it.yaml"):
+            continue
+        strings = yaml.safe_load(path.read_text())["strings"]
+        missing = sorted(set(en) - set(strings))
+        extra = sorted(set(strings) - set(en))
+        empty = sorted(key for key, value in strings.items() if not str(value).strip())
+        if missing:
+            problems.append(f"{path.name}: mancano {len(missing)} chiavi, es. {missing[:3]}")
+        if extra:
+            problems.append(f"{path.name}: {len(extra)} chiavi orfane, es. {extra[:3]}")
+        if empty:
+            problems.append(f"{path.name}: {len(empty)} valori vuoti, es. {empty[:3]}")
+        if not strings:
+            problems.append(f"{path.name}: tabella vuota")
+    return problems
+
+
 def main() -> int:
+    table_problems = incomplete_tables()
+    for problem in table_problems:
+        print(f"{problem}", file=sys.stderr)
     known = covered()
     missing = {}
     for path in sorted((ROOT / "crates/oxi-desktop/src").rglob("*.rs")):
@@ -77,7 +107,8 @@ def main() -> int:
     for text, where in missing.items():
         print(f"{where}\t{text!r}")
     print(f"{len(missing)} testi senza traduzione", file=sys.stderr)
-    return 1 if missing and "--strict" in sys.argv else 0
+    problems = bool(missing) or bool(table_problems)
+    return 1 if problems and "--strict" in sys.argv else 0
 
 
 if __name__ == "__main__":

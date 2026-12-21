@@ -74,8 +74,8 @@ const UI_TABLES: [(&str, &str); 8] = [
     ("es", YAML_UI_ES),
     ("fr", YAML_UI_FR),
     ("pl", YAML_UI_PL),
-    // Tabelle parziali: coprono i testi nuovi; il resto ricade
-    // sull'inglese (vedi `UiLang::build`).
+    // Tabelle complete al pari delle altre (regola: ogni chiave di
+    // ui.en.yaml deve esistere in tutte le lingue).
     ("ru", YAML_UI_RU),
     ("zh", YAML_UI_ZH),
     ("hi", YAML_UI_HI),
@@ -1043,25 +1043,26 @@ mod tests {
         }
     }
 
-    /// Ogni voce della tabella conserva i segnaposto: un messaggio
-    /// tradotto non perde mai un valore.
+    /// Ogni voce della tabella conserva i segnaposto e tutte le tabelle
+    /// delle lingue sono complete: stesse chiavi non vuote di ui.en.yaml.
     #[test]
     fn ui_table_keeps_every_placeholder() {
         let english: UiFile = serde_yaml::from_str(YAML_UI_EN).expect("ui.en.yaml");
         for (lang, yaml) in UI_TABLES {
             let file: UiFile = serde_yaml::from_str(yaml).expect("ui.*.yaml");
-            // Le tabelle complete (en/de/es/fr/pl) hanno le stesse chiavi
-            // dell'inglese; ru/zh/hi sono parziali per i testi nuovi e
-            // ricadono sull'inglese per il resto.
-            if ["en", "de", "es", "fr", "pl"].contains(&lang) {
-                assert!(file.strings.len() > 1500, "{lang}: {}", file.strings.len());
-                let missing: Vec<&String> = english
-                    .strings
-                    .keys()
-                    .filter(|key| !file.strings.contains_key(*key))
-                    .collect();
-                assert!(missing.is_empty(), "{lang}: mancano {missing:?}");
-            }
+            assert!(file.strings.len() > 1500, "{lang}: {}", file.strings.len());
+            let missing: Vec<&String> = english
+                .strings
+                .keys()
+                .filter(|key| !file.strings.contains_key(*key))
+                .collect();
+            assert!(missing.is_empty(), "{lang}: mancano {missing:?}");
+            let extra: Vec<&String> = file
+                .strings
+                .keys()
+                .filter(|key| !english.strings.contains_key(*key))
+                .collect();
+            assert!(extra.is_empty(), "{lang}: chiavi orfane {extra:?}");
             check_placeholders(lang, &file);
         }
     }
@@ -1120,23 +1121,20 @@ mod tests {
         assert_eq!(menu, "🖊  Multi-cursor");
     }
 
-    /// Le tabelle parziali (ru/zh/hi) non devono avere chiavi orfane:
-    /// ogni voce tradotta deve esistere anche nella tabella inglese
-    /// completa, altrimenti è un testo morto o un refuso.
+    /// Tutte le tabelle delle lingue devono avere esattamente le chiavi
+    /// dell'inglese, senza voci mancanti, orfane o vuote.
     #[test]
-    fn partial_ui_tables_are_subsets_of_english() {
+    fn all_ui_tables_have_the_english_keys() {
         let english: UiFile = serde_yaml::from_str(YAML_UI_EN).expect("ui.en.yaml");
-        for (lang, yaml) in UI_TABLES
-            .iter()
-            .filter(|(lang, _)| matches!(*lang, "ru" | "zh" | "hi"))
-        {
+        for (lang, yaml) in UI_TABLES {
             let file: UiFile = serde_yaml::from_str(yaml).expect("ui.*.yaml");
             assert!(!file.strings.is_empty(), "{lang}: tabella assente");
+            let mut own: Vec<&String> = file.strings.keys().collect();
+            let mut reference: Vec<&String> = english.strings.keys().collect();
+            own.sort_unstable();
+            reference.sort_unstable();
+            assert_eq!(own, reference, "{lang}: chiavi diverse da ui.en.yaml");
             for (key, value) in &file.strings {
-                assert!(
-                    english.strings.contains_key(key),
-                    "{lang}: chiave orfana {key:?}"
-                );
                 assert!(!value.trim().is_empty(), "{lang}: {key:?} vuoto");
             }
         }
