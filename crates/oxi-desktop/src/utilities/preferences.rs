@@ -39,6 +39,8 @@ pub(crate) enum Edit {
     AutocompleteToggle(&'static str),
     FlPresetSelect(String),
     ShortcutProfile(String),
+    Filter(String),
+    SearchPick(usize),
     /// Pressione sulla barra del titolo: inizia lo spostamento.
     DragStart,
 }
@@ -87,6 +89,11 @@ pub(crate) fn update(state: &mut State, edit: Edit) -> Task<Msg> {
             state.status = format!("Autocompletamento ({key}): {}", !current);
         }
         Edit::Tab(tab) => state.settings_tab = tab.min(8),
+        Edit::Filter(value) => state.prefs_filter = value,
+        Edit::SearchPick(tab) => {
+            state.settings_tab = tab.min(8);
+            state.prefs_filter.clear();
+        }
         Edit::FlPresetSelect(lang) => state.fl_preset = Some(lang),
         Edit::ShortcutProfile(label) => {
             if let Some(profile) = crate::keymaps::by_label(&label)
@@ -296,6 +303,112 @@ pub(crate) fn update(state: &mut State, edit: Edit) -> Task<Msg> {
     Task::none()
 }
 
+/// Catalogo leggero delle impostazioni per la ricerca rapida nel dialogo.
+const SEARCH_INDEX: &[(&str, &str, usize)] = &[
+    (
+        "dimensione carattere font size editor",
+        "Dimensione carattere",
+        0,
+    ),
+    ("famiglia carattere font family", "Famiglia carattere", 0),
+    ("larghezza tab tab width", "Larghezza tab", 0),
+    ("a capo automatico word wrap", "A capo automatico", 0),
+    ("minimappa minimap", "Minimappa", 0),
+    ("numeri di riga line numbers", "Numeri di riga", 0),
+    ("modalita vim vim mode", "Modalità Vim", 0),
+    ("colonna guida edge column", "Colonna guida", 0),
+    ("colonna guide tiling split", "Divisione editor", 0),
+    ("tema theme aspetto", "Tema", 1),
+    ("tema sistema follow system", "Segui tema di sistema", 1),
+    ("contrasto wcag contrast", "Contrasto minimo", 1),
+    ("zoom interfaccia ui scale", "Zoom interfaccia", 1),
+    ("barra strumenti toolbar", "Barra degli strumenti", 1),
+    ("barra stato status bar", "Barra di stato", 1),
+    (
+        "titolo percorso completo window title",
+        "Percorso completo nel titolo",
+        1,
+    ),
+    ("codifica encoding file", "Codifica predefinita", 2),
+    ("fine riga line ending eol", "Fine riga predefinito", 2),
+    ("backup salvataggio save", "Backup al salvataggio", 2),
+    ("autosalvataggio autosave", "Autosalvataggio", 2),
+    ("recupero crash recovery", "Recupero dopo arresto", 2),
+    ("file recenti recent files", "File recenti massimi", 2),
+    (
+        "sessione session ripristino restore",
+        "Ripristino sessione",
+        2,
+    ),
+    ("completamento autocomplete", "Abilita completamento", 3),
+    ("snippet", "Snippet", 3),
+    (
+        "lsp server comandi comando",
+        "Comandi LSP per linguaggio",
+        3,
+    ),
+    ("lsp diagnostica semantic inlay", "Diagnostica LSP", 3),
+    (
+        "formattazione salvataggio format on save",
+        "Formatta al salvataggio",
+        3,
+    ),
+    ("anteprima preview ritardo delay", "Ritardo anteprima", 4),
+    (
+        "sincronizzazione cursore sync",
+        "Sincronizzazione cursore",
+        4,
+    ),
+    ("synctex inverso clic pdf", "SyncTeX inverso", 4),
+    ("mermaid diagrammi", "Mermaid", 4),
+    ("pdftoppm poppler pdf", "Poppler (pdftoppm)", 4),
+    (
+        "visualizzatore pdf esterno",
+        "Visualizzatore PDF esterno",
+        4,
+    ),
+    (
+        "compilazione build salva prima",
+        "Salva prima di compilare",
+        5,
+    ),
+    (
+        "compilazione automatica save build",
+        "Compila al salvataggio",
+        5,
+    ),
+    ("errori unificati unified errors", "Errori unificati", 5),
+    ("timeout compilazione", "Timeout compilazione", 5),
+    ("terminale terminale esterno", "Terminale esterno", 5),
+    (
+        "lista funzioni function list preset",
+        "Lista delle funzioni",
+        6,
+    ),
+    ("lingua language interfaccia", "Lingua", 8),
+    ("scorciatoie shortcut profilo", "Profilo scorciatoie", 8),
+    ("languagetool grammatica", "LanguageTool", 8),
+    ("formatter", "Formatter", 8),
+    ("ai provider modello chiave", "AI", 7),
+];
+
+/// Ricerca nel catalogo delle impostazioni: `(etichetta, scheda)`.
+pub(crate) fn search_settings(query: &str) -> Vec<(&'static str, usize)> {
+    let needle = query.trim().to_lowercase();
+    if needle.is_empty() {
+        return Vec::new();
+    }
+    let terms: Vec<&str> = needle.split_whitespace().collect();
+    SEARCH_INDEX
+        .iter()
+        .filter(|(keys, label, _)| {
+            let hay = format!("{} {}", keys.to_lowercase(), label.to_lowercase());
+            terms.iter().all(|term| hay.contains(term))
+        })
+        .map(|(_, label, tab)| (*label, *tab))
+        .collect()
+}
+
 /// Menu contestuale dell'editor (click destro): azioni su
 /// selezione e marchi, ancorato al punto del click.
 /// Menu popup contestuale generico (outline, file browser, clipboard,
@@ -355,582 +468,648 @@ pub(crate) fn view(state: &State) -> Element<'_, Msg> {
             }),
         );
     }
+    let filter_input = row![
+        text_input("Cerca impostazioni…", &state.prefs_filter)
+            .style(qt_line_edit_style(c))
+            .on_input(|value| Msg::Preferences(Edit::Filter(value)))
+            .size(12)
+            .padding(Padding::from([4.0, 8.0]))
+            .width(Length::Fill),
+        if state.prefs_filter.is_empty() {
+            Space::new().width(Length::Fixed(0.0)).into()
+        } else {
+            settings_button(c, "✕", Msg::Preferences(Edit::Filter(String::new())))
+        },
+    ]
+    .spacing(6)
+    .align_y(iced::Alignment::Center);
     let mut body = column![].spacing(8);
-    match state.settings_tab {
-        0 => {
-            body = body.push(settings_group(
-                c,
-                "Editor",
-                column![
-                    settings_numeric_row(
-                        c,
-                        "Dimensione carattere",
-                        settings.font_size().to_string(),
-                        Msg::Preferences(Edit::Font(-1)),
-                        Msg::Preferences(Edit::Font(1)),
-                    ),
-                    settings_numeric_row(
-                        c,
-                        "Larghezza tab",
-                        settings.tab_width().to_string(),
-                        Msg::Preferences(Edit::TabWidth(-1)),
-                        Msg::Preferences(Edit::TabWidth(1)),
-                    ),
-                    settings_numeric_row(
-                        c,
-                        "Larghezza pannello laterale",
-                        state.panels.left_width.to_string(),
-                        Msg::SettingsLeftWidth(-20),
-                        Msg::SettingsLeftWidth(20),
-                    ),
-                    choice_row(
-                        c,
-                        "Famiglia carattere",
-                        std::iter::once(AUTO_FONT.to_string())
-                            .chain(state.mono_fonts.iter().cloned())
-                            .collect(),
-                        settings
-                            .font_family()
-                            .unwrap_or_else(|| AUTO_FONT.to_string()),
-                        |value| Msg::Preferences(Edit::FontFamilyPick(value))
-                    ),
-                    settings_toggle_row(
-                        c,
-                        "Numeri di riga",
-                        settings.show_line_numbers(),
-                        SettingKind::LineNumbers
-                    ),
-                    settings_toggle_row(
-                        c,
-                        "Word wrap",
-                        settings.word_wrap(),
-                        SettingKind::WordWrap
-                    ),
-                    settings_toggle_row(
-                        c,
-                        "Minimap",
-                        settings.show_minimap(),
-                        SettingKind::Minimap
-                    ),
-                    settings_toggle_row(
-                        c,
-                        "Usa tabulazioni (invece di spazi)",
-                        settings.use_tabs(),
-                        SettingKind::UseTabs
-                    ),
-                    settings_toggle_row(
-                        c,
-                        "Indentazione automatica",
-                        settings.auto_indent(),
-                        SettingKind::AutoIndent
-                    ),
-                    settings_toggle_row(
-                        c,
-                        "Abilita modalità Vim",
-                        settings.vim_mode_enabled(),
-                        SettingKind::VimMode
-                    ),
-                    settings_numeric_row(
-                        c,
-                        "Colonna guida (0 = spenta)",
-                        settings.edge_column().to_string(),
-                        Msg::Preferences(Edit::EdgeColumn(-1)),
-                        Msg::Preferences(Edit::EdgeColumn(1)),
-                    ),
-                    settings_numeric_row(
-                        c,
-                        "Zona morta dattilografo (righe)",
-                        settings.typewriter_deadzone().to_string(),
-                        Msg::Preferences(Edit::TypewriterDeadzone(-1)),
-                        Msg::Preferences(Edit::TypewriterDeadzone(1)),
-                    ),
-                    settings_divider(c),
-                    text("Editor tiling").size(12).color(c.text_dim),
-                    settings_toggle_row(
-                        c,
-                        "Dividi l'editor trascinando i file sui bordi",
-                        settings.tiling_enabled(),
-                        SettingKind::Tiling
-                    ),
-                    settings_numeric_row(
-                        c,
-                        "Zona di split (%)",
-                        settings.tiling_edge_percent().to_string(),
-                        Msg::Preferences(Edit::TilingEdge(-5)),
-                        Msg::Preferences(Edit::TilingEdge(5)),
-                    ),
-                ]
-                .spacing(8)
-                .into(),
-            ));
+    let results = search_settings(&state.prefs_filter);
+    if !state.prefs_filter.trim().is_empty() {
+        if results.is_empty() {
+            body = body.push(
+                text("Nessuna impostazione corrisponde alla ricerca")
+                    .size(12)
+                    .color(c.text_dim),
+            );
+        } else {
+            for (label, tab) in results {
+                let tab_name = tab_names
+                    .iter()
+                    .find(|(index, _)| *index == tab)
+                    .map_or("", |(_, name)| *name);
+                body = body.push(list_row_button(
+                    c,
+                    container(
+                        row![
+                            text(label).size(13).color(c.text).width(Length::Fill),
+                            text(tab_name).size(11).color(c.text_dim),
+                        ]
+                        .spacing(8)
+                        .align_y(iced::Alignment::Center),
+                    )
+                    .padding(Padding::from([6.0, 8.0]))
+                    .width(Length::Fill),
+                    false,
+                    Some(c.tab_active),
+                    Msg::Preferences(Edit::SearchPick(tab)),
+                ));
+            }
         }
-        1 => {
-            body = body.push(settings_group(
-                c,
-                "Aspetto",
-                column![
-                    row![
-                        text("Tema attivo")
-                            .size(14)
-                            .color(c.text)
-                            .width(Length::Fill),
-                        text(settings.theme_name()).size(12).color(c.text_dim),
-                        settings_button(c, "Scegli tema…", Msg::ThemeChoose),
-                        settings_button(c, "Importa…", Msg::ThemeImport),
-                        settings_button(c, "Esporta…", Msg::ThemeExport),
-                        settings_button(c, "Modifica tema…", Msg::ThemeEditorOpen),
+    } else {
+        match state.settings_tab {
+            0 => {
+                body = body.push(settings_group(
+                    c,
+                    "Editor",
+                    column![
+                        settings_numeric_row(
+                            c,
+                            "Dimensione carattere",
+                            settings.font_size().to_string(),
+                            Msg::Preferences(Edit::Font(-1)),
+                            Msg::Preferences(Edit::Font(1)),
+                        ),
+                        settings_numeric_row(
+                            c,
+                            "Larghezza tab",
+                            settings.tab_width().to_string(),
+                            Msg::Preferences(Edit::TabWidth(-1)),
+                            Msg::Preferences(Edit::TabWidth(1)),
+                        ),
+                        settings_numeric_row(
+                            c,
+                            "Larghezza pannello laterale",
+                            state.panels.left_width.to_string(),
+                            Msg::SettingsLeftWidth(-20),
+                            Msg::SettingsLeftWidth(20),
+                        ),
+                        choice_row(
+                            c,
+                            "Famiglia carattere",
+                            std::iter::once(AUTO_FONT.to_string())
+                                .chain(state.mono_fonts.iter().cloned())
+                                .collect(),
+                            settings
+                                .font_family()
+                                .unwrap_or_else(|| AUTO_FONT.to_string()),
+                            |value| Msg::Preferences(Edit::FontFamilyPick(value))
+                        ),
+                        settings_toggle_row(
+                            c,
+                            "Numeri di riga",
+                            settings.show_line_numbers(),
+                            SettingKind::LineNumbers
+                        ),
+                        settings_toggle_row(
+                            c,
+                            "Word wrap",
+                            settings.word_wrap(),
+                            SettingKind::WordWrap
+                        ),
+                        settings_toggle_row(
+                            c,
+                            "Minimap",
+                            settings.show_minimap(),
+                            SettingKind::Minimap
+                        ),
+                        settings_toggle_row(
+                            c,
+                            "Usa tabulazioni (invece di spazi)",
+                            settings.use_tabs(),
+                            SettingKind::UseTabs
+                        ),
+                        settings_toggle_row(
+                            c,
+                            "Indentazione automatica",
+                            settings.auto_indent(),
+                            SettingKind::AutoIndent
+                        ),
+                        settings_toggle_row(
+                            c,
+                            "Abilita modalità Vim",
+                            settings.vim_mode_enabled(),
+                            SettingKind::VimMode
+                        ),
+                        settings_numeric_row(
+                            c,
+                            "Colonna guida (0 = spenta)",
+                            settings.edge_column().to_string(),
+                            Msg::Preferences(Edit::EdgeColumn(-1)),
+                            Msg::Preferences(Edit::EdgeColumn(1)),
+                        ),
+                        settings_numeric_row(
+                            c,
+                            "Zona morta dattilografo (righe)",
+                            settings.typewriter_deadzone().to_string(),
+                            Msg::Preferences(Edit::TypewriterDeadzone(-1)),
+                            Msg::Preferences(Edit::TypewriterDeadzone(1)),
+                        ),
+                        settings_divider(c),
+                        text("Editor tiling").size(12).color(c.text_dim),
+                        settings_toggle_row(
+                            c,
+                            "Dividi l'editor trascinando i file sui bordi",
+                            settings.tiling_enabled(),
+                            SettingKind::Tiling
+                        ),
+                        settings_numeric_row(
+                            c,
+                            "Zona di split (%)",
+                            settings.tiling_edge_percent().to_string(),
+                            Msg::Preferences(Edit::TilingEdge(-5)),
+                            Msg::Preferences(Edit::TilingEdge(5)),
+                        ),
                     ]
                     .spacing(8)
-                    .align_y(iced::Alignment::Center),
-                    settings_toggle_row(
-                        c,
-                        "Segui tema di sistema",
-                        settings.follow_system_theme(),
-                        SettingKind::FollowSystemTheme,
-                    ),
-                    settings_toggle_row(c, "Toolbar", settings.toolbar(), SettingKind::Toolbar),
-                    settings_toggle_row(
-                        c,
-                        "Percorso completo nella barra del titolo",
-                        settings.window_title_full_path(),
-                        SettingKind::WindowTitleFullPath,
-                    ),
-                    settings_divider(c),
-                    text("Accessibilità").size(12).color(c.text_dim),
-                    settings_numeric_row(
-                        c,
-                        "Zoom dell'interfaccia (%)",
-                        settings.ui_scale_percent().to_string(),
-                        Msg::Preferences(Edit::UiScale(-10)),
-                        Msg::Preferences(Edit::UiScale(10)),
-                    ),
-                    settings_toggle_row(
-                        c,
-                        "Contrasto minimo WCAG AA (testo e sintassi ≥ 4,5:1)",
-                        settings.min_contrast(),
-                        SettingKind::MinContrast,
-                    ),
-                    settings_toggle_row(
-                        c,
-                        "Statusbar",
-                        settings.statusbar(),
-                        SettingKind::Statusbar
-                    ),
-                ]
-                .spacing(8)
-                .into(),
-            ));
-        }
-        2 => {
-            body = body.push(settings_group(
-                c,
-                "File",
-                column![
-                    choice_row(
-                        c,
-                        "Encoding predefinito",
-                        [
-                            "UTF-8",
-                            "UTF-8-BOM",
-                            "Latin-1",
-                            "CP1252",
-                            "GB2312",
-                            "UTF-16"
+                    .into(),
+                ));
+            }
+            1 => {
+                body = body.push(settings_group(
+                    c,
+                    "Aspetto",
+                    column![
+                        row![
+                            text("Tema attivo")
+                                .size(14)
+                                .color(c.text)
+                                .width(Length::Fill),
+                            text(settings.theme_name()).size(12).color(c.text_dim),
+                            settings_button(c, "Scegli tema…", Msg::ThemeChoose),
+                            settings_button(c, "Importa…", Msg::ThemeImport),
+                            settings_button(c, "Esporta…", Msg::ThemeExport),
+                            settings_button(c, "Modifica tema…", Msg::ThemeEditorOpen),
                         ]
-                        .iter()
-                        .map(|v| v.to_string())
-                        .collect(),
-                        settings.default_encoding(),
-                        |value| Msg::Preferences(Edit::EncodingPick(value))
-                    ),
-                    choice_row(
-                        c,
-                        "Line ending predefinito",
-                        ["LF", "CRLF", "CR"].iter().map(|v| v.to_string()).collect(),
-                        settings.default_line_ending_name().to_string(),
-                        |value| Msg::Preferences(Edit::LineEndingPick(value))
-                    ),
-                    settings_toggle_row(
-                        c,
-                        "Crea backup al salvataggio (.bak)",
-                        settings.backup_on_save(),
-                        SettingKind::BackupOnSave
-                    ),
-                    settings_toggle_row(
-                        c,
-                        "Rimuovi spazi in coda al salvataggio",
-                        settings.trim_trailing_on_save(),
-                        SettingKind::TrimTrailing
-                    ),
-                    settings_toggle_row(
-                        c,
-                        "Aggiungi nuova riga a fine file",
-                        settings.add_newline_eof(),
-                        SettingKind::AddNewlineEof
-                    ),
-                    settings_toggle_row(
-                        c,
-                        "Autosave alla perdita di focus",
-                        settings.autosave_on_focus_loss(),
-                        SettingKind::AutosaveOnFocusLoss
-                    ),
-                    settings_toggle_row(
-                        c,
-                        "Ricarica file modificati su disco",
-                        settings.autoreload_on_change(),
-                        SettingKind::AutoreloadOnChange
-                    ),
-                    settings_toggle_row(
-                        c,
-                        "Carica i documenti solo all'attivazione (sessione)",
-                        settings.defer_session_tabs(),
-                        SettingKind::DeferSessionTabs
-                    ),
-                    settings_numeric_row(
-                        c,
-                        "Differisci i tab sotto (MB, 0 = mai)",
-                        settings.defer_tabs_threshold_mb().to_string(),
-                        Msg::Preferences(Edit::DeferThreshold(-1)),
-                        Msg::Preferences(Edit::DeferThreshold(1)),
-                    ),
-                    settings_numeric_row(
-                        c,
-                        "Numero massimo file recenti",
-                        settings.recent_max().to_string(),
-                        Msg::Preferences(Edit::RecentMax(-5)),
-                        Msg::Preferences(Edit::RecentMax(5)),
-                    ),
-                    settings_toggle_row(
-                        c,
-                        "Ripristino dopo arresto anomalo (ogni 30 s)",
-                        settings.crash_recovery(),
-                        SettingKind::CrashRecovery
-                    ),
-                    settings_toggle_row(
-                        c,
-                        "Autobackup periodico dei buffer modificati",
-                        settings.autobackup_enabled(),
-                        SettingKind::AutobackupEnabled
-                    ),
-                    settings_toggle_row(
-                        c,
-                        "Autosave nella directory di backup",
-                        settings.autosave_to_backup(),
-                        SettingKind::AutosaveToBackup
-                    ),
-                    settings_numeric_row(
-                        c,
-                        "Intervallo autobackup (minuti)",
-                        settings.autobackup_interval_min().to_string(),
-                        Msg::Preferences(Edit::AutobackupInterval(-1)),
-                        Msg::Preferences(Edit::AutobackupInterval(1)),
-                    ),
-                    combo_row(
-                        c,
-                        "Directory autobackup",
-                        if settings.autobackup_dir().is_empty() {
-                            "accanto al file".to_string()
-                        } else {
-                            settings.autobackup_dir()
-                        },
-                        Msg::Preferences(Edit::AutobackupDirPrompt)
-                    ),
-                    settings_divider(c),
-                    text("Sessione").size(12).color(c.text_dim),
-                    settings_toggle_row(
-                        c,
-                        "Ripristina sessione",
-                        settings.restore_session(),
-                        SettingKind::RestoreSession
-                    ),
-                    settings_toggle_row(
-                        c,
-                        "Ripristina buffer non salvati",
-                        settings.restore_unsaved_buffers(),
-                        SettingKind::RestoreUnsaved
-                    ),
-                ]
-                .spacing(8)
-                .into(),
-            ));
-        }
-        3 => {
-            body = body.push(settings_group(
-                c,
-                "Autocompletamento",
-                column![
-                    settings_toggle_row(
-                        c,
-                        "Abilita autocompletamento",
-                        settings.autocomplete_enabled(),
-                        SettingKind::AutocompleteEnabled
-                    ),
-                    row![
-                        dynamic_button(
+                        .spacing(8)
+                        .align_y(iced::Alignment::Center),
+                        settings_toggle_row(
                             c,
-                            &format!(
-                                "{} Parole da tutti i tab",
-                                if settings.autocomplete_flag("cross_tab") {
-                                    "●"
-                                } else {
-                                    "○"
-                                }
-                            ),
-                            Msg::Preferences(Edit::AutocompleteToggle("cross_tab")),
+                            "Segui tema di sistema",
+                            settings.follow_system_theme(),
+                            SettingKind::FollowSystemTheme,
                         ),
-                        dynamic_button(
+                        settings_toggle_row(c, "Toolbar", settings.toolbar(), SettingKind::Toolbar),
+                        settings_toggle_row(
                             c,
-                            &format!(
-                                "{} Snippet",
-                                if settings.autocomplete_flag("snippets") {
-                                    "●"
-                                } else {
-                                    "○"
-                                }
-                            ),
-                            Msg::Preferences(Edit::AutocompleteToggle("snippets")),
+                            "Percorso completo nella barra del titolo",
+                            settings.window_title_full_path(),
+                            SettingKind::WindowTitleFullPath,
                         ),
-                        dynamic_button(
+                        settings_divider(c),
+                        text("Accessibilità").size(12).color(c.text_dim),
+                        settings_numeric_row(
                             c,
-                            &format!(
-                                "{} Dizionari API",
-                                if settings.autocomplete_flag("api_dict") {
-                                    "●"
-                                } else {
-                                    "○"
-                                }
-                            ),
-                            Msg::Preferences(Edit::AutocompleteToggle("api_dict")),
+                            "Zoom dell'interfaccia (%)",
+                            settings.ui_scale_percent().to_string(),
+                            Msg::Preferences(Edit::UiScale(-10)),
+                            Msg::Preferences(Edit::UiScale(10)),
                         ),
-                        dynamic_button(
+                        settings_toggle_row(
                             c,
-                            &format!(
-                                "{} LSP",
-                                if settings.autocomplete_flag("lsp") {
-                                    "●"
-                                } else {
-                                    "○"
-                                }
-                            ),
-                            Msg::Preferences(Edit::AutocompleteToggle("lsp")),
+                            "Contrasto minimo WCAG AA (testo e sintassi ≥ 4,5:1)",
+                            settings.min_contrast(),
+                            SettingKind::MinContrast,
+                        ),
+                        settings_toggle_row(
+                            c,
+                            "Statusbar",
+                            settings.statusbar(),
+                            SettingKind::Statusbar
                         ),
                     ]
-                    .spacing(8),
-                    settings_numeric_row(
-                        c,
-                        "Attiva dopo (caratteri)",
-                        settings.autocomplete_threshold().to_string(),
-                        Msg::Preferences(Edit::AutocompleteThreshold(-1)),
-                        Msg::Preferences(Edit::AutocompleteThreshold(1)),
-                    ),
-                    combo_row(
-                        c,
-                        "Directory CWL (latex/cwl_directories)",
-                        settings.cwl_directories().join("; "),
-                        Msg::Preferences(Edit::CwlPrompt)
-                    ),
-                    combo_row(
-                        c,
-                        "Comandi LSP (lsp/commands)",
-                        settings.lsp_commands(),
-                        Msg::Preferences(Edit::LspCommandsPrompt)
-                    ),
-                    row![
-                        dynamic_button(
+                    .spacing(8)
+                    .into(),
+                ));
+            }
+            2 => {
+                body = body.push(settings_group(
+                    c,
+                    "File",
+                    column![
+                        choice_row(
                             c,
-                            &format!(
-                                "{} Diagnostica LSP al salvataggio",
-                                if settings.lsp_diagnostics_on_save() {
-                                    "●"
-                                } else {
-                                    "○"
-                                }
-                            ),
-                            Msg::Preferences(Edit::LspToggle("diagnostics")),
-                        ),
-                        dynamic_button(
-                            c,
-                            &format!(
-                                "{} Semantic tokens LSP",
-                                if settings.lsp_semantic_tokens() {
-                                    "●"
-                                } else {
-                                    "○"
-                                }
-                            ),
-                            Msg::Preferences(Edit::LspToggle("semantic")),
-                        ),
-                        dynamic_button(
-                            c,
-                            &format!(
-                                "{} Inlay hints LSP (fine riga)",
-                                if settings.lsp_inlay_hints() {
-                                    "●"
-                                } else {
-                                    "○"
-                                }
-                            ),
-                            Msg::Preferences(Edit::LspToggle("inlay")),
-                        ),
-                        dynamic_button(
-                            c,
-                            &format!(
-                                "{} Formattazione LSP al salvataggio",
-                                if settings.lsp_format_on_save() {
-                                    "●"
-                                } else {
-                                    "○"
-                                }
-                            ),
-                            Msg::Preferences(Edit::LspToggle("format")),
-                        ),
-                    ]
-                    .spacing(8),
-                ]
-                .spacing(8)
-                .into(),
-            ));
-        }
-        4 => {
-            body = body.push(settings_group(
-                c,
-                "Anteprima",
-                column![
-                    settings_numeric_row(
-                        c,
-                        "Ritardo anteprima (ms)",
-                        settings.preview_delay_ms().to_string(),
-                        Msg::Preferences(Edit::PreviewDelay(-100)),
-                        Msg::Preferences(Edit::PreviewDelay(100)),
-                    ),
-                    settings_toggle_row(
-                        c,
-                        "Sincronizzazione cursore ↔ anteprima",
-                        settings.preview_sync_cursor(),
-                        SettingKind::PreviewSyncCursor
-                    ),
-                    settings_toggle_row(
-                        c,
-                        "Clic nel PDF → sorgente (SyncTeX inverso)",
-                        settings.preview_sync_reverse(),
-                        SettingKind::PreviewSyncReverse
-                    ),
-                    settings_toggle_row(
-                        c,
-                        "Rendering diagrammi Mermaid",
-                        settings.preview_mermaid(),
-                        SettingKind::PreviewMermaid
-                    ),
-                    settings_toggle_row(
-                        c,
-                        "Usa Poppler (pdftoppm) per l'anteprima PDF",
-                        settings.preview_renderer() == "pdftoppm",
-                        SettingKind::PreviewRenderer
-                    ),
-                    combo_row(
-                        c,
-                        "Visualizzatore PDF esterno",
-                        settings
-                            .preview_external_viewer()
-                            .unwrap_or_else(|| "predefinito".to_string()),
-                        Msg::Preferences(Edit::ExternalViewerPrompt)
-                    ),
-                ]
-                .spacing(8)
-                .into(),
-            ));
-        }
-        5 => {
-            body = body.push(settings_group(
-                c,
-                "Build",
-                column![
-                    settings_toggle_row(
-                        c,
-                        "Salva prima di compilare",
-                        settings.save_before_build(),
-                        SettingKind::SaveBeforeBuild
-                    ),
-                    settings_toggle_row(
-                        c,
-                        "Rispetta % !TEX program",
-                        settings.respect_magic_program(),
-                        SettingKind::RespectMagicProgram
-                    ),
-                    settings_toggle_row(
-                        c,
-                        "Tieni sempre visibile il pannello di output",
-                        settings.panel_always(),
-                        SettingKind::PanelAlways
-                    ),
-                    settings_toggle_row(
-                        c,
-                        "Compila automaticamente al salvataggio",
-                        settings.trigger_on_save(),
-                        SettingKind::TriggerOnSave
-                    ),
-                    settings_toggle_row(
-                        c,
-                        "Errori unificati (LSP + Build)",
-                        settings.unified_errors(),
-                        SettingKind::UnifiedErrors
-                    ),
-                    settings_toggle_row(
-                        c,
-                        "Riesegui automaticamente LaTeX se servono più passaggi",
-                        settings.auto_rerun(),
-                        SettingKind::AutoRerun
-                    ),
-                    settings_numeric_row(
-                        c,
-                        "Timeout compilazione (s, 0 = mai)",
-                        settings.build_timeout().to_string(),
-                        Msg::Preferences(Edit::Timeout(-30)),
-                        Msg::Preferences(Edit::Timeout(30)),
-                    ),
-                    settings_numeric_row(
-                        c,
-                        "Max righe output",
-                        settings.build_output_max_lines().to_string(),
-                        Msg::Preferences(Edit::OutputMax(-1000)),
-                        Msg::Preferences(Edit::OutputMax(1000)),
-                    ),
-                    settings_divider(c),
-                    text("Terminale esterno").size(12).color(c.text_dim),
-                    choice_row(
-                        c,
-                        "Terminale",
-                        TERMINALS.iter().map(|(name, _)| name.to_string()).collect(),
-                        TERMINALS
+                            "Encoding predefinito",
+                            [
+                                "UTF-8",
+                                "UTF-8-BOM",
+                                "Latin-1",
+                                "CP1252",
+                                "GB2312",
+                                "UTF-16"
+                            ]
                             .iter()
-                            .find(|(_, command)| *command == settings.terminal_cmd())
-                            .map_or(String::new(), |(name, _)| name.to_string()),
-                        |value| Msg::Preferences(Edit::TerminalPick(value))
-                    ),
-                    combo_row(
-                        c,
-                        "Comando personalizzato ({DIR} = cartella)",
-                        if settings.terminal_cmd().is_empty() {
-                            "automatico (pannello interno)".to_string()
-                        } else {
-                            settings.terminal_cmd()
-                        },
-                        Msg::Preferences(Edit::TerminalPrompt)
-                    ),
-                ]
-                .spacing(8)
-                .into(),
-            ));
-        }
-        6 => {
-            // Come upstream: preset selezionabili (nome, estensioni,
-            // numero di pattern) e, sotto, i pattern del solo preset
-            // scelto, nascosti per-linguaggio.
-            let presets = function_presets::bundled_presets();
-            let preset_rows =
-                presets
-                    .iter()
-                    .fold(column![].spacing(2).width(Length::Fill), |rows, preset| {
+                            .map(|v| v.to_string())
+                            .collect(),
+                            settings.default_encoding(),
+                            |value| Msg::Preferences(Edit::EncodingPick(value))
+                        ),
+                        choice_row(
+                            c,
+                            "Line ending predefinito",
+                            ["LF", "CRLF", "CR"].iter().map(|v| v.to_string()).collect(),
+                            settings.default_line_ending_name().to_string(),
+                            |value| Msg::Preferences(Edit::LineEndingPick(value))
+                        ),
+                        settings_toggle_row(
+                            c,
+                            "Crea backup al salvataggio (.bak)",
+                            settings.backup_on_save(),
+                            SettingKind::BackupOnSave
+                        ),
+                        settings_toggle_row(
+                            c,
+                            "Rimuovi spazi in coda al salvataggio",
+                            settings.trim_trailing_on_save(),
+                            SettingKind::TrimTrailing
+                        ),
+                        settings_toggle_row(
+                            c,
+                            "Aggiungi nuova riga a fine file",
+                            settings.add_newline_eof(),
+                            SettingKind::AddNewlineEof
+                        ),
+                        settings_toggle_row(
+                            c,
+                            "Autosave alla perdita di focus",
+                            settings.autosave_on_focus_loss(),
+                            SettingKind::AutosaveOnFocusLoss
+                        ),
+                        settings_toggle_row(
+                            c,
+                            "Ricarica file modificati su disco",
+                            settings.autoreload_on_change(),
+                            SettingKind::AutoreloadOnChange
+                        ),
+                        settings_toggle_row(
+                            c,
+                            "Carica i documenti solo all'attivazione (sessione)",
+                            settings.defer_session_tabs(),
+                            SettingKind::DeferSessionTabs
+                        ),
+                        settings_numeric_row(
+                            c,
+                            "Differisci i tab sotto (MB, 0 = mai)",
+                            settings.defer_tabs_threshold_mb().to_string(),
+                            Msg::Preferences(Edit::DeferThreshold(-1)),
+                            Msg::Preferences(Edit::DeferThreshold(1)),
+                        ),
+                        settings_numeric_row(
+                            c,
+                            "Numero massimo file recenti",
+                            settings.recent_max().to_string(),
+                            Msg::Preferences(Edit::RecentMax(-5)),
+                            Msg::Preferences(Edit::RecentMax(5)),
+                        ),
+                        settings_toggle_row(
+                            c,
+                            "Ripristino dopo arresto anomalo (ogni 30 s)",
+                            settings.crash_recovery(),
+                            SettingKind::CrashRecovery
+                        ),
+                        settings_toggle_row(
+                            c,
+                            "Autobackup periodico dei buffer modificati",
+                            settings.autobackup_enabled(),
+                            SettingKind::AutobackupEnabled
+                        ),
+                        settings_toggle_row(
+                            c,
+                            "Autosave nella directory di backup",
+                            settings.autosave_to_backup(),
+                            SettingKind::AutosaveToBackup
+                        ),
+                        settings_numeric_row(
+                            c,
+                            "Intervallo autobackup (minuti)",
+                            settings.autobackup_interval_min().to_string(),
+                            Msg::Preferences(Edit::AutobackupInterval(-1)),
+                            Msg::Preferences(Edit::AutobackupInterval(1)),
+                        ),
+                        combo_row(
+                            c,
+                            "Directory autobackup",
+                            if settings.autobackup_dir().is_empty() {
+                                "accanto al file".to_string()
+                            } else {
+                                settings.autobackup_dir()
+                            },
+                            Msg::Preferences(Edit::AutobackupDirPrompt)
+                        ),
+                        settings_divider(c),
+                        text("Sessione").size(12).color(c.text_dim),
+                        settings_toggle_row(
+                            c,
+                            "Ripristina sessione",
+                            settings.restore_session(),
+                            SettingKind::RestoreSession
+                        ),
+                        settings_toggle_row(
+                            c,
+                            "Ripristina buffer non salvati",
+                            settings.restore_unsaved_buffers(),
+                            SettingKind::RestoreUnsaved
+                        ),
+                    ]
+                    .spacing(8)
+                    .into(),
+                ));
+            }
+            3 => {
+                body = body.push(settings_group(
+                    c,
+                    "Autocompletamento",
+                    column![
+                        settings_toggle_row(
+                            c,
+                            "Abilita autocompletamento",
+                            settings.autocomplete_enabled(),
+                            SettingKind::AutocompleteEnabled
+                        ),
+                        row![
+                            dynamic_button(
+                                c,
+                                &format!(
+                                    "{} Parole da tutti i tab",
+                                    if settings.autocomplete_flag("cross_tab") {
+                                        "●"
+                                    } else {
+                                        "○"
+                                    }
+                                ),
+                                Msg::Preferences(Edit::AutocompleteToggle("cross_tab")),
+                            ),
+                            dynamic_button(
+                                c,
+                                &format!(
+                                    "{} Snippet",
+                                    if settings.autocomplete_flag("snippets") {
+                                        "●"
+                                    } else {
+                                        "○"
+                                    }
+                                ),
+                                Msg::Preferences(Edit::AutocompleteToggle("snippets")),
+                            ),
+                            dynamic_button(
+                                c,
+                                &format!(
+                                    "{} Dizionari API",
+                                    if settings.autocomplete_flag("api_dict") {
+                                        "●"
+                                    } else {
+                                        "○"
+                                    }
+                                ),
+                                Msg::Preferences(Edit::AutocompleteToggle("api_dict")),
+                            ),
+                            dynamic_button(
+                                c,
+                                &format!(
+                                    "{} LSP",
+                                    if settings.autocomplete_flag("lsp") {
+                                        "●"
+                                    } else {
+                                        "○"
+                                    }
+                                ),
+                                Msg::Preferences(Edit::AutocompleteToggle("lsp")),
+                            ),
+                        ]
+                        .spacing(8),
+                        settings_numeric_row(
+                            c,
+                            "Attiva dopo (caratteri)",
+                            settings.autocomplete_threshold().to_string(),
+                            Msg::Preferences(Edit::AutocompleteThreshold(-1)),
+                            Msg::Preferences(Edit::AutocompleteThreshold(1)),
+                        ),
+                        combo_row(
+                            c,
+                            "Directory CWL (latex/cwl_directories)",
+                            settings.cwl_directories().join("; "),
+                            Msg::Preferences(Edit::CwlPrompt)
+                        ),
+                        combo_row(
+                            c,
+                            "Comandi LSP (lsp/commands)",
+                            settings.lsp_commands(),
+                            Msg::Preferences(Edit::LspCommandsPrompt)
+                        ),
+                        row![
+                            dynamic_button(
+                                c,
+                                &format!(
+                                    "{} Diagnostica LSP al salvataggio",
+                                    if settings.lsp_diagnostics_on_save() {
+                                        "●"
+                                    } else {
+                                        "○"
+                                    }
+                                ),
+                                Msg::Preferences(Edit::LspToggle("diagnostics")),
+                            ),
+                            dynamic_button(
+                                c,
+                                &format!(
+                                    "{} Semantic tokens LSP",
+                                    if settings.lsp_semantic_tokens() {
+                                        "●"
+                                    } else {
+                                        "○"
+                                    }
+                                ),
+                                Msg::Preferences(Edit::LspToggle("semantic")),
+                            ),
+                            dynamic_button(
+                                c,
+                                &format!(
+                                    "{} Inlay hints LSP (fine riga)",
+                                    if settings.lsp_inlay_hints() {
+                                        "●"
+                                    } else {
+                                        "○"
+                                    }
+                                ),
+                                Msg::Preferences(Edit::LspToggle("inlay")),
+                            ),
+                            dynamic_button(
+                                c,
+                                &format!(
+                                    "{} Formattazione LSP al salvataggio",
+                                    if settings.lsp_format_on_save() {
+                                        "●"
+                                    } else {
+                                        "○"
+                                    }
+                                ),
+                                Msg::Preferences(Edit::LspToggle("format")),
+                            ),
+                        ]
+                        .spacing(8),
+                    ]
+                    .spacing(8)
+                    .into(),
+                ));
+            }
+            4 => {
+                body = body.push(settings_group(
+                    c,
+                    "Anteprima",
+                    column![
+                        settings_numeric_row(
+                            c,
+                            "Ritardo anteprima (ms)",
+                            settings.preview_delay_ms().to_string(),
+                            Msg::Preferences(Edit::PreviewDelay(-100)),
+                            Msg::Preferences(Edit::PreviewDelay(100)),
+                        ),
+                        settings_toggle_row(
+                            c,
+                            "Sincronizzazione cursore ↔ anteprima",
+                            settings.preview_sync_cursor(),
+                            SettingKind::PreviewSyncCursor
+                        ),
+                        settings_toggle_row(
+                            c,
+                            "Clic nel PDF → sorgente (SyncTeX inverso)",
+                            settings.preview_sync_reverse(),
+                            SettingKind::PreviewSyncReverse
+                        ),
+                        settings_toggle_row(
+                            c,
+                            "Rendering diagrammi Mermaid",
+                            settings.preview_mermaid(),
+                            SettingKind::PreviewMermaid
+                        ),
+                        settings_toggle_row(
+                            c,
+                            "Usa Poppler (pdftoppm) per l'anteprima PDF",
+                            settings.preview_renderer() == "pdftoppm",
+                            SettingKind::PreviewRenderer
+                        ),
+                        settings_toggle_row(
+                            c,
+                            "Comandi/ambienti definiti nel documento (LaTeX)",
+                            settings.latex_user_constructs(),
+                            SettingKind::LatexUserConstructs
+                        ),
+                        row![
+                            text("Sfondo area PDF")
+                                .size(13)
+                                .color(c.text)
+                                .width(Length::Fill),
+                            settings_button(
+                                c,
+                                "Cambia sfondo PDF",
+                                Msg::SettingToggle(SettingKind::PdfCanvasCycle)
+                            ),
+                        ]
+                        .spacing(8)
+                        .align_y(iced::Alignment::Center),
+                        combo_row(
+                            c,
+                            "Visualizzatore PDF esterno",
+                            settings
+                                .preview_external_viewer()
+                                .unwrap_or_else(|| "predefinito".to_string()),
+                            Msg::Preferences(Edit::ExternalViewerPrompt)
+                        ),
+                    ]
+                    .spacing(8)
+                    .into(),
+                ));
+            }
+            5 => {
+                body = body.push(settings_group(
+                    c,
+                    "Build",
+                    column![
+                        settings_toggle_row(
+                            c,
+                            "Salva prima di compilare",
+                            settings.save_before_build(),
+                            SettingKind::SaveBeforeBuild
+                        ),
+                        settings_toggle_row(
+                            c,
+                            "Rispetta % !TEX program",
+                            settings.respect_magic_program(),
+                            SettingKind::RespectMagicProgram
+                        ),
+                        settings_toggle_row(
+                            c,
+                            "Tieni sempre visibile il pannello di output",
+                            settings.panel_always(),
+                            SettingKind::PanelAlways
+                        ),
+                        settings_toggle_row(
+                            c,
+                            "Compila automaticamente al salvataggio",
+                            settings.trigger_on_save(),
+                            SettingKind::TriggerOnSave
+                        ),
+                        settings_toggle_row(
+                            c,
+                            "Errori unificati (LSP + Build)",
+                            settings.unified_errors(),
+                            SettingKind::UnifiedErrors
+                        ),
+                        settings_toggle_row(
+                            c,
+                            "Riesegui automaticamente LaTeX se servono più passaggi",
+                            settings.auto_rerun(),
+                            SettingKind::AutoRerun
+                        ),
+                        settings_numeric_row(
+                            c,
+                            "Timeout compilazione (s, 0 = mai)",
+                            settings.build_timeout().to_string(),
+                            Msg::Preferences(Edit::Timeout(-30)),
+                            Msg::Preferences(Edit::Timeout(30)),
+                        ),
+                        settings_numeric_row(
+                            c,
+                            "Max righe output",
+                            settings.build_output_max_lines().to_string(),
+                            Msg::Preferences(Edit::OutputMax(-1000)),
+                            Msg::Preferences(Edit::OutputMax(1000)),
+                        ),
+                        settings_divider(c),
+                        text("Terminale esterno").size(12).color(c.text_dim),
+                        choice_row(
+                            c,
+                            "Terminale",
+                            TERMINALS.iter().map(|(name, _)| name.to_string()).collect(),
+                            TERMINALS
+                                .iter()
+                                .find(|(_, command)| *command == settings.terminal_cmd())
+                                .map_or(String::new(), |(name, _)| name.to_string()),
+                            |value| Msg::Preferences(Edit::TerminalPick(value))
+                        ),
+                        combo_row(
+                            c,
+                            "Comando personalizzato ({DIR} = cartella)",
+                            if settings.terminal_cmd().is_empty() {
+                                "automatico (pannello interno)".to_string()
+                            } else {
+                                settings.terminal_cmd()
+                            },
+                            Msg::Preferences(Edit::TerminalPrompt)
+                        ),
+                    ]
+                    .spacing(8)
+                    .into(),
+                ));
+            }
+            6 => {
+                // Come upstream: preset selezionabili (nome, estensioni,
+                // numero di pattern) e, sotto, i pattern del solo preset
+                // scelto, nascosti per-linguaggio.
+                let presets = function_presets::bundled_presets();
+                let preset_rows = presets.iter().fold(
+                    column![].spacing(2).width(Length::Fill),
+                    |rows, preset| {
                         let disabled = settings.disabled_presets().contains(&preset.language);
                         let name = if preset.display_name.is_empty() {
                             preset.language.as_str()
@@ -964,69 +1143,70 @@ pub(crate) fn view(state: &State) -> Element<'_, Msg> {
                             .spacing(4)
                             .align_y(iced::alignment::Vertical::Center),
                         )
-                    });
-            let (kinds_title, kinds_rows) = match presets
-                .iter()
-                .find(|preset| state.fl_preset.as_deref() == Some(preset.language.as_str()))
-            {
-                Some(preset) => {
-                    let hidden = settings.hidden_kinds_for(&preset.language);
-                    let mut seen: Vec<&str> = Vec::new();
-                    let mut rows = column![].spacing(2).width(Length::Fill);
-                    for pattern in &preset.patterns {
-                        if pattern.kind.is_empty() || seen.contains(&pattern.kind.as_str()) {
-                            continue;
-                        }
-                        seen.push(pattern.kind.as_str());
-                        let is_hidden = hidden.contains(&pattern.kind);
-                        let label = if pattern.icon.is_empty() {
-                            crate::outline::kind_label(&pattern.kind)
-                        } else {
-                            format!(
-                                "{}  {}",
-                                pattern.icon,
+                    },
+                );
+                let (kinds_title, kinds_rows) = match presets
+                    .iter()
+                    .find(|preset| state.fl_preset.as_deref() == Some(preset.language.as_str()))
+                {
+                    Some(preset) => {
+                        let hidden = settings.hidden_kinds_for(&preset.language);
+                        let mut seen: Vec<&str> = Vec::new();
+                        let mut rows = column![].spacing(2).width(Length::Fill);
+                        for pattern in &preset.patterns {
+                            if pattern.kind.is_empty() || seen.contains(&pattern.kind.as_str()) {
+                                continue;
+                            }
+                            seen.push(pattern.kind.as_str());
+                            let is_hidden = hidden.contains(&pattern.kind);
+                            let label = if pattern.icon.is_empty() {
                                 crate::outline::kind_label(&pattern.kind)
-                            )
+                            } else {
+                                format!(
+                                    "{}  {}",
+                                    pattern.icon,
+                                    crate::outline::kind_label(&pattern.kind)
+                                )
+                            };
+                            rows = rows.push(list_row_button(
+                                c,
+                                container(
+                                    row![
+                                        text(if is_hidden { "○" } else { "●" })
+                                            .size(12)
+                                            .color(c.text),
+                                        text(label).size(12).color(c.text),
+                                    ]
+                                    .spacing(8)
+                                    .align_y(iced::alignment::Vertical::Center),
+                                )
+                                .width(Length::Fill)
+                                .padding(Padding::from([4.0, 8.0])),
+                                false,
+                                None,
+                                Msg::FunctionListToggleKind(
+                                    preset.language.clone(),
+                                    pattern.kind.clone(),
+                                ),
+                            ));
+                        }
+                        let name = if preset.display_name.is_empty() {
+                            preset.language.as_str()
+                        } else {
+                            preset.display_name.as_str()
                         };
-                        rows = rows.push(list_row_button(
-                            c,
-                            container(
-                                row![
-                                    text(if is_hidden { "○" } else { "●" })
-                                        .size(12)
-                                        .color(c.text),
-                                    text(label).size(12).color(c.text),
-                                ]
-                                .spacing(8)
-                                .align_y(iced::alignment::Vertical::Center),
-                            )
-                            .width(Length::Fill)
-                            .padding(Padding::from([4.0, 8.0])),
-                            false,
-                            None,
-                            Msg::FunctionListToggleKind(
-                                preset.language.clone(),
-                                pattern.kind.clone(),
-                            ),
-                        ));
+                        (format!("Pattern visibili — {name}"), rows)
                     }
-                    let name = if preset.display_name.is_empty() {
-                        preset.language.as_str()
-                    } else {
-                        preset.display_name.as_str()
-                    };
-                    (format!("Pattern visibili — {name}"), rows)
-                }
-                None => (
-                    "Pattern visibili".to_string(),
-                    column![
-                        text("Seleziona un preset per configurare i pattern visibili.")
-                            .size(12)
-                            .color(c.text_dim)
-                    ],
-                ),
-            };
-            body = body.push(settings_group(
+                    None => (
+                        "Pattern visibili".to_string(),
+                        column![
+                            text("Seleziona un preset per configurare i pattern visibili.")
+                                .size(12)
+                                .color(c.text_dim)
+                        ],
+                    ),
+                };
+                body = body.push(settings_group(
                 c,
                 "Preset disponibili",
                 column![
@@ -1047,17 +1227,17 @@ pub(crate) fn view(state: &State) -> Element<'_, Msg> {
                 .spacing(8)
                 .into(),
             ));
-            body = body.push(settings_group(
-                c,
-                &kinds_title,
-                scrollable(kinds_rows)
-                    .width(Length::Fill)
-                    .height(Length::Fixed(220.0))
-                    .into(),
-            ));
-        }
-        7 => {
-            body = body.push(settings_group(
+                body = body.push(settings_group(
+                    c,
+                    &kinds_title,
+                    scrollable(kinds_rows)
+                        .width(Length::Fill)
+                        .height(Length::Fixed(220.0))
+                        .into(),
+                ));
+            }
+            7 => {
+                body = body.push(settings_group(
                 c,
                 "AI",
                 column![
@@ -1117,9 +1297,9 @@ pub(crate) fn view(state: &State) -> Element<'_, Msg> {
                 .spacing(8)
                 .into(),
             ));
-        }
-        _ => {
-            body = body.push(settings_group(c, "Lingua", column![
+            }
+            _ => {
+                body = body.push(settings_group(c, "Lingua", column![
             row![
                 text("Interfaccia")
                     .size(14)
@@ -1183,6 +1363,7 @@ pub(crate) fn view(state: &State) -> Element<'_, Msg> {
             .align_y(iced::Alignment::Center),
             ]
             .spacing(8).into()));
+            }
         }
     }
     let panel_height = (state.window_size.1 - 24.0).clamp(320.0, 900.0);
@@ -1204,6 +1385,7 @@ pub(crate) fn view(state: &State) -> Element<'_, Msg> {
             .spacing(8)
             .align_y(iced::Alignment::Center),
             settings_divider(c),
+            filter_input,
             tab_row,
             // Il corpo scorre e il resto ha altezza fissa: con `Shrink`
             // un corpo più alto della finestra schiacciava a zero la riga

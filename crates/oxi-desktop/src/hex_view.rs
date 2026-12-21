@@ -61,6 +61,8 @@ pub struct HexView {
     marks: Vec<bool>,
     pub edit_input: String,
     pub replace_input: String,
+    /// Byte per riga (0 = valore predefinito 16).
+    pub bytes_per_row: u64,
 }
 
 #[derive(Debug, Clone)]
@@ -85,11 +87,20 @@ pub enum Edit {
     Redo,
     Save,
     Discard,
+    BytesPerRow(u64),
 }
 
 impl HexView {
+    fn bytes_per_row(&self) -> u64 {
+        if self.bytes_per_row == 0 {
+            BYTES_PER_ROW
+        } else {
+            self.bytes_per_row.clamp(4, 64)
+        }
+    }
+
     fn total_rows(&self) -> u64 {
-        self.size.div_ceil(BYTES_PER_ROW).max(1)
+        self.size.div_ceil(self.bytes_per_row()).max(1)
     }
 
     fn visible_rows(&self) -> usize {
@@ -100,9 +111,9 @@ impl HexView {
     fn refresh_window(&mut self) {
         let max_top = self.total_rows().saturating_sub(self.visible_rows() as u64);
         self.top_row = self.top_row.min(max_top);
-        let start = self.top_row * BYTES_PER_ROW;
-        let length =
-            (self.visible_rows() as u64 * BYTES_PER_ROW).min(self.size.saturating_sub(start));
+        let bpr = self.bytes_per_row();
+        let start = self.top_row * bpr;
+        let length = (self.visible_rows() as u64 * bpr).min(self.size.saturating_sub(start));
         self.window_start = start;
         (self.window, self.marks) = match &self.doc {
             Some(doc) => doc.read_marked(start, length as usize),
@@ -136,7 +147,7 @@ impl HexView {
     }
 
     fn show_offset(&mut self, offset: u64) {
-        let row = offset / BYTES_PER_ROW;
+        let row = offset / self.bytes_per_row();
         let visible = self.visible_rows() as u64;
         if row < self.top_row || row >= self.top_row + visible {
             self.top_row = row.saturating_sub(visible / 3);
@@ -421,7 +432,7 @@ pub fn update(state: &mut State, edit: Edit) -> Task<Msg> {
         Edit::Offset(value) => hex.offset_input = value,
         Edit::OffsetSubmit => match parse_offset(&hex.offset_input) {
             Some(offset) if offset < hex.size.max(1) => {
-                hex.top_row = offset / BYTES_PER_ROW;
+                hex.top_row = offset / hex.bytes_per_row();
                 hex.cursor = offset;
                 hex.found = None;
                 hex.refresh_window();
@@ -465,6 +476,10 @@ pub fn update(state: &mut State, edit: Edit) -> Task<Msg> {
                 let cursor = hex.cursor;
                 hex.after_edit(cursor);
             }
+        }
+        Edit::BytesPerRow(value) => {
+            hex.bytes_per_row = value.clamp(4, 64);
+            hex.show_offset(hex.cursor);
         }
         Edit::Save => save(state),
         Edit::Discard => {
@@ -613,6 +628,7 @@ fn row_spans<'a>(
     marks: &[bool],
     found: Option<(u64, usize)>,
     cursor: Option<u64>,
+    bytes_per_row: usize,
 ) -> Vec<iced::widget::text::Span<'a, Msg>> {
     let changed = Color::from_rgb8(0xff, 0x6b, 0x6b);
     let caret = Color::from_rgb8(0x26, 0x4f, 0x78);
@@ -627,7 +643,7 @@ fn row_spans<'a>(
         })
     };
     let mut spans = vec![iced::widget::span(format!("{offset:08X}  ")).color(offset_color)];
-    for index in 0..BYTES_PER_ROW as usize {
+    for index in 0..bytes_per_row {
         let cell = chunk
             .get(index)
             .map_or_else(|| "  ".to_string(), |byte| format!("{byte:02X}"));
@@ -673,6 +689,7 @@ fn row_spans<'a>(
 pub fn view(state: &State) -> Element<'_, Msg> {
     let c = chrome(state);
     let hex = &state.hex_view;
+    let bpr = hex.bytes_per_row();
     let small = |label: &str, message: Msg| -> Element<'_, Msg> {
         iced::widget::button(text(label.to_string()).size(11).color(c.text))
             .on_press(message)
@@ -717,27 +734,37 @@ pub fn view(state: &State) -> Element<'_, Msg> {
             .size(11)
             .padding(Padding::from([2.0, 4.0]))
             .width(Length::Fixed(110.0)),
+        text("Byte/riga:").size(11).color(c.text_dim),
+        iced::widget::pick_list([8u64, 16, 24, 32, 48, 64], Some(bpr), |value| Msg::Hex(
+            Edit::BytesPerRow(value)
+        ))
+        .text_size(11)
+        .padding(Padding::from([2.0, 4.0])),
     ]
     .spacing(6)
     .align_y(iced::Alignment::Center);
     let rows = hex
         .window
-        .chunks(BYTES_PER_ROW as usize)
+        .chunks(bpr as usize)
         .enumerate()
         .map(|(index, chunk)| {
-            let offset = hex.window_start + index as u64 * BYTES_PER_ROW;
-            let marks = hex
-                .marks
-                .get(index * BYTES_PER_ROW as usize..)
-                .unwrap_or_default();
+            let offset = hex.window_start + index as u64 * bpr;
+            let marks = hex.marks.get(index * bpr as usize..).unwrap_or_default();
             let cursor = hex.editable().then_some(hex.cursor);
-            iced::widget::rich_text(row_spans(offset, chunk, marks, hex.found, cursor))
-                .on_link_click(|message| message)
-                .size(11)
-                .font(Font::MONOSPACE)
-                .line_height(iced::widget::text::LineHeight::Absolute(Pixels(ROW_HEIGHT)))
-                .wrapping(iced::widget::text::Wrapping::None)
-                .into()
+            iced::widget::rich_text(row_spans(
+                offset,
+                chunk,
+                marks,
+                hex.found,
+                cursor,
+                bpr as usize,
+            ))
+            .on_link_click(|message| message)
+            .size(11)
+            .font(Font::MONOSPACE)
+            .line_height(iced::widget::text::LineHeight::Absolute(Pixels(ROW_HEIGHT)))
+            .wrapping(iced::widget::text::Wrapping::None)
+            .into()
         });
     let lines =
         scrollable(iced::widget::Column::with_children(rows).padding(Padding::from([2.0, 6.0])))
@@ -909,6 +936,24 @@ mod tests {
         assert_eq!(parse_offset("0x10"), Some(16));
         assert_eq!(parse_offset("1.024"), Some(1024));
         assert_eq!(group_thousands(1_234_567), "1.234.567");
+    }
+
+    #[test]
+    fn bytes_per_row_can_change_inline() {
+        use crate::menu_audit::{Doc, Env, fresh};
+        let env = Env::new("hex-bpr");
+        let (mut state, _) = fresh(&env, 1, Doc::Tex);
+        let _ = run_action(&mut state, Action::LeftPanel(8));
+        let _ = update(
+            &mut state,
+            Edit::Area(Size::new(500.0, 8.0 * ROW_HEIGHT + 4.0)),
+        );
+        let _ = update(&mut state, Edit::BytesPerRow(8));
+        assert_eq!(state.hex_view.bytes_per_row(), 8);
+        assert_eq!(
+            state.hex_view.window.len() as u64,
+            (8 * 8).min(state.hex_view.size)
+        );
     }
 
     #[test]

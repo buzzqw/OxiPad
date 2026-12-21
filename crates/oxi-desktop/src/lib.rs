@@ -46,6 +46,7 @@ use oxi_synctex::{PdfToTex, SyncTex, TexToPdf};
 use oxi_ui_model::{CloseReply, Command, Event, Model, Options, TabId, TabTitle, UnsavedPolicy};
 use settings::AppSettings;
 
+mod acp;
 mod ai_form;
 mod ai_panel;
 mod app;
@@ -989,6 +990,7 @@ enum Msg {
     GeneratePdfPicked(Option<PathBuf>),
     TabContextMenu(TabId),
     TabContextRun(Action, TabId),
+    TabWordWrap(TabId),
     /// Dialogo `color_picker` (A-04 fase 2).
     ColorPicker(color_picker::Edit),
     /// Dialogo `regex_tester` (A-04 fase 2).
@@ -1291,7 +1293,10 @@ enum Msg {
     WindowFocused(iced::window::Id),
     History(local_history::Edit),
     GitRefresh,
-    GitSnapshotDone(Option<(PathBuf, Vec<gitview::RepoEntry>, Option<String>)>),
+    GitSnapshotDone(
+        u64,
+        Option<(PathBuf, Vec<gitview::RepoEntry>, Option<String>)>,
+    ),
     /// Esito di `gitview::inspect` calcolato fuori dal thread UI.
     GitInspected(Box<GitInspection>),
     GitOpDone(Result<(), String>),
@@ -1762,6 +1767,8 @@ enum SettingKind {
     PreviewRenderer,
     VimMode,
     LatexProjectParser,
+    LatexUserConstructs,
+    PdfCanvasCycle,
     AutoIndent,
     AutocompleteEnabled,
     Tiling,
@@ -1974,6 +1981,10 @@ struct State {
     prefs_offset: (f32, f32),
     prefs_drag: Option<((f32, f32), (f32, f32))>,
     settings_tab: usize,
+    /// Filtro di ricerca nelle Preferenze (vuoto = schede normali).
+    prefs_filter: String,
+    /// Override di «a capo automatico» per singolo documento.
+    tab_word_wrap: HashMap<TabId, bool>,
     /// Preset Function List selezionato nelle Preferenze (per i pattern).
     fl_preset: Option<String>,
     toolbar_dialog: Option<customize_toolbar::Dialog>,
@@ -5017,6 +5028,26 @@ fn start_search(state: &mut State) -> Task<Msg> {
     let insensitive = !state.search_case;
     let filters = split_search_filters(&state.search_filter);
     let excludes = split_search_filters(&state.search_exclude);
+    // Buffer aperti prima: stessi contenuti in memoria, tempo al primo
+    // risultato più basso sui file che l'utente sta guardando.
+    let open_paths: Vec<PathBuf> = state
+        .model
+        .snapshot()
+        .tabs
+        .iter()
+        .filter_map(|tab| tab.path.clone())
+        .collect();
+    let open_texts: HashMap<PathBuf, String> = state
+        .model
+        .snapshot()
+        .tabs
+        .iter()
+        .filter_map(|tab| {
+            let path = tab.path.clone()?;
+            let text = state.documents.get(&tab.id)?.text().to_string();
+            Some((path, text))
+        })
+        .collect();
     Task::perform(
         async move {
             let options = WalkOptions {
@@ -5026,14 +5057,21 @@ fn start_search(state: &mut State) -> Task<Msg> {
                 max_size: Some(4 * 1024 * 1024),
                 ..Default::default()
             };
+            let mut paths: Vec<PathBuf> = Walker::new(root, options).collect();
+            paths.sort_by_key(|path| !open_paths.contains(path));
             let mut hits = Vec::new();
-            for path in Walker::new(root, options) {
+            for path in paths {
                 if hits.len() >= 500 {
                     break;
                 }
-                let Ok(bytes) = fs::read(&path) else { continue };
-                let Ok(text) = String::from_utf8(bytes) else {
-                    continue;
+                let text = if let Some(text) = open_texts.get(&path) {
+                    text.clone()
+                } else {
+                    let Ok(bytes) = fs::read(&path) else { continue };
+                    let Ok(text) = String::from_utf8(bytes) else {
+                        continue;
+                    };
+                    text
                 };
                 let outcome = search_text(&text, &pattern, insensitive, 20)
                     .map_err(|error| error.to_string())?;
@@ -5089,7 +5127,17 @@ fn open_editor_context_menu(state: &mut State, panel: Option<usize>, x: f32, y: 
         }
         clicked = Some(offset.0 as usize);
     }
-    let items = context_menu::items(&editor_context_info(state, clicked));
+    let mut items = context_menu::items(&editor_context_info(state, clicked));
+    // Voci nascoste configurabili (editor/context_menu_hidden, per etichetta).
+    let hidden = state.settings.string_list("editor/context_menu_hidden");
+    if !hidden.is_empty() {
+        items.retain(|entry| match entry {
+            menu::Entry::Item { label, .. } | menu::Entry::Sub { label, .. } => {
+                !hidden.iter().any(|name| label.contains(name.as_str()))
+            }
+            _ => true,
+        });
+    }
     open_context_popup(state, items);
     state.context_menu = Some(EditorContextMenu);
 }
@@ -10655,5 +10703,79 @@ mod recent_editor_features_tests {
         state.find_case_sensitive = false;
         state.find_smart_case = false;
         assert!(!find_case_active(&state, "Uno"));
+    }
+}
+
+#[cfg(test)]
+mod goal_completion_tests {
+    use super::*;
+
+    #[test]
+    fn preferences_search_catalog_finds_settings() {
+        let found = crate::utilities::preferences::search_settings("tema");
+        assert!(found.iter().any(|(_, tab)| *tab == 1), "{found:?}");
+        assert!(crate::utilities::preferences::search_settings("zzzznope").is_empty());
+    }
+
+    #[test]
+    fn per_document_word_wrap_does_not_change_global_setting() {
+        use crate::menu_audit::{Doc, Env, fresh};
+        let env = Env::new("wrap-tab");
+        let (mut state, _) = fresh(&env, 1, Doc::Md);
+        let tab = state.active().unwrap();
+        let before_global = state.settings.word_wrap();
+        let before_editor = state.active_editor().unwrap().word_wrap();
+        let _ = update(&mut state, Msg::TabWordWrap(tab));
+        assert_eq!(state.settings.word_wrap(), before_global);
+        assert_eq!(state.active_editor().unwrap().word_wrap(), !before_editor);
+        assert_eq!(state.tab_word_wrap.get(&tab), Some(&!before_editor));
+    }
+
+    #[test]
+    fn editor_inline_diagnostic_note_is_exposed_per_line() {
+        let mut editor = oxi_editor::Editor::from_text("uno\ndue\n");
+        editor.set_diagnostic_notes(vec![(
+            1,
+            "attenzione qui".into(),
+            oxi_editor::DiagKind::Warning,
+        )]);
+        assert_eq!(
+            editor.diagnostic_note(1),
+            Some(("attenzione qui", oxi_editor::DiagKind::Warning))
+        );
+        assert!(editor.diagnostic_note(0).is_none());
+    }
+
+    #[test]
+    fn context_menu_hidden_filter_removes_matching_labels() {
+        let items = vec![
+            menu::Entry::Item {
+                label: "Copia".into(),
+                action: menu::Action::Copy,
+                shortcut: "".into(),
+                check: None,
+                radio: false,
+                enabled: true,
+            },
+            menu::Entry::Item {
+                label: "Taglia".into(),
+                action: menu::Action::Cut,
+                shortcut: "".into(),
+                check: None,
+                radio: false,
+                enabled: true,
+            },
+        ];
+        let hidden = ["Copia".to_string()];
+        let kept: Vec<_> = items
+            .into_iter()
+            .filter(|entry| match entry {
+                menu::Entry::Item { label, .. } | menu::Entry::Sub { label, .. } => {
+                    !hidden.iter().any(|name| label.contains(name.as_str()))
+                }
+                _ => true,
+            })
+            .collect();
+        assert_eq!(kept.len(), 1);
     }
 }

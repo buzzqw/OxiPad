@@ -464,6 +464,16 @@ fn render_inset(kind: &str, arg: &str, inner: &[String]) -> String {
             raw.trim_end().to_string()
         }
         "Box" | "Boxed" | "Frameless" | "Shaded" | "LeftBar" | "RightBar" => content,
+        "Float" => {
+            let kind = arg.split_whitespace().next().unwrap_or("figure");
+            let env = match kind {
+                "table" => "table",
+                _ => "figure",
+            };
+            format!("\\begin{{{env}}}[htbp]\n{}\n\\end{{{env}}}", content.trim())
+        }
+        "Wrap" => content,
+        "Caption" => format!("\\caption{{{}}}", content.trim()),
         _ => {
             if !content.trim().is_empty() {
                 content
@@ -706,5 +716,31 @@ quoted
         assert!(tex.contains("\\begin{quote}"), "{tex}");
         assert!(tex.contains("quoted"), "{tex}");
         assert!(tex.contains("\\end{quote}"), "{tex}");
+    }
+
+    #[test]
+    fn converts_figures_graphics_and_captions() {
+        let doc = r#"\lyxformat 620
+\begin_body
+\begin_layout Standard
+Text.
+\end_layout
+\begin_layout Standard
+\begin_inset Float figure
+\begin_inset CommandInset graphics
+LatexCommand graphics
+filename "fig.png"
+\end_inset
+\begin_inset Caption Standard
+A caption
+\end_inset
+\end_inset
+\end_layout
+\end_body"#;
+        let tex = to_latex(doc).unwrap();
+        assert!(tex.contains("\\begin{figure}[htbp]"), "{tex}");
+        assert!(tex.contains("\\includegraphics{fig.png}"), "{tex}");
+        assert!(tex.contains("A caption"), "{tex}");
+        assert!(tex.contains("\\end{figure}"), "{tex}");
     }
 }

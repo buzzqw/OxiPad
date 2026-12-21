@@ -69,6 +69,9 @@ pub struct Panel {
     pub hover_branch: Option<String>,
     /// Conferma in attesa per un'azione distruttiva.
     pub confirm: Option<Confirm>,
+    /// Scansione repository in corso e generazione dell'ultima richiesta.
+    pub scanning: bool,
+    pub scan_generation: u64,
 }
 
 impl Panel {
@@ -132,6 +135,7 @@ pub enum BranchOp {
 pub enum Edit {
     Tab(Tab),
     ChooseRepo,
+    StopScan,
     RepoChosen(Option<PathBuf>),
     OpenRepoFolder,
     Pull,
@@ -675,6 +679,11 @@ pub fn update(state: &mut State, edit: Edit) -> Task<Msg> {
             state.git_panel.tab = tab;
             state.git_panel.hover_branch = None;
             return refresh_tab(state);
+        }
+        Edit::StopScan => {
+            state.git_panel.scan_generation = state.git_panel.scan_generation.wrapping_add(1);
+            state.git_panel.scanning = false;
+            state.status = "Git: scansione annullata".into();
         }
         Edit::ChooseRepo => {
             let start = search_dir(state);
@@ -1265,11 +1274,19 @@ pub fn view(state: &State) -> Element<'_, Msg> {
             dynamic_button(c, "Repo…", Msg::Git(Edit::ChooseRepo)),
             "Sceglie la cartella del repository Git da usare"
         ),
-        tip(
-            c,
-            dynamic_button_enabled(c, "↻", !busy, Msg::GitRefresh),
-            "Rilegge lo stato del repository"
-        ),
+        if panel.scanning {
+            tip(
+                c,
+                dynamic_button(c, "■", Msg::Git(Edit::StopScan)),
+                "Annulla la scansione del repository in corso",
+            )
+        } else {
+            tip(
+                c,
+                dynamic_button_enabled(c, "↻", !busy, Msg::GitRefresh),
+                "Rilegge lo stato del repository su richiesta",
+            )
+        },
     ]
     .spacing(4)
     .align_y(iced::Alignment::Center)
@@ -2495,5 +2512,17 @@ mod tests {
                 .is_err()
         );
         assert!(clean_ai_resolution("   ", original).is_err());
+    }
+
+    #[test]
+    fn stop_scan_invalidates_the_pending_generation() {
+        use crate::menu_audit::{Doc, Env, fresh};
+        let env = Env::new("git-stop-scan");
+        let (mut state, _) = fresh(&env, 1, Doc::Md);
+        state.git_panel.scanning = true;
+        state.git_panel.scan_generation = 4;
+        let _ = update(&mut state, Edit::StopScan);
+        assert!(!state.git_panel.scanning);
+        assert_eq!(state.git_panel.scan_generation, 5);
     }
 }

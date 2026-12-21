@@ -407,11 +407,21 @@ pub fn search_lines<'a>(
     file: &Path,
     lines: impl Iterator<Item = (usize, &'a str)>,
 ) -> Vec<Hit> {
+    search_lines_limit(matcher, file, lines, RESULT_LIMIT)
+}
+
+/// Come [`search_lines`] con un limite esplicito (per «Carica altri»).
+pub fn search_lines_limit<'a>(
+    matcher: &Matcher,
+    file: &Path,
+    lines: impl Iterator<Item = (usize, &'a str)>,
+    limit: usize,
+) -> Vec<Hit> {
     let mut out = Vec::new();
     for (line, text) in lines {
         let mut hit = false;
         matcher.for_each_column(text, |col| {
-            if out.len() < RESULT_LIMIT {
+            if out.len() < limit {
                 let span = matcher
                     .span_at(text, col)
                     .unwrap_or((col.min(text.len()), col.min(text.len())));
@@ -425,7 +435,7 @@ pub fn search_lines<'a>(
                 hit = true;
             }
         });
-        if hit && out.len() >= RESULT_LIMIT {
+        if hit && out.len() >= limit {
             return out;
         }
     }

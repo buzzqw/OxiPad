@@ -272,6 +272,35 @@ pub fn detect_context(line_before_caret: &str) -> Option<DetectedContext> {
     }
     // 4) Argomento \cmd{...} (con eventuali [opzioni] in mezzo).
     if let Some(found) = brace_context(line) {
+        // Dentro gli argomenti di comandi che *definiscono* comandi
+        // (\newcommand{\foo}, \newenvironment{...}) si completano
+        // ancora i comandi disponibili.
+        if let Detected::Brace { command } = &found.detected
+            && matches!(
+                command.as_str(),
+                "newcommand"
+                    | "renewcommand"
+                    | "providecommand"
+                    | "DeclareRobustCommand"
+                    | "newenvironment"
+                    | "renewenvironment"
+                    | "DeclareMathOperator"
+                    | "DeclareMathOperator*"
+                    | "NewDocumentCommand"
+                    | "RenewDocumentCommand"
+                    | "NewDocumentEnvironment"
+                    | "lstnewenvironment"
+            )
+            && found.prefix.trim_start().starts_with('\\')
+        {
+            let trimmed = found.prefix.trim_start().to_string();
+            let offset = found.prefix.len() - found.prefix.trim_start().len();
+            return Some(DetectedContext {
+                detected: Detected::Word,
+                prefix: trimmed,
+                replace_start_in_line: found.replace_start_in_line + offset,
+            });
+        }
         return Some(found);
     }
     // 5) \begin / \end ancora senza '{' (popup ambienti dedicato).
@@ -2231,6 +2260,9 @@ mod tests {
             }
         );
         assert_eq!(brace.prefix, "sec:un");
+        let def = detect_context("\\newcommand{\\fo").unwrap();
+        assert_eq!(def.detected, Detected::Word);
+        assert_eq!(def.prefix, "\\fo");
         let opt = detect_context("\\includegraphics[wid").unwrap();
         assert_eq!(
             opt.detected,

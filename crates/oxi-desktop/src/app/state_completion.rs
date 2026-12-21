@@ -238,8 +238,32 @@ impl State {
             }
         }
         diags.extend(lt_grammar(lt_panel::current(self, tab)));
+        let notes: Vec<(u64, String, oxi_editor::DiagKind)> = self
+            .build_diagnostics
+            .iter()
+            .filter_map(|diag| {
+                let line = diag.line?;
+                let file = diag.file.as_ref()?;
+                if !same_file(&Some(PathBuf::from(file))) {
+                    return None;
+                }
+                let message: String = diag.message.chars().take(90).collect();
+                if message.trim().is_empty() {
+                    return None;
+                }
+                let kind = if diag.severity.eq_ignore_ascii_case("error") {
+                    oxi_editor::DiagKind::Error
+                } else if diag.severity.eq_ignore_ascii_case("warning") {
+                    oxi_editor::DiagKind::Warning
+                } else {
+                    oxi_editor::DiagKind::Info
+                };
+                Some((line.saturating_sub(1) as u64, message, kind))
+            })
+            .collect();
         if let Some(editor) = self.documents.get_mut(&tab) {
             editor.set_diagnostics(diags);
+            editor.set_diagnostic_notes(notes);
         }
     }
 
@@ -687,7 +711,19 @@ impl State {
         let doc_words = self.completion_document_words(tab);
         let all_words = self.completion_all_words();
         let latex_index = if is_latex {
-            self.completion_latex_index(tab)
+            let constructs = self.settings.latex_user_constructs();
+            self.completion_latex_index(tab).map(|index| {
+                if constructs {
+                    index
+                } else {
+                    let mut copy = (*index).clone();
+                    copy.custom_commands.clear();
+                    copy.custom_command_completions.clear();
+                    copy.custom_environments.clear();
+                    copy.custom_declarations.clear();
+                    Arc::new(copy)
+                }
+            })
         } else {
             None
         };

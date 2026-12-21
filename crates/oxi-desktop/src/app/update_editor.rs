@@ -49,6 +49,7 @@ pub(crate) fn update_editor_handles(msg: &Msg) -> bool {
             | Msg::Tab(..)
             | Msg::TabContextMenu(..)
             | Msg::TabContextRun(..)
+            | Msg::TabWordWrap(..)
     )
 }
 
@@ -166,9 +167,31 @@ pub(crate) fn update_editor(state: &mut State, msg: Msg) -> Task<Msg> {
                 .iter()
                 .find(|entry| entry.id == tab)
                 .and_then(|entry| entry.path.clone());
-            let items = context_menu::tab_items(tab, path.is_some());
+            let wrap_on = state.tab_word_wrap.get(&tab).copied();
+            let items = context_menu::tab_items(
+                tab,
+                path.is_some(),
+                wrap_on.unwrap_or(state.settings.word_wrap()),
+            );
             open_context_popup(state, items);
             state.tab_context = Some(tab);
+        }
+        Msg::TabWordWrap(tab) => {
+            state.tab_context = None;
+            let current = state
+                .tab_word_wrap
+                .get(&tab)
+                .copied()
+                .unwrap_or(state.settings.word_wrap());
+            let value = !current;
+            state.tab_word_wrap.insert(tab, value);
+            if let Some(editor) = state.documents.get_mut(&tab) {
+                editor.set_word_wrap(value);
+            }
+            state.status = format!(
+                "A capo automatico (questo documento): {}",
+                if value { "attivo" } else { "disattivo" }
+            );
         }
         Msg::TabContextRun(action, tab) => {
             state.tab_context = None;

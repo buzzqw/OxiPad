@@ -226,6 +226,8 @@ impl State {
             prefs_offset: (0.0, 0.0),
             prefs_drag: None,
             settings_tab: 0,
+            prefs_filter: String::new(),
+            tab_word_wrap: HashMap::new(),
             fl_preset: None,
             toolbar_dialog: None,
             focus_mode,

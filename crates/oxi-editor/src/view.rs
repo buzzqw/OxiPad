@@ -1660,16 +1660,37 @@ impl Program<'_> {
                     ));
                 }
             }
+            let mut annotation_end = editor.line_content_columns(line);
             if let Some(hint) = editor.inlay_hint(line) {
-                let content_end = editor.line_content_columns(line);
-                if content_end + 2 < left + columns as u64 {
+                let shown = format!("  {hint}");
+                if annotation_end + 2 < left + columns as u64 {
                     frame.fill_text(text(
-                        format!("  {hint}"),
-                        column_x(content_end + 2),
+                        shown.clone(),
+                        column_x(annotation_end + 2),
                         y,
                         palette.subtle,
                     ));
+                    annotation_end += 2 + shown.chars().count() as u64;
                 }
+            }
+            if let Some((note, kind)) = editor.diagnostic_note(line)
+                && annotation_end + 2 < left + columns as u64
+            {
+                let color = match kind {
+                    crate::DiagKind::Error | crate::DiagKind::Spell => {
+                        Color::from_rgb8(0xd9, 0x26, 0x26)
+                    }
+                    crate::DiagKind::Warning | crate::DiagKind::Grammar => {
+                        Color::from_rgb8(0xb0, 0x70, 0x00)
+                    }
+                    crate::DiagKind::Info => Color::from_rgb8(0x2e, 0x86, 0xde),
+                };
+                frame.fill_text(text(
+                    format!("  ▸ {note}"),
+                    column_x(annotation_end + 2),
+                    y,
+                    color,
+                ));
             }
         }
 

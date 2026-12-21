@@ -301,6 +301,7 @@ pub enum Edit {
     ExpandAll,
     CollapseAll,
     Clear,
+    LoadMore,
     Toggle(Row),
     Activate(Row),
     Menu(Row),
@@ -340,6 +341,12 @@ pub struct Pq {
     replace_stop: Option<Arc<AtomicBool>>,
     pub confirm_files: Option<usize>,
     pub replacing: bool,
+    /// Limite risultati corrente (0 = predefinito 10 000); cresce con «Carica altri».
+    pub limit: usize,
+    /// L'ultima ricerca ha raggiunto il limite.
+    pub last_limited: bool,
+    /// Gruppo da sostituire al prossimo «Carica altri» nei file.
+    replace_group: Option<u64>,
     /// Ultima ricerca nel documento (per aggiornarla).
     last_doc: Option<u64>,
 }
@@ -372,6 +379,14 @@ fn add_history(state: &mut State, params: &Params) {
     history.insert(0, record);
     history.truncate(HISTORY_MAX);
     save(state);
+}
+
+fn result_limit(pq: &Pq) -> usize {
+    if pq.limit == 0 {
+        pq::RESULT_LIMIT
+    } else {
+        pq.limit
+    }
 }
 
 fn params(pq: &Pq) -> Params {
@@ -593,8 +608,9 @@ fn search_doc(state: &mut State, refresh: bool) {
             .split('\n')
             .map(|l| l.strip_suffix('\r').unwrap_or(l))
             .enumerate();
-        hits = pq::search_lines(&matcher, &path, lines);
+        hits = pq::search_lines_limit(&matcher, &path, lines, result_limit(&state.pq));
     }
+    state.pq.last_limited = hits.len() >= result_limit(&state.pq);
     if !refresh {
         add_history(state, &pq_params);
     }
@@ -709,7 +725,9 @@ fn search_files(state: &mut State) -> Task<Msg> {
         .filter_map(|tab| tab.path.clone())
         .collect();
     add_history(state, &pq_params);
-    let id = add_group(state, pq_params, Vec::new(), true, None, None);
+    let replace = state.pq.replace_group.take();
+    let id = add_group(state, pq_params, Vec::new(), true, None, replace);
+    let limit = result_limit(&state.pq);
     let pq = &mut state.pq;
     let stop = Arc::new(AtomicBool::new(false));
     pq.files_run = Some((id, stop.clone()));
@@ -723,7 +741,7 @@ fn search_files(state: &mut State) -> Task<Msg> {
     };
     let (sender, receiver) = futures::channel::mpsc::unbounded();
     std::thread::spawn(move || {
-        let outcome = pq::search_files(&base, &scope, &matcher, pq::RESULT_LIMIT, &stop, |event| {
+        let outcome = pq::search_files(&base, &scope, &matcher, limit, &stop, |event| {
             let _ = sender.unbounded_send(match event {
                 pq::FilesEvent::Batch(b) => FilesMsg::Batch(b),
                 pq::FilesEvent::Progress(n) => FilesMsg::Progress(n),
@@ -779,6 +797,7 @@ fn files_event(state: &mut State, id: u64, event: FilesMsg) {
         FilesMsg::Progress(n) => state.pq.status = format!("Ricerca in {n} file…"),
         FilesMsg::Done(outcome) => {
             state.pq.files_run = None;
+            state.pq.last_limited = outcome.limited;
             let query = state
                 .pq
                 .groups
@@ -809,7 +828,7 @@ fn files_event(state: &mut State, id: u64, event: FilesMsg) {
                     outcome.results,
                     outcome.files,
                     if outcome.limited {
-                        " (limite di 10 000 raggiunto)"
+                        " (limite raggiunto: usa Carica altri)"
                     } else {
                         ""
                     },
@@ -1335,6 +1354,7 @@ pub fn update(state: &mut State, edit: Edit) -> Task<Msg> {
                 return search_files(state);
             } else {
                 pq.last_doc = None;
+                pq.limit = 0;
                 search_doc(state, false);
             }
         }
@@ -1526,6 +1546,17 @@ pub fn update(state: &mut State, edit: Edit) -> Task<Msg> {
             }
             rebuild(pq);
         }
+        Edit::LoadMore => {
+            pq.limit = result_limit(pq).saturating_add(pq::RESULT_LIMIT);
+            let last_is_files = pq.groups.last().is_some_and(|group| group.from_files);
+            if last_is_files {
+                pq.replace_group = pq.groups.last().map(|group| group.id);
+                return search_files(state);
+            }
+            if pq.last_doc.is_some() {
+                search_doc(state, true);
+            }
+        }
         Edit::Clear => {
             if let Some((_, stop)) = pq.files_run.take() {
                 stop.store(true, Ordering::Relaxed);
@@ -1536,6 +1567,9 @@ pub fn update(state: &mut State, edit: Edit) -> Task<Msg> {
             pq.groups.clear();
             pq.selected = None;
             pq.last_doc = None;
+            pq.limit = 0;
+            pq.last_limited = false;
+            pq.replace_group = None;
             pq.status.clear();
             rebuild(pq);
             if let Some(editor) = state.active_editor_mut() {
@@ -2183,6 +2217,16 @@ pub fn view(state: &State) -> Element<'_, Msg> {
             Some(Msg::Pq(Edit::Clear)),
             "Pulisci tutti i risultati e le evidenziazioni.",
         ),
+        if pq.last_limited {
+            small_tip(
+                c,
+                "Carica altri",
+                Some(Msg::Pq(Edit::LoadMore)),
+                "Alza il limite di 10 000 risultati e ricarica la ricerca corrente.",
+            )
+        } else {
+            Space::new().width(Length::Fixed(0.0)).into()
+        },
         text(crate::i18n::tr(pq.summary.clone()))
             .size(12)
             .color(c.text),
@@ -2562,5 +2606,18 @@ mod tests {
         // Le opzioni restano.
         let saved: Saved = serde_json::from_str(&state.settings.get_string("pq/state")).unwrap();
         assert_eq!(saved.glob, "*.txt");
+    }
+}
+
+#[cfg(test)]
+mod load_more_tests {
+    use super::*;
+
+    #[test]
+    fn result_limit_follows_custom_limit() {
+        let mut pq = Pq::default();
+        assert_eq!(result_limit(&pq), pq::RESULT_LIMIT);
+        pq.limit = pq::RESULT_LIMIT * 2;
+        assert_eq!(result_limit(&pq), pq::RESULT_LIMIT * 2);
     }
 }

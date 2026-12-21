@@ -37,6 +37,7 @@ pub(crate) struct Info {
 pub(crate) enum Cmd {
     Run(Box<Action>),
     Tab(Box<Action>, TabId),
+    TabWordWrap(TabId),
     SpellReplace(usize, usize, String),
     SpellAdd(String),
     SpellIgnore(String),
@@ -366,7 +367,7 @@ pub(crate) fn popup_items(items: &[PopupItem]) -> Vec<Entry> {
 }
 
 /// Voci del menu di una scheda, nell'ordine dell'upstream.
-pub(crate) fn tab_items(tab: TabId, has_path: bool) -> Vec<Entry> {
+pub(crate) fn tab_items(tab: TabId, has_path: bool, wrap_on: bool) -> Vec<Entry> {
     let entry = |label: &str, action: Action, on: bool| {
         let mut entry = item(label, Cmd::Tab(Box::new(action), tab));
         if let Entry::Item { enabled, .. } = &mut entry {
@@ -387,6 +388,16 @@ pub(crate) fn tab_items(tab: TabId, has_path: bool) -> Vec<Entry> {
         ),
         entry("Apri terminale qui", Action::ToolsOpenTerminal, has_path),
         Entry::Sep,
+        {
+            let mut wrap = item(
+                "A capo automatico (questo documento)",
+                Cmd::TabWordWrap(tab),
+            );
+            if let Entry::Item { check, .. } = &mut wrap {
+                *check = Some(wrap_on);
+            }
+            wrap
+        },
         entry("Clona documento", Action::CloneDocument, true),
     ]
 }
@@ -429,6 +440,7 @@ pub(crate) fn run(state: &mut State, cmd: Cmd) -> Task<Msg> {
     let msg = match cmd {
         Cmd::Run(action) => return crate::run_action(state, *action),
         Cmd::Tab(action, tab) => Msg::TabContextRun(*action, tab),
+        Cmd::TabWordWrap(tab) => crate::Msg::TabWordWrap(tab),
         Cmd::SpellReplace(start, end, text) => Msg::SpellReplace(start, end, text),
         Cmd::SpellAdd(word) => Msg::SpellAddWord(word),
         Cmd::SpellIgnore(word) => Msg::SpellIgnoreWord(word),

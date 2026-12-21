@@ -767,7 +767,11 @@ fn context_menus_match_the_live_reference() {
     );
 
     let mut tab = Vec::new();
-    flat_context("", &context_menu::tab_items(TabId(0), true), &mut tab);
+    flat_context(
+        "",
+        &context_menu::tab_items(TabId(0), true, false),
+        &mut tab,
+    );
     assert_eq!(tab, upstream_context("scheda"), "menu della scheda");
 }
 

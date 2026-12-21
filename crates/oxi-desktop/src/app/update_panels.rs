@@ -424,6 +424,12 @@ pub(crate) fn update_panels(state: &mut State, msg: Msg) -> Task<Msg> {
                     state.settings.toggle_latex_prefer_project_parser();
                     state.refresh_outline();
                 }
+                SettingKind::LatexUserConstructs => {
+                    state.settings.toggle_latex_user_constructs();
+                }
+                SettingKind::PdfCanvasCycle => {
+                    state.settings.cycle_preview_pdf_canvas();
+                }
                 SettingKind::AutoIndent => {
                     state.settings.toggle_auto_indent();
                 }
@@ -564,6 +570,18 @@ pub(crate) fn update_panels(state: &mut State, msg: Msg) -> Task<Msg> {
                     "Parser di progetto LaTeX (Function List)",
                     state.settings.latex_prefer_project_parser(),
                 ),
+                SettingKind::LatexUserConstructs => on_off(
+                    "Comandi/ambienti definiti nel documento",
+                    state.settings.latex_user_constructs(),
+                ),
+                SettingKind::PdfCanvasCycle => {
+                    let bg = state.settings.preview_pdf_canvas();
+                    if bg.is_empty() {
+                        "Sfondo PDF: predefinito".to_string()
+                    } else {
+                        format!("Sfondo PDF: {bg}")
+                    }
+                }
                 SettingKind::AutoIndent => {
                     on_off("Indentazione automatica", state.settings.auto_indent())
                 }
@@ -1164,6 +1182,10 @@ pub(crate) fn update_panels(state: &mut State, msg: Msg) -> Task<Msg> {
         Msg::History(edit) => return local_history::update(state, edit),
         Msg::GitRefresh => {
             let dir = git_panel::search_dir(state);
+            state.git_panel.scan_generation = state.git_panel.scan_generation.wrapping_add(1);
+            let generation = state.git_panel.scan_generation;
+            state.git_panel.scanning = true;
+            state.status = "Git: scansione repository…".into();
             // Processi git: su un thread bloccante, non su un worker async.
             return Task::perform(
                 async move {
@@ -1177,11 +1199,15 @@ pub(crate) fn update_panels(state: &mut State, msg: Msg) -> Task<Msg> {
                     .ok()
                     .flatten()
                 },
-                Msg::GitSnapshotDone,
+                move |snapshot| Msg::GitSnapshotDone(generation, snapshot),
             );
         }
         Msg::GitInspected(result) => state.git_inspected(*result),
-        Msg::GitSnapshotDone(snapshot) => {
+        Msg::GitSnapshotDone(generation, snapshot) => {
+            if generation != state.git_panel.scan_generation {
+                return Task::none();
+            }
+            state.git_panel.scanning = false;
             state.git_tab_snapshot = snapshot;
             return git_panel::refresh_tab(state);
         }

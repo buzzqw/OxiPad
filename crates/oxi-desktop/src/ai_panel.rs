@@ -292,8 +292,10 @@ pub struct Ai {
     git_rounds: u8,
     /// Messaggi in attesa mentre una generazione è in corso.
     pub queue: Vec<(String, Vec<Image>)>,
-    /// Sottocomandi git di scrittura approvati «sempre» in questa sessione.
+    /// Sottocomandi git di scrittura approvati «sempre» (persistiti).
     git_allowed: Vec<String>,
+    /// Modifica testuale proposta da `/replace`, in attesa di conferma.
+    pub edit_pending: Option<PendingEdit>,
 }
 
 #[derive(Debug, Clone)]
@@ -301,6 +303,14 @@ pub struct SettingsUi {
     pub keys: Vec<String>,
     pub show: Vec<bool>,
     pub max_tokens: String,
+    pub acp_command: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct PendingEdit {
+    pub old: String,
+    pub new: String,
+    pub preview: String,
 }
 
 #[derive(Debug, Clone)]
@@ -355,6 +365,10 @@ pub enum Edit {
     GitDismiss(usize),
     /// Svuota la coda dei messaggi in attesa.
     ClearQueue,
+    AcpDone(Result<String, String>),
+    ApplyPending,
+    DismissPending,
+    SettingsAcp(String),
     Link(String),
     SettingsOpen,
     SettingsKey(usize, String),
@@ -603,8 +617,10 @@ pub(crate) fn ensure_loaded(state: &mut State) {
     let provider = settings.get_string("ai/provider");
     let model = settings.get_string("ai/assistant_model");
     let system = settings.get_string("ai/system_prompt");
+    let allowed = settings.string_list("ai/git_allowed");
     let ai = &mut state.ai;
     ai.loaded = true;
+    ai.git_allowed = allowed;
     ai.provider = PROVIDERS.iter().position(|p| p.id == provider).unwrap_or(0);
     ai.model = if model.is_empty() {
         PROVIDERS[ai.provider].default.to_string()
@@ -716,6 +732,31 @@ pub struct Request {
     pub thinking: bool,
 }
 
+/// Registra un'azione dell'assistente nel log di audit persistente.
+pub(crate) fn audit(state: &mut State, entry: impl Into<String>) {
+    let mut log = state.settings.string_list("ai/audit_log");
+    let stamp = chrono::Local::now().format("%Y-%m-%d %H:%M:%S");
+    log.push(format!("{stamp}  {}", entry.into()));
+    if log.len() > 100 {
+        let excess = log.len() - 100;
+        log.drain(..excess);
+    }
+    state.settings.set_string_list("ai/audit_log", &log);
+}
+
+fn active_cwd(state: &State) -> std::path::PathBuf {
+    crate::active_path(state)
+        .and_then(|path| path.parent().map(Path::to_path_buf))
+        .or_else(|| std::env::current_dir().ok())
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+fn push_local(state: &mut State, user: String, reply: String) {
+    state.ai.history.push(Message::new(Role::User, user));
+    state.ai.history.push(Message::new(Role::Assistant, reply));
+    state.ai.input = text_editor::Content::new();
+}
+
 fn send(state: &mut State) -> Task<Msg> {
     ensure_loaded(state);
     let mut text = state.ai.input.text().trim().to_string();
@@ -732,6 +773,102 @@ fn send(state: &mut State) -> Task<Msg> {
         state.ai.input = text_editor::Content::new();
         state.ai.status = "✓ Manuale OxiPad (locale, senza provider)".into();
         return Task::none();
+    }
+    if let Some(rest) = text.strip_prefix("/goto ") {
+        let line: u64 = rest.trim().parse().unwrap_or(1).max(1);
+        let tab = state.active();
+        if let Some(editor) = state.active_editor_mut() {
+            let offset = editor.offset_for(line - 1, 0);
+            editor.set_selection(Selection::caret(offset));
+            editor.ensure_cursor_visible();
+        }
+        let _ = tab;
+        push_local(state, text, format!("Vai alla riga {line}."));
+        audit(state, format!("tool goto {line}"));
+        state.ai.status = "✓ Tool goto".into();
+        return Task::none();
+    }
+    if let Some(rest) = text.strip_prefix("/find ") {
+        let query = rest.trim().to_string();
+        if query.is_empty() {
+            push_local(state, text, "Uso: `/find <testo>`".into());
+            return Task::none();
+        }
+        state.find_query = query.clone();
+        push_local(state, text, format!("Cerco «{query}» nel documento."));
+        audit(state, format!("tool find {query}"));
+        return crate::update(state, crate::Msg::FindStep(true));
+    }
+    if text.trim() == "/build" {
+        push_local(
+            state,
+            text,
+            "Avvio la compilazione del documento attivo.".into(),
+        );
+        audit(state, "tool build");
+        return crate::run_action(state, crate::menu::Action::Build);
+    }
+    if let Some(rest) = text.strip_prefix("/replace ") {
+        let Some((old, new)) = rest.split_once("=>") else {
+            push_local(state, text, "Uso: `/replace <vecchio> => <nuovo>`".into());
+            return Task::none();
+        };
+        let old = old.trim().to_string();
+        let new = new.trim().to_string();
+        if old.is_empty() {
+            push_local(state, text, "Il testo da sostituire è vuoto.".into());
+            return Task::none();
+        }
+        let preview = state
+            .active_editor()
+            .and_then(|editor| {
+                let text = editor.text();
+                let at = text.find(&old)?;
+                let line_start = text[..at].rfind('\n').map_or(0, |i| i + 1);
+                let line_end = text[at..].find('\n').map_or(text.len(), |i| at + i);
+                let line = &text[line_start..line_end];
+                let replaced = line.replacen(&old, &new, 1);
+                Some(format!("- {line}\n+ {replaced}"))
+            })
+            .unwrap_or_else(|| "(nessuna occorrenza nel documento attivo)".into());
+        state.ai.edit_pending = Some(PendingEdit { old, new, preview });
+        push_local(
+            state,
+            text,
+            "Modifica pronta: controlla il diff e premi «Applica».".into(),
+        );
+        state.ai.status = "⏳ Modifica in attesa di conferma".into();
+        return Task::none();
+    }
+    if let Some(rest) = text.strip_prefix("/acp ") {
+        let prompt = rest.trim().to_string();
+        let command = state.settings.get_string("ai/acp_command");
+        if command.trim().is_empty() {
+            push_system(
+                &mut state.ai,
+                "⚠ Comando ACP non configurato: impostalo in ⚙ (ai/acp_command), es. `opencode acp`.",
+            );
+            return Task::none();
+        }
+        if prompt.is_empty() {
+            push_local(state, text, "Uso: `/acp <prompt>`".into());
+            return Task::none();
+        }
+        state.ai.history.push(Message::new(Role::User, text));
+        state.ai.input = text_editor::Content::new();
+        state.ai.status = "⟳ Agente ACP in esecuzione…".into();
+        audit(state, format!("acp {command}"));
+        let cwd = active_cwd(state);
+        let (sender, receiver) = futures::channel::oneshot::channel();
+        std::thread::spawn(move || {
+            let _ = sender.send(crate::acp::run_once(&command, &cwd, &prompt));
+        });
+        state.ai.generation += 1;
+        return Task::perform(receiver, |result| {
+            Msg::Ai(Edit::AcpDone(
+                result.unwrap_or_else(|_| Err("ACP interrotto".into())),
+            ))
+        });
     }
     if state.ai.running.is_some() {
         let images = std::mem::take(&mut state.ai.pending_images);
@@ -1261,6 +1398,7 @@ pub fn update(state: &mut State, edit: Edit) -> Task<Msg> {
             {
                 let command = state.ai.git_pending.remove(index);
                 let line = command.line();
+                audit(state, format!("run {line}"));
                 crate::git_panel::log_line(state, None, line.clone());
                 return Task::perform(
                     async move { gitview::run_ai_command(&root, &command) },
@@ -1275,6 +1413,7 @@ pub fn update(state: &mut State, edit: Edit) -> Task<Msg> {
             } else {
                 "fallito"
             };
+            audit(state, format!("{line}: {verdict}"));
             set_input(
                 &mut state.ai,
                 &format!(
@@ -1290,7 +1429,10 @@ pub fn update(state: &mut State, edit: Edit) -> Task<Msg> {
                     if !state.ai.git_allowed.contains(&sub) {
                         state.ai.git_allowed.push(sub.clone());
                     }
+                    let allowed = state.ai.git_allowed.clone();
+                    state.settings.set_string_list("ai/git_allowed", &allowed);
                     state.ai.status = format!("✓ «git {sub}» approvato per la sessione");
+                    audit(state, format!("approve-always git {sub}"));
                 }
                 return update(state, Edit::GitRun(index));
             }
@@ -1404,10 +1546,60 @@ pub fn update(state: &mut State, edit: Edit) -> Task<Msg> {
             ai.git_agent = false;
             ai.git_pending.clear();
             ai.git_allowed.clear();
+            state.settings.set_string_list("ai/git_allowed", &[]);
+            ai.edit_pending = None;
             ai.queue.clear();
             ai.thoughts.clear();
             ai.pending_images.clear();
             ai.status.clear();
+        }
+        Edit::AcpDone(result) => {
+            match result {
+                Ok(reply) => {
+                    state.ai.history.push(Message::new(Role::Assistant, reply));
+                    state.ai.status = "✓ Agente ACP".into();
+                }
+                Err(error) => {
+                    push_system(&mut state.ai, format!("❌ ACP: {error}"));
+                    state.ai.status = "Errore ACP".into();
+                }
+            }
+            return send_next_queued(state);
+        }
+        Edit::ApplyPending => {
+            let Some(pending) = state.ai.edit_pending.take() else {
+                return Task::none();
+            };
+            let mut replaced = 0usize;
+            state.edit_with(|text, _| {
+                replaced = text.matches(&pending.old).count();
+                if replaced == 0 {
+                    return None;
+                }
+                Some(textops::Edit {
+                    start: 0,
+                    end: text.len(),
+                    text: text.replace(&pending.old, &pending.new),
+                    selection: (0, 0),
+                })
+            });
+            if replaced > 0 {
+                state.ai.status = format!("✓ Sostituite {replaced} occorrenze");
+                state.status = format!("AI: sostituite {replaced} occorrenze (Ctrl+Z annulla)");
+                audit(
+                    state,
+                    format!(
+                        "tool replace {} -> {} ({replaced})",
+                        pending.old, pending.new
+                    ),
+                );
+            } else {
+                state.ai.status = "Nessuna occorrenza trovata".into();
+            }
+        }
+        Edit::DismissPending => {
+            state.ai.edit_pending = None;
+            state.ai.status.clear();
         }
         Edit::ThoughtsToggle => state.ai.thoughts_open = !state.ai.thoughts_open,
         Edit::Link(url) => state.status = open_url(&url),
@@ -1424,6 +1616,7 @@ pub fn update(state: &mut State, edit: Edit) -> Task<Msg> {
                     .parse::<u32>()
                     .unwrap_or(DEFAULT_MAX_TOKENS)
                     .to_string(),
+                acp_command: state.settings.get_string("ai/acp_command"),
             });
             state.set_editor_keyboard(false);
         }
@@ -1432,6 +1625,11 @@ pub fn update(state: &mut State, edit: Edit) -> Task<Msg> {
                 && let Some(key) = ui.keys.get_mut(index)
             {
                 *key = value;
+            }
+        }
+        Edit::SettingsAcp(value) => {
+            if let Some(ui) = &mut state.ai_settings {
+                ui.acp_command = value;
             }
         }
         Edit::SettingsShow(index) => {
@@ -1457,6 +1655,9 @@ pub fn update(state: &mut State, edit: Edit) -> Task<Msg> {
                     .unwrap_or(DEFAULT_MAX_TOKENS)
                     .clamp(256, 1_000_000);
                 state.settings.set_string("ai/max_tokens", &max.to_string());
+                state
+                    .settings
+                    .set_string("ai/acp_command", ui.acp_command.trim());
                 state.status = "Impostazioni AI salvate".into();
             }
             state.set_editor_keyboard(true);
@@ -2089,6 +2290,36 @@ pub fn view(state: &State) -> Element<'_, Msg> {
             .align_y(iced::Alignment::Center),
         );
     }
+    if let Some(pending) = &ai.edit_pending {
+        composer_parts = composer_parts.push(
+            row![
+                text(format!("Modifica: «{}» → «{}»", pending.old, pending.new))
+                    .size(11)
+                    .color(c.text)
+                    .width(Length::Fill),
+                ghost_button(c, "▶ Applica", Some(Msg::Ai(Edit::ApplyPending))),
+                ghost_button(c, "✕", Some(Msg::Ai(Edit::DismissPending))),
+            ]
+            .spacing(4)
+            .align_y(iced::Alignment::Center),
+        );
+        if !pending.preview.trim().is_empty() {
+            composer_parts = composer_parts.push(
+                container(
+                    text(pending.preview.clone())
+                        .size(10)
+                        .font(iced::Font::MONOSPACE)
+                        .color(c.text_dim),
+                )
+                .padding(Padding::from([2.0, 6.0]))
+                .width(Length::Fill)
+                .style(move |_| container::Style {
+                    background: Some(Background::Color(c.bar)),
+                    ..Default::default()
+                }),
+            );
+        }
+    }
     for (index, command) in ai.git_pending.iter().enumerate() {
         let label = format!(
             "{}{}",
@@ -2299,6 +2530,18 @@ pub fn settings_overlay(state: &State) -> Element<'_, Msg> {
                 .on_input(|v| Msg::Ai(Edit::SettingsMax(v)))
                 .size(12)
                 .width(Length::Fixed(110.0))
+                .style(qt_line_edit_style(c)),
+        ]
+        .spacing(6)
+        .align_y(iced::Alignment::Center),
+    );
+    form = form.push(
+        row![
+            text("Agente ACP (comando):").size(12).color(c.text),
+            text_input("opencode acp", &ui.acp_command)
+                .on_input(|v| Msg::Ai(Edit::SettingsAcp(v)))
+                .size(12)
+                .width(Length::Fill)
                 .style(qt_line_edit_style(c)),
         ]
         .spacing(6)
@@ -2563,5 +2806,102 @@ mod tests {
             "ollama",
             "provider ricordato"
         );
+    }
+}
+
+#[cfg(test)]
+mod agent_tool_tests {
+    use super::*;
+    use crate::menu_audit::{Doc, Env, fresh};
+
+    #[test]
+    fn local_goto_replace_and_audit_work_without_provider() {
+        let env = Env::new("ai-tools");
+        let (mut state, _) = fresh(&env, 1, Doc::Md);
+        let tab = state.active().unwrap();
+        state.edit_tab(tab, |source, _| {
+            Some(textops::Edit {
+                start: 0,
+                end: source.len(),
+                text: "alfa\nbeta alfa\n".into(),
+                selection: (0, 0),
+            })
+        });
+        set_input(&mut state.ai, "/goto 2");
+        let _ = update(&mut state, Edit::Send);
+        assert_eq!(state.active_editor().unwrap().cursor_position().0, 1);
+        assert!(
+            state
+                .settings
+                .string_list("ai/audit_log")
+                .iter()
+                .any(|l| l.contains("goto 2"))
+        );
+
+        set_input(&mut state.ai, "/replace alfa => gamma");
+        let _ = update(&mut state, Edit::Send);
+        assert!(state.ai.edit_pending.is_some());
+        let _ = update(&mut state, Edit::ApplyPending);
+        assert_eq!(state.active_editor().unwrap().text(), "gamma\nbeta gamma\n");
+        assert!(state.ai.edit_pending.is_none());
+    }
+
+    #[test]
+    fn always_approved_command_is_persisted() {
+        let env = Env::new("ai-always");
+        let (mut state, _) = fresh(&env, 1, Doc::Md);
+        state.ai.git_pending.push(gitview::AiCommand {
+            args: vec!["add".into(), "file.txt".into()],
+            write: true,
+            danger: false,
+            preview: String::new(),
+        });
+        let _ = update(&mut state, Edit::GitAlways(0));
+        assert!(
+            state
+                .settings
+                .string_list("ai/git_allowed")
+                .iter()
+                .any(|sub| sub == "add")
+        );
+        let reloaded = AppSettings::load_from(state.settings.path().to_path_buf(), None);
+        assert!(
+            reloaded
+                .string_list("ai/git_allowed")
+                .iter()
+                .any(|sub| sub == "add")
+        );
+    }
+
+    #[test]
+    fn sending_while_running_queues_the_message() {
+        let env = Env::new("ai-queue");
+        let (mut state, _) = fresh(&env, 1, Doc::Md);
+        state.ai.running = Some(Running {
+            cancel: Arc::new(AtomicBool::new(false)),
+            started: Instant::now(),
+            chars: 0,
+            inline: None,
+            usage: None,
+            output_tokens: 0,
+            speed: None,
+        });
+        set_input(&mut state.ai, "secondo messaggio");
+        let _ = update(&mut state, Edit::Send);
+        assert_eq!(state.ai.queue.len(), 1);
+        assert_eq!(state.ai.queue[0].0, "secondo messaggio");
+        assert!(state.ai.input.text().is_empty());
+        let _ = update(&mut state, Edit::ClearQueue);
+        assert!(state.ai.queue.is_empty());
+    }
+
+    #[test]
+    fn acp_done_pushes_an_assistant_message() {
+        let env = Env::new("ai-acp-done");
+        let (mut state, _) = fresh(&env, 1, Doc::Md);
+        let _ = update(&mut state, Edit::AcpDone(Ok("risposta agente".into())));
+        assert_eq!(state.ai.history.last().unwrap().content, "risposta agente");
+        let _ = update(&mut state, Edit::AcpDone(Err("errore".into())));
+        assert!(state.ai.history.last().unwrap().content.contains("errore"));
     }
 }

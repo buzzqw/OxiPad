@@ -1170,6 +1170,32 @@ impl AppSettings {
         )
     }
 
+    /// Comandi/ambienti definiti nel documento: completamento e tooltip.
+    pub fn latex_user_constructs(&self) -> bool {
+        self.file.get_bool("latex/user_constructs").unwrap_or(true)
+    }
+
+    pub fn toggle_latex_user_constructs(&mut self) -> bool {
+        let value = !self.latex_user_constructs();
+        self.set("latex/user_constructs", SettingValue::Bool(value)) && value
+    }
+
+    /// Colore di sfondo dell'area attorno alle pagine PDF (vuoto = tema).
+    pub fn preview_pdf_canvas(&self) -> String {
+        self.file.get_str("preview/pdf_canvas").unwrap_or_default()
+    }
+
+    pub fn cycle_preview_pdf_canvas(&mut self) -> String {
+        let presets = ["", "#ffffff", "#1e1e1e", "#808080", "#d0d0d0"];
+        let current = self.preview_pdf_canvas();
+        let next = presets
+            .iter()
+            .position(|value| *value == current)
+            .map_or(presets[1], |index| presets[(index + 1) % presets.len()]);
+        self.set("preview/pdf_canvas", SettingValue::String(next.to_string()));
+        next.to_string()
+    }
+
     pub fn latex_prefer_project_parser(&self) -> bool {
         self.file
             .get_bool("function_list/latex_prefer_project_parser")

@@ -767,6 +767,8 @@ pub struct Editor {
     typewriter_mode: bool,
     /// Diagnostiche inline (squiggle) impostate dal desktop.
     diagnostics: Vec<Diagnostic>,
+    /// Note diagnostiche mostrate a fine riga `(riga 0-based, testo, tipo)`.
+    diagnostic_notes: Vec<(u64, String, DiagKind)>,
     /// Intervalli della coppia sotto il cursore (matching parentesi/amb.).
     match_highlights: Vec<(u64, u64)>,
     /// Occorrenze della parola sotto il cursore.
@@ -964,6 +966,7 @@ impl Editor {
             default_eol: None,
             typewriter_mode: false,
             diagnostics: Vec::new(),
+            diagnostic_notes: Vec::new(),
             match_highlights: Vec::new(),
             word_highlights: Vec::new(),
             word_highlight_key: None,
@@ -1234,6 +1237,7 @@ impl Editor {
         self.marks.hash(&mut hasher);
         self.folded.hash(&mut hasher);
         self.diagnostics.hash(&mut hasher);
+        self.diagnostic_notes.hash(&mut hasher);
         self.match_highlights.hash(&mut hasher);
         self.word_highlights.hash(&mut hasher);
         self.find_highlights.hash(&mut hasher);
@@ -1626,6 +1630,19 @@ impl Editor {
 
     pub fn set_diagnostics(&mut self, diagnostics: Vec<Diagnostic>) {
         self.diagnostics = diagnostics;
+    }
+
+    /// Note diagnostiche mostrate a fine riga (dal pannello Build/LSP).
+    pub fn set_diagnostic_notes(&mut self, notes: Vec<(u64, String, DiagKind)>) {
+        self.diagnostic_notes = notes;
+    }
+
+    #[must_use]
+    pub fn diagnostic_note(&self, line: u64) -> Option<(&str, DiagKind)> {
+        self.diagnostic_notes
+            .iter()
+            .find(|(note_line, _, _)| *note_line == line)
+            .map(|(_, text, kind)| (text.as_str(), *kind))
     }
 
     #[must_use]

@@ -973,6 +973,18 @@ pub(crate) fn preview_view<'a>(state: &'a State) -> Element<'a, Msg> {
                     None => text("Rendering pagina...").size(12).into(),
                 }
             };
+            let body: Element<'_, Msg> =
+                match crate::themes::parse_hex_color(&state.settings.preview_pdf_canvas()) {
+                    Some((r, g, b)) => container(body)
+                        .width(Length::Fill)
+                        .height(Length::Fill)
+                        .style(move |_| container::Style {
+                            background: Some(Background::Color(Color::from_rgb8(r, g, b))),
+                            ..Default::default()
+                        })
+                        .into(),
+                    None => body,
+                };
             return column![controls, body].height(Length::Fill).into();
         }
         let size = fs::metadata(&pdf).map_or(0, |meta| meta.len());

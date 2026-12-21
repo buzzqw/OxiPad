@@ -1284,16 +1284,20 @@ pub(crate) fn update_latex_hover(state: &mut State, line: u64, column: u64) {
             if *cached_tab == tab && *cached_revision == revision
     );
     if need_scan && !piecewise {
-        let file_name = crate::active_path(state).and_then(|path| {
-            path.file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-        });
-        let defs = state
-            .active_editor()
-            .map(|editor| {
-                latex_tooltips::scan_custom_definitions(editor.text(), file_name.as_deref())
-            })
-            .unwrap_or_default();
+        let defs = if state.settings.latex_user_constructs() {
+            let file_name = crate::active_path(state).and_then(|path| {
+                path.file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+            });
+            state
+                .active_editor()
+                .map(|editor| {
+                    latex_tooltips::scan_custom_definitions(editor.text(), file_name.as_deref())
+                })
+                .unwrap_or_default()
+        } else {
+            latex_tooltips::CustomDefinitions::default()
+        };
         state.latex_custom_defs = Some((tab, revision, defs));
     }
     let result = {

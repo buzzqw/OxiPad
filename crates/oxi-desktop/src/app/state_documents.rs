@@ -78,8 +78,11 @@ fn create_save_temp(path: &Path) -> std::io::Result<(PathBuf, std::fs::File)> {
 impl State {
     pub(crate) fn apply_settings(&mut self) {
         let settings = self.settings.clone();
-        for editor in self.documents.values_mut() {
+        for (tab, editor) in self.documents.iter_mut() {
             settings.apply(editor);
+            if let Some(wrap) = self.tab_word_wrap.get(tab) {
+                editor.set_word_wrap(*wrap);
+            }
         }
         crate::keymaps::install_editor_filter(&settings.shortcut_profile());
     }
@@ -447,6 +450,7 @@ impl State {
                     self.encodings.remove(&tab);
                     self.bookmarks.remove(&tab);
                     self.language_auto.remove(&tab);
+                    self.tab_word_wrap.remove(&tab);
                     self.external_notices.remove(&tab);
                     if self
                         .external_change
