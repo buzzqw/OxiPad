@@ -572,7 +572,7 @@ impl State {
             let events = state.model.apply(Command::OpenPaths(open_paths));
             state.handle_events(events);
         }
-        if state.documents.is_empty() {
+        if state.documents.is_empty() && state.sheet_tabs.is_empty() && state.pdf_tabs.is_empty() {
             state.model.apply(Command::NewUntitled);
             state.insert_empty_tab();
         }
