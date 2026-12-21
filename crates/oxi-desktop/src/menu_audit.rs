@@ -2850,6 +2850,16 @@ fn check(
         }
         Action::Palette => {
             ensure!(state.palette_open, "palette non aperta");
+            let total = filtered_actions(state).len();
+            let enabled = state
+                .registry()
+                .iter()
+                .filter(|command| command.enabled)
+                .count();
+            ensure!(
+                total == enabled && total > 60,
+                "palette parziale: {total} di {enabled} comandi"
+            );
             let _ = update(state, Msg::PaletteInput("salva tutto".into()));
             let first = filtered_actions(state).first().map(|(_, a, _)| a.clone());
             ensure!(first == Some(Action::SaveAll), "ricerca palette: {first:?}");

@@ -676,7 +676,48 @@ pub fn delete_forward(text: &str, sel: (usize, usize)) -> Option<Edit> {
     })
 }
 
-/// Alterna `- [ ]` ↔ `- [x]` sulla riga del cursore (o sulle righe selezionate).
+/// Intervallo della casella `[ ]` / `[x]` in una riga di task Markdown
+/// (elenco puntato o numerato, rientro, virgolette `>` e spaziature
+/// variabili tra marcatore e casella compresi).
+fn task_checkbox(line: &str) -> Option<std::ops::Range<usize>> {
+    let mut rest = line.trim_start();
+    let mut offset = line.len() - rest.len();
+    while let Some(after) = rest.strip_prefix('>') {
+        rest = after.trim_start_matches([' ', '\t']);
+        offset += after.len() - rest.len() + 1;
+    }
+    let mut marker = rest.as_bytes().first().copied()?;
+    if matches!(marker, b'-' | b'*' | b'+') {
+        rest = &rest[1..];
+        offset += 1;
+    } else {
+        let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+        if digits == 0 || digits > 9 {
+            return None;
+        }
+        marker = *rest.as_bytes().get(digits)?;
+        if !matches!(marker, b'.' | b')') {
+            return None;
+        }
+        rest = &rest[digits + 1..];
+        offset += digits + 1;
+    }
+    let after_space = rest.trim_start_matches([' ', '\t']);
+    if after_space.len() == rest.len() {
+        return None;
+    }
+    offset += rest.len() - after_space.len();
+    rest = after_space;
+    if rest.len() < 3 || !rest.starts_with('[') || rest.as_bytes()[2] != b']' {
+        return None;
+    }
+    if !matches!(rest.as_bytes()[1], b' ' | b'x' | b'X') {
+        return None;
+    }
+    Some(offset..offset + 3)
+}
+
+/// Alterna `[ ]` ↔ `[x]` sulla riga del cursore (o sulle righe selezionate).
 #[must_use]
 pub fn toggle_checklist(text: &str, sel: (usize, usize)) -> Option<Edit> {
     let (a, b) = (sel.0.min(sel.1), sel.0.max(sel.1));
@@ -686,19 +727,18 @@ pub fn toggle_checklist(text: &str, sel: (usize, usize)) -> Option<Edit> {
     let replaced = split_lines(block)
         .into_iter()
         .map(|line| {
-            let trimmed = line.trim_start();
-            let indent = &line[..line.len() - trimmed.len()];
-            for (open, marked) in [("- [ ]", "- [x]"), ("* [ ]", "* [x]"), ("+ [ ]", "+ [x]")] {
-                if let Some(rest) = trimmed.strip_prefix(open) {
-                    changed = true;
-                    return format!("{indent}{marked}{rest}");
-                }
-                if let Some(rest) = trimmed.strip_prefix(marked) {
-                    changed = true;
-                    return format!("{indent}{open}{rest}");
-                }
-            }
-            line.to_string()
+            let Some(range) = task_checkbox(line) else {
+                return line.to_string();
+            };
+            changed = true;
+            let open = &line[range.clone()];
+            let replacement = if open == "[ ]" { "[x]" } else { "[ ]" };
+            format!(
+                "{}{}{}",
+                &line[..range.start],
+                replacement,
+                &line[range.end..]
+            )
         })
         .collect::<Vec<_>>()
         .join(eol_of(text));
@@ -1204,6 +1244,35 @@ mod tests {
         let text = "a\n  a \nb";
         let edit = line_op(text, (0, 0), LineOp::Dedup, 4).unwrap();
         assert_eq!(apply(text, &edit), "a\nb");
+    }
+
+    #[test]
+    fn toggle_checklist_handles_markdown_task_variants() {
+        let cases = [
+            ("- [ ] fare", (0, 0), "- [x] fare"),
+            ("- [x] fare", (0, 0), "- [ ] fare"),
+            ("* [ ] fare", (2, 2), "* [x] fare"),
+            ("-  [ ] fare", (0, 0), "-  [x] fare"),
+            ("  1. [ ] fare", (0, 0), "  1. [x] fare"),
+            ("2) [x] fare", (0, 0), "2) [ ] fare"),
+            ("> - [ ] citazione", (0, 0), "> - [x] citazione"),
+            ("  - [ ] fare", (4, 4), "  - [x] fare"),
+        ];
+        for (before, sel, after) in cases {
+            let edit = toggle_checklist(before, sel).unwrap();
+            assert_eq!(apply(before, &edit), after, "{before:?}");
+            // Il toggle inverso riporta al testo iniziale.
+            let back = toggle_checklist(after, sel).unwrap();
+            assert_eq!(apply(after, &back), before, "{after:?}");
+        }
+        let edit = toggle_checklist("+ [X] fare", (2, 2)).unwrap();
+        assert_eq!(apply("+ [X] fare", &edit), "+ [ ] fare");
+        assert!(toggle_checklist("seconda riga", (0, 0)).is_none());
+        assert!(toggle_checklist("1234567890. [ ] oltre il limite", (0, 0)).is_none());
+        assert!(toggle_checklist("- [y] non valido", (0, 0)).is_none());
+        let text = "- [ ] uno\n- [x] due\n";
+        let edit = toggle_checklist(text, (0, text.len())).unwrap();
+        assert_eq!(apply(text, &edit), "- [x] uno\n- [ ] due\n");
     }
 
     #[test]

@@ -1909,6 +1909,18 @@ fn escape_closes_the_command_palette() {
     let task = update(&mut state, Msg::Activate(Action::Palette));
     crate::menu_audit::drive(&mut state, task, &mut rt);
     assert!(state.palette_open);
+    let entries = filtered_actions(&state);
+    let enabled = state
+        .registry()
+        .iter()
+        .filter(|command| command.enabled)
+        .count();
+    assert_eq!(entries.len(), enabled, "palette non mostra tutti i comandi");
+    assert!(
+        entries.len() > 60,
+        "palette ancora limitata: {}",
+        entries.len()
+    );
     ensure_key(&mut state, &mut rt, keyboard::key::Named::Escape);
     assert!(!state.palette_open, "Esc non chiude la palette");
     // Con il fuoco nel campo il widget cattura Esc: arriva come

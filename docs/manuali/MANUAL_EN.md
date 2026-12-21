@@ -414,7 +414,7 @@ You must select the table rows before activating this function. If no recognizab
 
 ### Command Palette (`Ctrl+Shift+P`)
 
-Opens a fuzzy-search palette over all editor commands. Type any word from the command name, navigate with `↑`/`↓`, press `Enter` to execute. Useful for accessing functions without memorizing shortcuts.
+Open it from **Search → Command list…**, **Tools → Command palette…**, **Help → Command palette…**, or with `Ctrl+Shift+P`. It shows the complete list of available commands (scrollable) and filters it as you type any word from the command name; navigate with `↑`/`↓`, press `Enter` to execute. Useful for accessing functions without memorizing shortcuts.
 
 ### Goto Anything (`Ctrl+Shift+G`)
 
@@ -721,7 +721,7 @@ Holding the cursor still for half a second over certain elements, OxiPad shows a
 - **Spell engine**: if Hunspell with the language dictionary is installed, OxiPad uses it automatically and recognises inflected forms too; otherwise it falls back to its built-in word list. In LaTeX documents, commands, environments, options, paths and math blocks are ignored.
 - **Smart typography**: automatically converts "raw" characters to their proper typographic equivalents: `"..."` → `"..."`, `'...'` → `'...'`, `--` → `—`, `...` → `…`. Does not activate inside code blocks. Toggle from **Document → Smart typography** or from **Preferences → Editor → Writing**.
 - **Paragraph focus**: dims all text outside the current paragraph (delimited by blank lines) to aid concentration. The dim color adapts to light/dark themes automatically. Toggle from **Document → Paragraph focus**. Updates in real time while typing and when switching tabs.
-- **Toggle task (`Ctrl+Alt+L`)**: on a Markdown task list line (`- [ ] text` or `- [x] text`), toggles between completed and not completed. Works with `-`, `*`, `+` markers. (Note: `Ctrl+Shift+L` is the Language Toolbar toggle in View.)
+- **Toggle task (`Ctrl+Alt+L`)**: on a Markdown task list line (`- [ ] text`, `- [x] text` or `- [X] text`), toggles between completed and not completed. Works with `-`, `*`, `+` and ordered list markers (`1.`, `1)`), with extra spacing between the marker and the checkbox, and inside blockquotes. (Note: `Ctrl+Shift+L` is the Language Toolbar toggle in View.)
 - **Tail mode**: automatically follows the end of the file as new lines arrive, useful for logs and command output.
 
 ### File Type (Syntax Highlighting)

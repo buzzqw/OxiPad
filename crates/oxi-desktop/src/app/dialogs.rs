@@ -591,7 +591,6 @@ pub(crate) fn filtered_actions(state: &State) -> Vec<(String, Action, String)> {
     scored.sort_by_key(|(score, ..)| std::cmp::Reverse(*score));
     let entries: Vec<(String, Action, String)> = scored
         .into_iter()
-        .take(60)
         .map(|(_, path, action, shortcut)| (path, action, shortcut))
         .collect();
     *state.palette_cache.borrow_mut() =

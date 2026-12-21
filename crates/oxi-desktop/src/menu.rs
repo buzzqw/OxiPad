@@ -2760,7 +2760,9 @@ fn tools_menu(ctx: &Context) -> Vec<Entry> {
     let doc = ctx.has_doc;
     let writable = doc && !ctx.read_only;
     let mut b = Builder::new();
-    b.when(writable, "Registra macro", Action::ToolsMacroRecord, "")
+    b.item("Palette comandi…", Action::Palette, "Ctrl+Shift+P")
+        .sep()
+        .when(writable, "Registra macro", Action::ToolsMacroRecord, "")
         .when(writable, "Ferma registrazione", Action::ToolsMacroStop, "")
         .when(doc, "Esegui macro", Action::ToolsMacroPlay, "")
         .when(doc, "Esegui macro N volte...", Action::ToolsMacroPlayN, "")
