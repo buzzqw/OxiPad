@@ -1629,6 +1629,33 @@ fn dropped_images_are_inserted_not_opened() {
 /// File browser: barra con percorso, Home, cartella, su e segui; eliminare
 /// chiede conferma e annullando il file resta.
 #[test]
+fn chooser_options_are_visible_button_rows() {
+    isolate_network();
+    let env = Env::new("vista-chooser-bottoni");
+    let (mut state, _) = fresh(&env, 1, Doc::Md);
+    let _ = run_action(&mut state, Action::ExportAs);
+    assert!(state.chooser.is_some(), "selettore Esporta come non aperto");
+    for label in [
+        "Esporta come",
+        "Word DOCX",
+        "Documento Word",
+        ".docx",
+        "›",
+        "Annulla",
+    ] {
+        assert!(
+            visible(&state, label).is_some(),
+            "manca «{label}» nel selettore"
+        );
+    }
+    // Anche l'elenco dell'aiuto contestuale usa righe-bottone visibili.
+    let _ = run_action(&mut state, Action::ContextHelp);
+    assert!(state.help.is_some(), "aiuto contestuale non aperto");
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+/// chiede conferma e annullando il file resta.
+#[test]
 fn file_browser_asks_before_deleting() {
     isolate_network();
     let env = Env::new("vista-browser");

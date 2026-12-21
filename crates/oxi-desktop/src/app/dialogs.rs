@@ -1249,21 +1249,16 @@ pub(crate) fn help_overlay(state: &State) -> Element<'_, Msg> {
         .on_input(Msg::HelpQuery)
         .on_submit(Msg::HelpPick(0))
         .padding(Padding::from([6.0, 10.0]));
-    let mut list = column![].spacing(1);
+    let mut list = column![].spacing(3);
     for (index, entry) in help.entries.iter().enumerate() {
-        list = list.push(
-            mouse_area(
-                container(
-                    text(entry.label.clone())
-                        .size(11)
-                        .color(c.text)
-                        .width(Length::Fill),
-                )
-                .padding(Padding::from([4.0, 8.0]))
+        list = list.push(dialog_option_button(
+            c,
+            text(entry.label.clone())
+                .size(11)
+                .color(c.text)
                 .width(Length::Fill),
-            )
-            .on_press(Msg::HelpPick(index)),
-        );
+            Msg::HelpPick(index),
+        ));
     }
     if help.entries.is_empty() {
         list = list.push(
@@ -1695,36 +1690,19 @@ pub(crate) fn latex_tooltip_overlay(state: &State) -> Element<'_, Msg> {
     .into()
 }
 
-/// Riga-bottone del selettore: sfondo trasparente, hover evidente,
-/// testo a sinistra su tutta la larghezza (prima era testo nudo in un
-/// `mouse_area`, senza alcun feedback visivo).
+/// Riga-bottone del selettore: pannello cliccabile sempre delimitato
+/// (fondo e bordo), con freccia a destra per indicare che apre/choosing.
 fn chooser_row<'a>(c: Chrome, content: Element<'a, Msg>, on_pick: Msg) -> Element<'a, Msg> {
-    iced::widget::button(
+    let content: Element<'a, Msg> = row![
         container(content)
-            .align_x(iced::alignment::Horizontal::Left)
-            .width(Length::Fill),
-    )
-    .padding(Padding::from([7.0, 10.0]))
-    .width(Length::Fill)
-    .on_press(on_pick)
-    .style(move |_theme, status| {
-        let background = match status {
-            iced::widget::button::Status::Hovered | iced::widget::button::Status::Pressed => {
-                Some(Background::Color(c.panel_alt))
-            }
-            _ => None,
-        };
-        iced::widget::button::Style {
-            background,
-            text_color: c.text,
-            border: Border {
-                radius: 6.0.into(),
-                ..Default::default()
-            },
-            ..Default::default()
-        }
-    })
-    .into()
+            .width(Length::Fill)
+            .align_x(iced::alignment::Horizontal::Left),
+        text("›").size(15).color(c.text_dim),
+    ]
+    .spacing(8)
+    .align_y(iced::alignment::Vertical::Center)
+    .into();
+    dialog_option_button(c, content, on_pick)
 }
 
 /// Descrizione breve per i formati di «Esporta come…» (chiave: estensione).

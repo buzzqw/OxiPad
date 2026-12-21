@@ -134,6 +134,26 @@ pub(crate) fn list_row_button<'a>(
         .into()
 }
 
+/// Voce cliccabile di un dialogo/maschera: aspetto da pulsante sempre
+/// visibile (fondo e bordo, non solo testo nudo), hover/pressed come gli
+/// altri pulsanti dell'interfaccia, contenuto allineato a sinistra.
+pub(crate) fn dialog_option_button<'a>(
+    c: Chrome,
+    content: impl Into<Element<'a, Msg>>,
+    msg: Msg,
+) -> Element<'a, Msg> {
+    iced::widget::button(
+        container(content)
+            .width(Length::Fill)
+            .align_x(iced::alignment::Horizontal::Left),
+    )
+    .on_press(msg)
+    .padding(Padding::from([7.0, 10.0]))
+    .width(Length::Fill)
+    .style(chrome_button_style(c, 5.0))
+    .into()
+}
+
 /// Stile `text_input` Qt6/Fusion: sfondo input (bianco in chiaro,
 /// scurito in scuro), bordo del tema, anello di focus blu accent.
 pub(crate) fn qt_line_edit_style(
