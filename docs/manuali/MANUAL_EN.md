@@ -204,7 +204,7 @@ Drag one or more files directly onto the window or editor to open them.
 ### External Change Detection
 OxiPad watches open files with a lightweight metadata poller (under one second) and also checks immediately whenever the window gains focus.
 
-**Clean document modified by another program:** if **Reload files changed on disk** (`file/autoreload_on_change`, on by default) is enabled, the buffer reloads automatically and the status bar confirms the reload. If the option is disabled, a toast and status message tell you to use **Document → Reload from disk**.
+**Clean document modified by another program:** OxiPad shows an immediate toast and status notice pointing to **Document → Reload from disk**, without replacing the buffer. If **Reload files changed on disk** (`file/autoreload_on_change`, off by default) is enabled in Preferences → File, the buffer reloads automatically and the status bar confirms the reload.
 
 **Document with unsaved changes modified by another program:** a conflict dialog appears with **Reload from disk**, **Show differences**, **Keep my version** and **Close without saving**.
 
@@ -1282,7 +1282,7 @@ Under **LaTeX layout**, **When opening a .tex file, activate the LaTeX layout (T
 Active theme name with **Choose theme…**, **Import…**, **Export…** (JSON) and **Edit theme…** (live preview) buttons (`theme/active`, custom themes in `themes_custom.json`); inside the theme editor, **Genera da 2 colori (sfondo + testo)** creates a complete coordinated theme from just two colors and saves/activates it as a custom theme; Follow system theme (`theme/follow_system`); Toolbar visible (`view/toolbar`); Full file path in title bar (`view/window_title_full_path`, on by default: the window title bar shows the full path of the active file instead of just its name); under “Accessibility”: interface zoom 80–200 % (`view/ui_scale`, live), Minimum WCAG AA contrast (`theme/min_contrast`, raises editor palette and tokens of any theme to ≥ 4.5:1), Status bar (`view/statusbar`).
 
 ### File tab
-Default encoding (UTF-8, UTF-8-BOM, Latin-1, CP1252, GB2312, UTF-16), default line ending (LF/CRLF/CR); toggles: Backup on save (`.bak`), Trim trailing spaces on save, Add newline at end of file, Autosave on focus loss, Reload files changed on disk (`file/autoreload_on_change`, on by default), Load session documents only on activation (`file/defer_session_tabs`), defer threshold MB (0 = never), maximum recent files (`file/recent_max`), Crash recovery every 30 s (`file/crash_recovery`), Periodic autobackup, Autosave into the backup folder (`file/autosave_to_backup`), autobackup interval minutes and folder (empty = next to the file); under “Session”: Restore session, Restore unsaved buffers.
+Default encoding (UTF-8, UTF-8-BOM, Latin-1, CP1252, GB2312, UTF-16), default line ending (LF/CRLF/CR); toggles: Backup on save (`.bak`), Trim trailing spaces on save, Add newline at end of file, Autosave on focus loss, Reload files changed on disk (`file/autoreload_on_change`), Load session documents only on activation (`file/defer_session_tabs`), defer threshold MB (0 = never), maximum recent files (`file/recent_max`), Crash recovery every 30 s (`file/crash_recovery`), Periodic autobackup, Autosave into the backup folder (`file/autosave_to_backup`), autobackup interval minutes and folder (empty = next to the file); under “Session”: Restore session, Restore unsaved buffers.
 
 ### Autocomplete tab
 Enable autocomplete (`autocomplete/enabled`); source toggles Words from all tabs (`cross_tab`), Snippets, API dictionaries, LSP (`autocomplete/lsp`, on by default: when no explicit choice is saved it activates only if the language server is installed); activate after N characters (`autocomplete/threshold`, default 2); CWL directories for LaTeX completion (`latex/cwl_directories`, separated by `;` or `:`); per-language LSP commands (`lsp/commands`, e.g. `rs=rust-analyzer; go=gopls; ts=typescript-language-server --stdio`); toggles for LSP diagnostics on save (`lsp/diagnostics_on_save`), semantic tokens (`lsp/semantic_tokens`), end-of-line inlay hints (`lsp/inlay_hints`) and LSP formatting on save (`lsp/format_on_save`, used when the external formatter is not configured). Note: `Ctrl+Space` always requests LSP completion when a server exists, even with `autocomplete/lsp` off; when it is on, LSP items are also requested as you type, completion is triggered after `.`, `->`, `::`, `/` and quotes in code files, and signature help appears on `(`/`,`. The built-in engine ships snippets and API dictionaries for C/C++, Go, Rust, TypeScript, JavaScript, Python, Bash, HTML, CSS, SQL, Java, C#, JSON, YAML and LaTeX; code snippets use VSCode-style tab stops (`$1`, `${1:default}`).
@@ -2838,7 +2838,7 @@ All keys of schema 1 (`crates/oxi-config/src/schema.rs`, TOML file, `schema = 1`
 | `file/trim_trailing` | false |
 | `file/add_newline_eof` | true |
 | `file/autosave_on_focus_loss` | false |
-| `file/autoreload_on_change` | true |
+| `file/autoreload_on_change` | false |
 | `file/restore_session` | true |
 | `file/restore_unsaved` | true |
 | `file/defer_session_tabs` | true |

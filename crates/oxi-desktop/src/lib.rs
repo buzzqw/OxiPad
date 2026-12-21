@@ -6397,6 +6397,13 @@ fn follow_file_tick(state: &mut State) {
             // togli l'avviso solo se non c'è più un errore attivo per la tab.
             state.follow_mtimes.insert(tab, stamp);
             state.external_notices.remove(&tab);
+            if state
+                .toast
+                .as_ref()
+                .is_some_and(|(text, _, _)| text.contains("modificato esternamente"))
+            {
+                state.toast = None;
+            }
             if state.active() == Some(tab) && !state.status.contains(": ") {
                 state.status = format!("Segui file: ricaricato {}", path.display());
             }
@@ -10860,13 +10867,28 @@ mod goal_completion_tests {
     }
 
     #[test]
-    fn external_change_reloads_clean_buffer_by_default_and_save_refreshes_baseline() {
+    fn external_change_notifies_clean_buffer_and_optional_reload_keeps_baseline() {
         use crate::menu_audit::{Doc, Env, fresh};
         let env = Env::new("external-reload");
         let (mut state, _) = fresh(&env, 1, Doc::Tex);
-        assert!(state.settings.autoreload_on_change());
+        assert!(!state.settings.autoreload_on_change());
         let path = env.file("doc.tex");
+        let original = state.active_editor().unwrap().text().to_string();
         fs::write(&path, "versione esterna\n").unwrap();
+        let _ = update(&mut state, Msg::ExternalFilesChanged);
+        assert_eq!(
+            state.active_editor().unwrap().text(),
+            original,
+            "di default avvisa senza sostituire il buffer"
+        );
+        assert!(
+            state
+                .external_notices
+                .contains_key(&state.active().unwrap())
+        );
+        assert!(state.toast.is_some(), "avviso non visibile");
+        // Con la ricarica automatica attivata, l'evento successivo ricarica.
+        assert!(state.settings.toggle_autoreload_on_change());
         let _ = update(&mut state, Msg::ExternalFilesChanged);
         assert_eq!(state.active_editor().unwrap().text(), "versione esterna\n");
         // Un salvataggio di OxiPad aggiorna la baseline: il tick non deve
