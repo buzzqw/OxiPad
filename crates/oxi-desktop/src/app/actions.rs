@@ -2093,6 +2093,10 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
         }
         Action::PrintPreview => print::open(state, print::Goal::Preview),
         Action::GeneratePdf => {
+            if is_markdown_document(state) {
+                ask_markdown_pdf_source(state);
+                return Task::none();
+            }
             let name = active_name_pdf(state);
             state.status = "Scegli dove generare il PDF...".to_string();
             return Task::perform(save_as_dialog(name), Msg::GeneratePdfPicked);

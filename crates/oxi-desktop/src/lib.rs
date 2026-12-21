@@ -613,7 +613,179 @@ fn markdown_part_of(parts: &[(u64, usize)], line: u64) -> usize {
 fn markdown_part_items(text: &str, parts: &[(u64, usize)], part: usize) -> Vec<markdown::Item> {
     let start = parts.get(part).map_or(0, |part| part.1);
     let end = parts.get(part + 1).map_or(text.len(), |part| part.1);
-    markdown::parse(&text[start..end]).collect()
+    let source = rewrite_html_img_tags(&text[start..end]);
+    markdown::parse(&source).collect()
+}
+
+/// Converte i tag HTML `<img ...>` in immagini Markdown, conservando
+/// `alt`, `src` e `width`/`height` (codificati nel titolo), così anche
+/// l'anteprima nativa può mostrarli.
+fn rewrite_html_img_tags(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut fence: Option<&str> = None;
+    for line in text.split_inclusive('\n') {
+        let trimmed = line.trim_start();
+        let marker = if trimmed.starts_with("```") {
+            Some("```")
+        } else if trimmed.starts_with("~~~") {
+            Some("~~~")
+        } else {
+            None
+        };
+        if let Some(open) = fence {
+            out.push_str(line);
+            if marker == Some(open) {
+                fence = None;
+            }
+            continue;
+        }
+        if let Some(open) = marker {
+            fence = Some(open);
+            out.push_str(line);
+            continue;
+        }
+        let lower = line.to_ascii_lowercase();
+        let mut copied = 0usize;
+        let mut search = 0usize;
+        while let Some(relative) = lower[search..].find("<img") {
+            let start = search + relative;
+            let after = start + 4;
+            let boundary_ok = line[after..]
+                .chars()
+                .next()
+                .is_some_and(|ch| ch.is_whitespace() || ch == '/' || ch == '>');
+            if !boundary_ok {
+                search = after;
+                continue;
+            }
+            let Some(end) = html_tag_end(line, after) else {
+                break;
+            };
+            let tag = &line[start..=end];
+            let replacement = html_img_to_markdown(tag);
+            out.push_str(&line[copied..start]);
+            match replacement {
+                Some(markdown) => out.push_str(&markdown),
+                None => out.push_str(tag),
+            }
+            copied = end + 1;
+            search = copied;
+        }
+        out.push_str(&line[copied..]);
+    }
+    out
+}
+
+fn html_tag_end(line: &str, from: usize) -> Option<usize> {
+    let mut quote: Option<char> = None;
+    for (offset, ch) in line[from..].char_indices() {
+        match quote {
+            Some(open) if ch == open => quote = None,
+            Some(_) => {}
+            None if ch == '"' || ch == '\'' => quote = Some(ch),
+            None if ch == '>' => return Some(from + offset),
+            None => {}
+        }
+    }
+    None
+}
+
+fn html_img_attributes(tag: &str) -> Vec<(String, String)> {
+    let chars: Vec<char> = tag.chars().collect();
+    let mut attrs = Vec::new();
+    let mut i = 1usize;
+    while i < chars.len() && !chars[i].is_whitespace() && chars[i] != '>' && chars[i] != '/' {
+        i += 1;
+    }
+    while i < chars.len() {
+        while i < chars.len() && (chars[i].is_whitespace() || chars[i] == '/' || chars[i] == '>') {
+            i += 1;
+        }
+        if i >= chars.len() {
+            break;
+        }
+        let name_start = i;
+        while i < chars.len()
+            && !chars[i].is_whitespace()
+            && chars[i] != '='
+            && chars[i] != '>'
+            && chars[i] != '/'
+        {
+            i += 1;
+        }
+        let name: String = chars[name_start..i].iter().collect();
+        while i < chars.len() && chars[i].is_whitespace() {
+            i += 1;
+        }
+        let mut value = String::new();
+        if i < chars.len() && chars[i] == '=' {
+            i += 1;
+            while i < chars.len() && chars[i].is_whitespace() {
+                i += 1;
+            }
+            if i < chars.len() && (chars[i] == '"' || chars[i] == '\'') {
+                let quote = chars[i];
+                i += 1;
+                while i < chars.len() && chars[i] != quote {
+                    value.push(chars[i]);
+                    i += 1;
+                }
+                if i < chars.len() {
+                    i += 1;
+                }
+            } else {
+                while i < chars.len() && !chars[i].is_whitespace() && chars[i] != '>' {
+                    value.push(chars[i]);
+                    i += 1;
+                }
+            }
+        }
+        if !name.is_empty() {
+            attrs.push((name, value));
+        }
+    }
+    attrs
+}
+
+fn html_img_to_markdown(tag: &str) -> Option<String> {
+    let mut src: Option<String> = None;
+    let mut alt = String::new();
+    let mut width: Option<String> = None;
+    let mut height: Option<String> = None;
+    for (name, value) in html_img_attributes(tag) {
+        match name.to_ascii_lowercase().as_str() {
+            "src" => src = Some(value),
+            "alt" => alt = value,
+            "width" => width = Some(value),
+            "height" => height = Some(value),
+            _ => {}
+        }
+    }
+    let src = src.filter(|value| !value.trim().is_empty())?;
+    let mut title_parts = Vec::new();
+    if let Some(width) = width.filter(|value| !value.trim().is_empty()) {
+        title_parts.push(format!("width={}", width.trim()));
+    }
+    if let Some(height) = height.filter(|value| !value.trim().is_empty()) {
+        title_parts.push(format!("height={}", height.trim()));
+    }
+    let alt = alt
+        .replace('\\', "\\\\")
+        .replace('[', "\\[")
+        .replace(']', "\\]");
+    let destination = if src.chars().any(char::is_whitespace) || src.contains(['(', ')']) {
+        format!("<{}>", src.replace('>', "%3E"))
+    } else {
+        src
+    };
+    if title_parts.is_empty() {
+        Some(format!("![{alt}]({destination})"))
+    } else {
+        Some(format!(
+            "![{alt}]({destination} \"{}\")",
+            title_parts.join(";")
+        ))
+    }
 }
 
 /// Butta handle, crop e link delle pagine fuori dal raggio trattenuto
@@ -872,6 +1044,15 @@ const EXPORT_FORMATS: &[ExportFormat] = &[
     ExportFormat::Tex,
 ];
 
+/// Sorgente scelto per il PDF di un documento Markdown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MarkdownPdfSource {
+    /// Markdown impaginato come nell'anteprima.
+    Preview,
+    /// Testo del file così com'è, senza formattazione.
+    Text,
+}
+
 /// Scelte del dialogo di conflitto da modifica esterna del file.
 #[derive(Debug, Clone)]
 pub(crate) enum ExternalEdit {
@@ -992,6 +1173,7 @@ enum Msg {
     ExportDone(PathBuf, Result<(), String>),
     ExportCancel,
     GeneratePdfPicked(Option<PathBuf>),
+    MarkdownPdfPicked(Option<PathBuf>, MarkdownPdfSource),
     TabContextMenu(TabId),
     TabContextRun(Action, TabId),
     TabWordWrap(TabId),
@@ -1668,6 +1850,7 @@ enum ChooserKind {
     Theme,
     Language,
     ExportFormat,
+    MarkdownPdf,
     BibStyle,
     DeleteFile,
     ProjectUnsaved,
@@ -10552,6 +10735,29 @@ mod tests {
         assert!(parts[part].0 <= 25_000 && parts.get(part + 1).is_none_or(|next| next.0 > 25_000));
         let items = markdown_part_items(&text, &parts, part);
         assert!(!items.is_empty() && items.len() <= MD_PART_HARD_LINES as usize);
+    }
+
+    #[test]
+    fn markdown_html_img_tags_become_preview_image_items() {
+        let markdown = "Testo\n<img src=\"/tmp/istantanea.png\" alt=\"immagine\" width=\"80%\">\n\
+                        <IMG SRC='rel.png' ALT='relativa' width=120px />\n";
+        let rewritten = rewrite_html_img_tags(markdown);
+        assert!(
+            rewritten.contains("![immagine](/tmp/istantanea.png \"width=80%\")"),
+            "{rewritten}"
+        );
+        assert!(
+            rewritten.contains("![relativa](rel.png \"width=120px\")"),
+            "{rewritten}"
+        );
+        let items: Vec<markdown::Item> = markdown::parse(&rewritten).collect();
+        assert!(items.iter().any(|item| matches!(
+            item,
+            markdown::Item::Image { url, title, .. }
+                if url == "/tmp/istantanea.png" && title == "width=80%"
+        )));
+        let fenced = "```html\n<img src=\"dentro.png\">\n```\n";
+        assert_eq!(rewrite_html_img_tags(fenced), fenced);
     }
 
     #[test]

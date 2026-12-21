@@ -186,6 +186,8 @@ Internal variables set by OxiPad itself or used only by the test harness (`OXIPA
 | Close all | `Ctrl+Shift+W` |
 | Exit | `Ctrl+Q` |
 
+On Markdown documents, **Generate PDF** (and the Markdown toolbar's **→ PDF** button) first asks whether to generate the PDF **from the formatted preview** (headings, lists, tables, code and local images) or **from the text file** (the unformatted Markdown source).
+
 Save / Save As / Save All / Reload / Local History / Diff with saved file / Properties / Page Setup / Print / Print Preview / Generate PDF / Export as… / Close / Close All are enabled only when a document is open; Reload, Local History and Diff additionally require a path on disk, and Close Others requires at least two tabs. **Recent Files** shows up to 15 entries (`N  name — parent folder`), plus **Clear list** when non-empty; pinned paths (`file/pinned_paths`) stay at the top. The cap is `file/recent_max` (default 20).
 
 ### Recent Files
@@ -677,7 +679,7 @@ path automatically; if text is selected, it is used as the label
 ### Preview (`F12`)
 Opens the Preview panel alongside the editor. Supports:
 
-- **Markdown**: HTML rendering in background, does not block the editor during typing. LaTeX math and Mermaid diagrams (` ```mermaid ` blocks) are rendered when the corresponding Preview settings are on (**Preferences → Preview**: Mermaid rendering, `preview/mermaid`, off by default, applies to already-open previews immediately); documents over 600 lines are split into rendered parts with ◀ ▶ navigation.
+- **Markdown**: HTML rendering in background, does not block the editor during typing. Local images are shown for both Markdown syntax (`![alt](path.png)`) and raw HTML `<img src="..." alt="..." width="80%">` (relative paths resolve against the document folder; `width`/`height` accept percentages or pixels). LaTeX math and Mermaid diagrams (` ```mermaid ` blocks) are rendered when the corresponding Preview settings are on (**Preferences → Preview**: Mermaid rendering, `preview/mermaid`, off by default, applies to already-open previews immediately); documents over 600 lines are split into rendered parts with ◀ ▶ navigation.
 - Wikilinks such as `[[document]]` are displayed in the preview as links using
   the document name (or the label after `|`); the `[[...]]` syntax remains
   unchanged in the source.
@@ -1761,6 +1763,8 @@ The AI Assistant plugin (activatable from Plugin Manager) adds a chat-first dock
 
 The last provider and model you chose are remembered and restored when OxiPad restarts, even if the panel was already open. If you type a message without picking any of the suggestions under *How can I help?*, it is treated as **Ask about the file**: the active file is attached as context (unless the message already contains a code block or is a slash command). Until you say otherwise the chat keeps working on that file: it is attached to the first message and again only when you switch file or edit it; **Clear chat** resets this. The full conversation history is always sent to the model.
 
+When the active tab is a **spreadsheet/CSV**, the same context attaches the current sheet as CSV (headers and raw cell contents, including formulas), with the sheet name and active cell; the prompt asks the model to return a single ```csv block with the updated table. **⬇ To file** applies that CSV or Markdown table to the active sheet (replacing its contents, undoable with `Ctrl+Z`).
+
 ### Supported Providers
 
 | Provider | Main Models | API Key |
@@ -1817,7 +1821,7 @@ If HTTPS requests fail behind a local proxy or a network with a private CA (for 
 | Element | Function |
 |---|---|
 | **Inline edit** *(Options ▾ checkbox)* | If active, after sending the AI response replaces the selected text in the editor (or the entire file if nothing is selected) |
-| **⬇ To file** *(under the latest answer)* | Applies the last AI response to the active editor; if the response contains a code block, it is extracted automatically |
+| **⬇ To file** *(under the latest answer)* | Applies the last AI response to the active editor, or to the active spreadsheet as CSV/Markdown table (undoable with `Ctrl+Z`); if the response contains a code block, it is extracted automatically |
 | **📄 New tab** *(under the latest answer)* | Opens the last AI response in a new empty tab |
 | **📋 Copy** *(under the latest answer)* | Copies the original Markdown response, preserving code, LaTeX, indentation, and line breaks |
 | **↔ Diff** *(under the latest answer)* | Shows changes before applying a response to the editor |
@@ -1954,6 +1958,10 @@ Formulas start with `=`. Type them in the cell or in the formula bar.
 | `#ERROR` | Generic syntax error |
 
 Cells containing formulas are displayed in light blue; the fx bar always shows the raw formula (`=SUM(A1:A5)`) while the cell shows the computed result.
+
+#### Fill Handle (Drag to Copy Formulas)
+
+The selected cell or range shows a small blue **fill handle** at its bottom-right corner. Drag it down, right, up or left (also diagonally) to repeat the source range into the adjacent cells like Excel/LibreOffice Calc: formulas are copied with their relative references shifted for each destination cell (for example `=A1+B1` dragged down becomes `=A2+B2`, `=A3+B3`), while `$` anchors (`$A$1`, `A$1`, `$A1`) stay fixed. Strings in formulas are left untouched, constant values are copied as-is, and the filled cells are highlighted while dragging. `Esc` cancels the drag; the operation is one undo step (`Ctrl+Z`).
 
 ### Sorting
 

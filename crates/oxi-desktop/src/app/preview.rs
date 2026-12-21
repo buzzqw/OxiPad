@@ -448,6 +448,167 @@ pub(crate) fn preview_button_dyn<'a>(
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum ImageDim {
+    Percent(f32),
+    Pixel(f32),
+}
+
+fn parse_image_dim(value: &str) -> Option<ImageDim> {
+    let value = value.trim();
+    if let Some(percent) = value.strip_suffix('%') {
+        let number: f32 = percent.trim().parse().ok()?;
+        (number > 0.0 && number <= 10_000.0).then(|| ImageDim::Percent(number / 100.0))
+    } else {
+        let pixels: f32 = value
+            .strip_suffix("px")
+            .unwrap_or(value)
+            .trim()
+            .parse()
+            .ok()?;
+        (pixels > 0.0).then_some(ImageDim::Pixel(pixels))
+    }
+}
+
+fn image_dimensions(title: &str) -> (Option<ImageDim>, Option<ImageDim>) {
+    let mut width = None;
+    let mut height = None;
+    for part in title.split([';', ',', '&']) {
+        let Some((key, value)) = part.split_once('=') else {
+            continue;
+        };
+        match key.trim().to_ascii_lowercase().as_str() {
+            "width" => width = parse_image_dim(value),
+            "height" => height = parse_image_dim(value),
+            _ => {}
+        }
+    }
+    (width, height)
+}
+
+fn percent_decode(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut index = 0usize;
+    while index < bytes.len() {
+        if bytes[index] == b'%'
+            && index + 2 < bytes.len()
+            && let Ok(value) = u8::from_str_radix(&input[index + 1..index + 3], 16)
+        {
+            decoded.push(value);
+            index += 3;
+        } else {
+            decoded.push(bytes[index]);
+            index += 1;
+        }
+    }
+    String::from_utf8_lossy(&decoded).into_owned()
+}
+
+fn resolve_markdown_image(url: &str, base: Option<&Path>) -> Option<PathBuf> {
+    let raw = url.trim();
+    if raw.is_empty()
+        || raw.starts_with("http://")
+        || raw.starts_with("https://")
+        || raw.starts_with("data:")
+    {
+        return None;
+    }
+    let stripped = raw.strip_prefix("file://").unwrap_or(raw);
+    let path = PathBuf::from(percent_decode(stripped));
+    let path = if path.is_absolute() {
+        path
+    } else {
+        base?.join(path)
+    };
+    path.is_file().then_some(path)
+}
+
+fn markdown_image<'a>(
+    path: PathBuf,
+    width: Option<ImageDim>,
+    height: Option<ImageDim>,
+) -> Element<'a, Msg> {
+    let handle = image::Handle::from_path(path);
+    if matches!(width, Some(ImageDim::Percent(_))) || matches!(height, Some(ImageDim::Percent(_))) {
+        return iced::widget::responsive(move |size| {
+            let mut widget =
+                iced::widget::image(handle.clone()).content_fit(iced::ContentFit::Contain);
+            match width {
+                Some(ImageDim::Percent(ratio)) => {
+                    widget = widget.width(Length::Fixed((size.width * ratio).max(1.0)));
+                }
+                Some(ImageDim::Pixel(pixels)) => {
+                    widget = widget.width(Length::Fixed(pixels));
+                }
+                None => {}
+            }
+            match height {
+                Some(ImageDim::Percent(ratio)) => {
+                    widget = widget.height(Length::Fixed((size.height * ratio).max(1.0)));
+                }
+                Some(ImageDim::Pixel(pixels)) => {
+                    widget = widget.height(Length::Fixed(pixels));
+                }
+                None => {}
+            }
+            container(widget).width(Length::Fill).into()
+        })
+        .height(Length::Shrink)
+        .into();
+    }
+    let mut widget = iced::widget::image(handle).content_fit(iced::ContentFit::Contain);
+    match width {
+        Some(ImageDim::Pixel(pixels)) => widget = widget.width(Length::Fixed(pixels)),
+        _ if width.is_none() && height.is_none() => widget = widget.width(Length::Fill),
+        _ => {}
+    }
+    if let Some(ImageDim::Pixel(pixels)) = height {
+        widget = widget.height(Length::Fixed(pixels));
+    }
+    container(widget).width(Length::Fill).into()
+}
+
+struct MarkdownImageViewer {
+    base: Option<PathBuf>,
+}
+
+impl<'a> markdown::Viewer<'a, Msg> for MarkdownImageViewer {
+    fn on_link_click(_url: markdown::Uri) -> Msg {
+        Msg::Nothing
+    }
+
+    fn image(
+        &self,
+        settings: markdown::Settings,
+        url: &'a markdown::Uri,
+        title: &'a str,
+        alt: &markdown::Text,
+    ) -> Element<'a, Msg> {
+        let alt_text: String = alt
+            .spans(settings.style)
+            .iter()
+            .map(|span| span.text.as_ref())
+            .collect();
+        match resolve_markdown_image(url, self.base.as_deref()) {
+            Some(path) => {
+                let (width, height) = image_dimensions(title);
+                markdown_image(path, width, height)
+            }
+            None => container(
+                text(if alt_text.trim().is_empty() {
+                    format!("[{url}]")
+                } else {
+                    alt_text
+                })
+                .size(12),
+            )
+            .padding(Padding::from([2.0, 0.0]))
+            .into(),
+        }
+    }
+}
+
 pub(crate) fn preview_view<'a>(state: &'a State) -> Element<'a, Msg> {
     let Some(path) = active_path(state) else {
         return text("Nessun documento attivo").size(12).into();
@@ -527,13 +688,19 @@ pub(crate) fn preview_view<'a>(state: &'a State) -> Element<'a, Msg> {
             && cache.items.iter().any(|item| {
                 matches!(item, markdown::Item::CodeBlock { language: Some(language), .. } if language == "mermaid")
             });
+        let image_viewer = MarkdownImageViewer {
+            base: path.parent().map(Path::to_path_buf),
+        };
         if !has_mermaid {
             // Via veloce: una sola vista per tutti gli item (quella
             // per-item ricostruisce migliaia di viste a ogni frame).
             return with_bar(
                 scrollable(
-                    container(markdown::view(cache.items.iter(), theme).map(|_uri| Msg::Nothing))
-                        .padding(Padding::from(8)),
+                    container(
+                        markdown::view_with(cache.items.iter(), theme, &image_viewer)
+                            .map(|_uri| Msg::Nothing),
+                    )
+                    .padding(Padding::from(8)),
                 )
                 .id(MD_PREVIEW_ID)
                 .direction(iced::widget::scrollable::Direction::Vertical(
@@ -564,7 +731,8 @@ pub(crate) fn preview_view<'a>(state: &'a State) -> Element<'a, Msg> {
                 );
             } else {
                 blocks = blocks.push(
-                    markdown::view(std::iter::once(item), theme.clone()).map(|_uri| Msg::Nothing),
+                    markdown::view_with(std::iter::once(item), theme.clone(), &image_viewer)
+                        .map(|_uri| Msg::Nothing),
                 );
             }
         }
@@ -582,6 +750,7 @@ pub(crate) fn preview_view<'a>(state: &'a State) -> Element<'a, Msg> {
         );
     }
     let pdf = project_pdf_path(state).unwrap_or_else(|| path.with_extension("pdf"));
+
     if pdf.is_file() {
         let Some(tab) = state.active() else {
             return text("Nessun documento attivo").size(12).into();
@@ -1146,4 +1315,36 @@ pub(crate) fn maybe_schedule_sync_follow(state: &mut State) -> Option<Task<Msg>>
     Some(Task::perform(tokio::time::sleep(delay), move |()| {
         Msg::PreviewSyncTick(generation)
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn markdown_image_dimensions_and_paths_resolve() {
+        assert_eq!(
+            image_dimensions("width=80%"),
+            (Some(ImageDim::Percent(0.8)), None)
+        );
+        assert_eq!(
+            image_dimensions("width=120px;height=50%"),
+            (Some(ImageDim::Pixel(120.0)), Some(ImageDim::Percent(0.5)))
+        );
+        assert_eq!(percent_decode("a%20b.png"), "a b.png");
+        assert!(resolve_markdown_image("https://example.com/a.png", None).is_none());
+        let dir = std::env::temp_dir().join(format!("oxipad-md-img-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let image = dir.join("fig.png");
+        fs::write(&image, b"png").unwrap();
+        assert_eq!(
+            resolve_markdown_image("fig.png", Some(&dir)),
+            Some(image.clone())
+        );
+        assert_eq!(
+            resolve_markdown_image(&image.to_string_lossy(), None),
+            Some(image)
+        );
+        let _ = fs::remove_dir_all(dir);
+    }
 }

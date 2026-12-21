@@ -966,6 +966,18 @@ pub(crate) fn update_menus(state: &mut State, msg: Msg) -> Task<Msg> {
                     };
                     return export_as::pick(state, format, false);
                 }
+                ChooserKind::MarkdownPdf => {
+                    let source = if index == 0 {
+                        MarkdownPdfSource::Preview
+                    } else {
+                        MarkdownPdfSource::Text
+                    };
+                    let name = active_name_pdf(state);
+                    state.status = "Scegli dove generare il PDF...".to_string();
+                    return Task::perform(save_as_dialog(name), move |path| {
+                        Msg::MarkdownPdfPicked(path, source)
+                    });
+                }
                 ChooserKind::ExportPlain => {
                     let format = EXPORT_FORMATS
                         .iter()

@@ -4748,6 +4748,31 @@ fn export_writes_each_format() {
     let _ = fs::remove_dir_all(&env.root);
 }
 
+/// «Genera PDF» su Markdown chiede se usare l'anteprima formattata o il
+/// testo del file, poi genera il PDF scelto.
+#[test]
+fn markdown_pdf_export_asks_preview_or_text_source() {
+    isolate_network();
+    let env = Env::new("markdown-pdf-scelta");
+    let (mut state, mut rt) = fresh(&env, 996, Doc::Md);
+    set_text(&mut state, "# Titolo\n\nTesto **forte**.\n");
+    for (index, name) in [(0, "anteprima.pdf"), (1, "testo.pdf")] {
+        let task = run_action(&mut state, Action::GeneratePdf);
+        drive(&mut state, task, &mut rt);
+        let chooser = state.chooser.as_ref().expect("scelta sorgente PDF");
+        assert_eq!(chooser.kind, ChooserKind::MarkdownPdf);
+        assert_eq!(chooser.items.len(), 2);
+        let target = env.file(name);
+        SAVE_REPLY.with(|reply| *reply.borrow_mut() = Some(target.clone()));
+        let task = update(&mut state, Msg::ChooserPick(index));
+        drive(&mut state, task, &mut rt);
+        let bytes = fs::read(&target).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert!(oxi_pdf::looks_like_pdf(&bytes), "{name}: PDF non valido");
+    }
+    SAVE_REPLY.with(|reply| *reply.borrow_mut() = None);
+    let _ = fs::remove_dir_all(&env.root);
+}
+
 /// Un sorgente senza struttura avvisa prima di perdere la formattazione.
 #[test]
 fn export_of_plain_text_asks_before_converting() {

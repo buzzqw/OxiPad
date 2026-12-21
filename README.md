@@ -7,7 +7,7 @@
 A native desktop text editor written in Rust. LaTeX, LyX, Markdown, Typst and
 code; one binary, no Electron, Qt or Python runtime.
 
-[Manual](docs/manuali/MANUAL_EN.md) · [Plugin guide](docs/plugin-format.md) · [Releases](https://github.com/buzzqw/OxiPad/releases)
+[Manual](docs/manuali/MANUAL_EN.md) · [Plugin guide](docs/plugin-format.md) · [Releases](https://github.com/buzzqw/OxiPad/releases) · [Support OxiPad](#support-oxipad)
 
 </div>
 
@@ -93,7 +93,8 @@ plain text) are built in as a plugin.
 Every panel docks to any side, stacks into tabbed groups, drags between areas,
 or detaches into its own OS window. There is a file browser, outline, Git
 panel, hex viewer, AI assistant, FTP/SFTP browser, spreadsheet grid (with
-`Ctrl+F` cell search, filtering, formulas and charts), REST client, database
+`Ctrl+F` cell search, filtering, formulas, a drag fill handle that copies
+formulas with relative references, and charts), REST client, database
 browser, clipboard history, word frequency, LaTeX references, character
 inspector, build log and terminal.
 
@@ -115,7 +116,8 @@ templates for matrices, cases, fractions, roots, integrals, summations, limits
 and vectors.
 
 The AI Assistant includes a local manual assistant (`/help <topic>`), message
-queueing while streaming, local tools (`/goto`, `/find`, `/build`,
+queueing while streaming, active spreadsheet context with CSV/Markdown-table
+answers that can be applied directly to the sheet, local tools (`/goto`, `/find`, `/build`,
 `/replace <old> => <new>` with diff preview), Git command preview/permissions
 with an audit log, and external Agent Client Protocol agents via `/acp` and
 `ai/acp_command`.
@@ -204,11 +206,22 @@ executes every menu entry. The version in [`VERSION`](VERSION) grows by one patc
 per code commit via the pre-commit hook (documentation-only commits do not bump
 it). Contributors start from [`AGENTS.md`](AGENTS.md).
 
-## Support
+## Support OxiPad
 
-If OxiPad is useful to you:
-[PayPal](https://www.paypal.com/cgi-bin/webscr?cmd=_donations&business=azanzani@gmail.com&item_name=Support+OxiPad+Project) ·
-[Ko-fi](https://ko-fi.com/buzzqw)
+OxiPad is a free, open-source project built and maintained in my spare time.
+**Donations are what keep the project going**: they fund development time,
+testing hardware, releases and the long-term maintenance of features such as
+the LaTeX tooling, the spreadsheet and the AI assistant.
+
+If OxiPad is useful to you, please consider supporting it:
+
+- **PayPal** — [Donate to OxiPad](https://www.paypal.com/cgi-bin/webscr?cmd=_donations&business=azanzani@gmail.com&item_name=Support+OxiPad+Project)
+- **Ko-fi** — [ko-fi.com/buzzqw](https://ko-fi.com/buzzqw)
+
+Every contribution, however small, makes a real difference and helps keep
+OxiPad alive and actively developed. If you cannot donate, **a GitHub star is
+also very much appreciated**: stars help other users discover OxiPad and are a
+genuine sign of support. Thank you! ⭐
 
 ## License
 

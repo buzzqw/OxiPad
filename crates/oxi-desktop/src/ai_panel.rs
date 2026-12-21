@@ -534,7 +534,19 @@ pub fn extract_code_block(text: &str) -> String {
     }
 }
 
+fn active_sheet(state: &State) -> Option<&sheet_tab::SheetTab> {
+    let tab = state.active()?;
+    state.sheet_tabs.get(&tab)
+}
+
 fn code_of(state: &State, limit: usize, selection_first: bool) -> Option<(String, String)> {
+    if let Some(sheet) = active_sheet(state) {
+        let (code, _) = sheet.ai_csv(selection_first, limit);
+        if code.trim().is_empty() {
+            return None;
+        }
+        return Some(("csv".to_string(), code));
+    }
     let editor = state.active_editor()?;
     let selected = editor.selected_text();
     let code = if selection_first && !selected.trim().is_empty() {
@@ -549,6 +561,40 @@ fn code_of(state: &State, limit: usize, selection_first: bool) -> Option<(String
         .and_then(|path| path.extension().map(|e| e.to_string_lossy().into_owned()))
         .unwrap_or_default();
     Some((language, code.chars().take(limit).collect()))
+}
+
+/// Contenuto della tabella restituita dall'AI (primo blocco recintato,
+/// preferendo CSV/TSV; altrimenti tutto il testo).
+fn answer_table(answer: &str) -> String {
+    let mut blocks = Vec::new();
+    let mut rest = answer;
+    while let Some(start) = rest.find("```") {
+        let after = &rest[start + 3..];
+        let Some(newline) = after.find('\n') else {
+            break;
+        };
+        let info = after[..newline].trim().to_ascii_lowercase();
+        let body = &after[newline + 1..];
+        let Some(end) = body.find("```") else {
+            break;
+        };
+        blocks.push((info, body[..end].trim_end_matches('\n').to_string()));
+        rest = &body[end + 3..];
+    }
+    if blocks.is_empty() {
+        return answer.trim().to_string();
+    }
+    if let Some((_, body)) = blocks
+        .iter()
+        .find(|(info, _)| info == "csv" || info == "tsv")
+    {
+        return body.clone();
+    }
+    blocks
+        .into_iter()
+        .next()
+        .map(|(_, body)| body)
+        .unwrap_or_default()
 }
 
 /// Comandi slash di upstream: il prompt trasformato, o `None` se non è uno.
@@ -674,10 +720,26 @@ pub fn prefill(state: &mut State, text: &str) -> Task<Msg> {
 /// Voci del menu contestuale e pulsanti: contesto nella casella o invio.
 /// Contesto «Chiedi sul file»: nome, linguaggio e contenuto del file attivo.
 fn file_context(state: &State) -> Option<String> {
-    let (language, code) = code_of(state, 10_000, false)?;
     let name = crate::active_path(state)
         .and_then(|path| path.file_name().map(|n| n.to_string_lossy().into_owned()))
         .unwrap_or_else(|| "file".to_string());
+    if let Some(sheet) = active_sheet(state) {
+        let (code, truncated) = sheet.ai_csv(false, 10_000);
+        if code.trim().is_empty() {
+            return None;
+        }
+        let sheet_name = sheet.sheets.get(sheet.sheet).cloned().unwrap_or_default();
+        let truncated_note = if truncated {
+            " The table above is truncated: do not rewrite the whole sheet.\n"
+        } else {
+            ""
+        };
+        return Some(format!(
+            "File: {name} (spreadsheet)\nSheet: {sheet_name}\nActive cell: {}\n\n```csv\n{code}\n```\n\nTo modify this sheet, reply with a single ```csv block containing the full updated table (first row: headers).{truncated_note}\n\n",
+            sheet.ai_address(),
+        ));
+    }
+    let (language, code) = code_of(state, 10_000, false)?;
     Some(format!("File: {name}\n\n```{language}\n{code}\n```\n\n"))
 }
 
@@ -690,9 +752,10 @@ pub fn ask_about_file(state: &mut State) -> Task<Msg> {
 }
 
 pub fn ask_about_selection(state: &mut State) -> Task<Msg> {
-    let has_selection = state
-        .active_editor()
-        .is_some_and(|editor| !editor.selected_text().trim().is_empty());
+    let has_selection = active_sheet(state).is_some_and(sheet_tab::SheetTab::has_multi_selection)
+        || state
+            .active_editor()
+            .is_some_and(|editor| !editor.selected_text().trim().is_empty());
     if !has_selection {
         return ask_about_file(state);
     }
@@ -1486,7 +1549,44 @@ pub fn update(state: &mut State, edit: Edit) -> Task<Msg> {
             }
         }
         Edit::ToFile => {
-            if let Some(answer) = last_response(&state.ai).map(str::to_string)
+            let answer = last_response(&state.ai).map(str::to_string);
+            if let Some(tab) = state.active()
+                && state.sheet_tabs.contains_key(&tab)
+            {
+                let Some(answer) = answer else {
+                    return Task::none();
+                };
+                let table = answer_table(&answer);
+                let result = state
+                    .sheet_tabs
+                    .get_mut(&tab)
+                    .map(|sheet| sheet.apply_ai_csv(&table));
+                match result {
+                    Some(Ok(cells)) => {
+                        let message =
+                            format!("AI: foglio aggiornato ({} celle, Ctrl+Z annulla)", cells);
+                        state.model.apply(Command::SetModified {
+                            tab,
+                            modified: true,
+                        });
+                        if let Some(sheet) = state.sheet_tabs.get_mut(&tab) {
+                            sheet.status.clone_from(&message);
+                        }
+                        state.status.clone_from(&message);
+                        audit(state, format!("sheet apply {cells} cells"));
+                    }
+                    Some(Err(error)) => {
+                        let message = format!("AI: {}", crate::i18n::tr(error.as_str()));
+                        if let Some(sheet) = state.sheet_tabs.get_mut(&tab) {
+                            sheet.status.clone_from(&message);
+                        }
+                        state.status = message;
+                    }
+                    None => {}
+                }
+                return Task::none();
+            }
+            if let Some(answer) = answer
                 && let Some(editor) = state.active_editor_mut()
             {
                 let answer = answer_like(&answer, editor.text());
@@ -2842,6 +2942,42 @@ mod tests {
             "ollama",
             "provider ricordato"
         );
+    }
+
+    #[test]
+    fn ai_sees_active_sheet_and_applies_csv_answer_to_it() {
+        use crate::menu_audit::{Doc, Env, fresh};
+        let env = Env::new("ai-sheet");
+        let (mut state, _) = fresh(&env, 1, Doc::Md);
+        let path = env.file("dati.csv");
+        fs::write(&path, "nome,valore\nA,1\nB,2\n").unwrap();
+        sheet_tab::open_path(&mut state, path);
+        let tab = state.active().unwrap();
+        assert!(state.sheet_tabs.contains_key(&tab));
+        let context = file_context(&state).expect("contesto del foglio");
+        assert!(context.contains("(spreadsheet)"), "{context}");
+        assert!(context.contains("nome,valore"), "{context}");
+        assert!(context.contains("```csv"), "{context}");
+        assert!(context.contains("A,1"), "{context}");
+        state
+            .ai
+            .history
+            .push(Message::new(Role::User, "aggiorna".into()));
+        state.ai.history.push(Message::new(
+            Role::Assistant,
+            "Ecco il foglio aggiornato:\n```csv\nnome,valore\nA,10\nB,20\n```\n".into(),
+        ));
+        let _ = update(&mut state, Edit::ToFile);
+        let sheet = &state.sheet_tabs[&tab];
+        assert_eq!(sheet.rows[0], vec!["A", "10"]);
+        assert_eq!(sheet.rows[1], vec!["B", "20"]);
+        assert!(
+            state.status.contains("foglio aggiornato"),
+            "{}",
+            state.status
+        );
+        let _ = crate::sheet_tab::update(&mut state, tab, sheet_tab::Edit::Undo);
+        assert_eq!(state.sheet_tabs[&tab].rows[0], vec!["A", "1"]);
     }
 }
 

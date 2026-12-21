@@ -710,6 +710,10 @@ pub(super) fn run(state: &mut State, command: BarCmd) -> Task<Msg> {
             );
         }
         BarCmd::ExportHtml | BarCmd::ExportPdf => {
+            if command == BarCmd::ExportPdf && is_markdown_document(state) {
+                ask_markdown_pdf_source(state);
+                return Task::none();
+            }
             let format = if command == BarCmd::ExportPdf {
                 ExportFormat::Pdf
             } else {

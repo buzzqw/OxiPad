@@ -76,6 +76,14 @@ pub struct ExportAsk {
     pub all_sheets: bool,
 }
 
+/// Trascinamento della maniglia di riempimento: intervallo sorgente e
+/// cella sotto il puntatore.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FillDrag {
+    pub source: ((usize, usize), (usize, usize)),
+    pub target: (usize, usize),
+}
+
 #[derive(Debug, Clone)]
 pub struct SheetTab {
     pub path: PathBuf,
@@ -104,6 +112,7 @@ pub struct SheetTab {
     /// Cella corrente e capo della selezione: (riga visibile, colonna).
     pub cursor: (usize, usize),
     pub anchor: (usize, usize),
+    pub fill_drag: Option<FillDrag>,
     pub bar: String,
     pub bar_active: bool,
     undo: Vec<(Vec<String>, Vec<Vec<String>>)>,
@@ -131,6 +140,9 @@ pub enum Edit {
     Click(usize, usize),
     Open(usize, usize),
     CellMenu(usize, usize),
+    FillStart(usize, usize),
+    FillHover(usize, usize),
+    FillEnd,
     RowClick(usize),
     HeaderClick(usize),
     HeaderMenu(usize),
@@ -214,6 +226,7 @@ impl SheetTab {
             search_text: String::new(),
             cursor: (0, 0),
             anchor: (0, 0),
+            fill_drag: None,
             bar: String::new(),
             bar_active: false,
             undo: Vec::new(),
@@ -305,6 +318,7 @@ impl SheetTab {
         self.sort.clear();
         self.cursor = (0, 0);
         self.anchor = (0, 0);
+        self.fill_drag = None;
         self.widths = (0..width)
             .map(|c| {
                 self.rows
@@ -605,6 +619,238 @@ impl SheetTab {
             .map(|&r| (0..self.header.len()).map(|c| self.display(r, c)).collect())
             .collect()
     }
+
+    /// Indirizzo A1 della cella attiva.
+    pub fn ai_address(&self) -> String {
+        let row = self
+            .visible
+            .get(self.cursor.0)
+            .copied()
+            .unwrap_or(self.cursor.0);
+        format!(
+            "{}{}",
+            formula::column_name(self.cursor.1),
+            row.saturating_add(1)
+        )
+    }
+
+    /// Vero se la selezione contiene più di una cella.
+    pub fn has_multi_selection(&self) -> bool {
+        let ((r0, r1), (c0, c1)) = self.selection();
+        r0 != r1 || c0 != c1
+    }
+
+    /// Tabella CSV grezza (formule incluse) per il contesto AI.
+    /// Restituisce `(testo, troncato)`.
+    pub fn ai_csv(&self, selection_first: bool, limit: usize) -> (String, bool) {
+        let ((r0, r1), (c0, c1)) = self.selection();
+        let use_selection = selection_first && (r0 != r1 || c0 != c1);
+        let cols: Vec<usize> = if use_selection {
+            (c0..=c1).collect()
+        } else {
+            (0..self.header.len()).collect()
+        };
+        let data_rows: Vec<usize> = if use_selection {
+            (r0..=r1)
+                .filter_map(|v| self.visible.get(v).copied())
+                .collect()
+        } else {
+            (0..self.rows.len()).collect()
+        };
+        let mut rows = Vec::with_capacity(data_rows.len() + 1);
+        rows.push(
+            cols.iter()
+                .map(|&c| self.header.get(c).cloned().unwrap_or_default())
+                .collect(),
+        );
+        for row in data_rows {
+            rows.push(
+                cols.iter()
+                    .map(|&c| {
+                        self.rows
+                            .get(row)
+                            .and_then(|r| r.get(c))
+                            .cloned()
+                            .unwrap_or_default()
+                    })
+                    .collect(),
+            );
+        }
+        let text = oxi_spreadsheet::Table {
+            delimiter: ',',
+            rows,
+        }
+        .to_csv();
+        if text.chars().count() <= limit {
+            return (text, false);
+        }
+        let mut cut = String::new();
+        let mut used = 0usize;
+        for line in text.split_inclusive('\n') {
+            let length = line.chars().count();
+            if used + length > limit {
+                break;
+            }
+            cut.push_str(line);
+            used += length;
+        }
+        if cut.is_empty() {
+            cut = text.chars().take(limit).collect();
+        }
+        (cut, true)
+    }
+
+    /// Sostituisce il contenuto con una tabella CSV/TSV/Markdown proposta
+    /// dall'AI (annullabile con Ctrl+Z).
+    pub fn apply_ai_csv(&mut self, text: &str) -> Result<usize, String> {
+        if self.read_only {
+            return Err("Foglio in sola lettura".into());
+        }
+        let rows = parse_ai_table(text)?;
+        if rows.is_empty() {
+            return Err("Nessuna tabella CSV valida nella risposta".into());
+        }
+        self.checkpoint();
+        self.set_table(rows);
+        self.modified = true;
+        self.changed();
+        Ok(self.header.len() * self.rows.len())
+    }
+
+    fn filled_rect(&self) -> Option<((usize, usize), (usize, usize))> {
+        let drag = self.fill_drag?;
+        let ((r0, r1), (c0, c1)) = drag.source;
+        Some((
+            (r0.min(drag.target.0), r1.max(drag.target.0)),
+            (c0.min(drag.target.1), c1.max(drag.target.1)),
+        ))
+    }
+
+    fn fill_preview_contains(&self, vrow: usize, col: usize) -> bool {
+        let Some(((r0, r1), (c0, c1))) = self.filled_rect() else {
+            return false;
+        };
+        (r0..=r1).contains(&vrow) && (c0..=c1).contains(&col) && !self.selected(vrow, col)
+    }
+
+    /// Copia la selezione sorgente nell'area trascinata, spostando i
+    /// riferimenti relativi delle formule e ripetendo il motivo.
+    fn fill_from_drag(&mut self, drag: FillDrag) -> usize {
+        if self.visible.is_empty() {
+            return 0;
+        }
+        let ((r0, r1), (c0, c1)) = drag.source;
+        let (tr, tc) = drag.target;
+        if (r0..=r1).contains(&tr) && (c0..=c1).contains(&tc) {
+            return 0;
+        }
+        let nr0 = r0.min(tr).min(self.visible.len().saturating_sub(1));
+        let nr1 = r1.max(tr).min(self.visible.len().saturating_sub(1));
+        let max_col = self.header.len().saturating_sub(1);
+        let nc0 = c0.min(tc).min(max_col);
+        let nc1 = c1.max(tc).min(max_col);
+        let src_h = r1 - r0 + 1;
+        let src_w = c1 - c0 + 1;
+        let mut changes = Vec::new();
+        for vrow in nr0..=nr1 {
+            for col in nc0..=nc1 {
+                if (r0..=r1).contains(&vrow) && (c0..=c1).contains(&col) {
+                    continue;
+                }
+                let source_row = if vrow < r0 {
+                    r1 - (r1 - vrow) % src_h
+                } else if vrow > r1 {
+                    r0 + (vrow - r0) % src_h
+                } else {
+                    vrow
+                };
+                let source_col = if col < c0 {
+                    c1 - (c1 - col) % src_w
+                } else if col > c1 {
+                    c0 + (col - c0) % src_w
+                } else {
+                    col
+                };
+                let source = self.raw(source_row, source_col);
+                let value = if source.starts_with('=') {
+                    let dest_data = self.visible.get(vrow).copied().unwrap_or(vrow);
+                    let src_data = self.visible.get(source_row).copied().unwrap_or(source_row);
+                    formula::shift_formula(
+                        &source,
+                        dest_data as i32 - src_data as i32,
+                        col as i32 - source_col as i32,
+                    )
+                } else {
+                    source
+                };
+                changes.push((vrow, col, value));
+            }
+        }
+        if changes.is_empty() {
+            return 0;
+        }
+        self.checkpoint();
+        let count = changes.len();
+        for (vrow, col, value) in changes {
+            self.set_cell(vrow, col, value);
+        }
+        self.changed();
+        count
+    }
+}
+
+fn markdown_separator(line: &str) -> bool {
+    let trimmed = line.trim();
+    trimmed.starts_with('|')
+        && trimmed
+            .chars()
+            .all(|ch| matches!(ch, '|' | '-' | ':' | ' ' | '\t'))
+}
+
+fn split_markdown_row(line: &str) -> Vec<String> {
+    let trimmed = line.trim();
+    let body = trimmed.strip_prefix('|').unwrap_or(trimmed);
+    let body = body.strip_suffix('|').unwrap_or(body);
+    let mut cells = Vec::new();
+    let mut current = String::new();
+    let mut chars = body.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\\' && chars.peek() == Some(&'|') {
+            current.push('|');
+            chars.next();
+        } else if ch == '|' {
+            cells.push(current.trim().to_string());
+            current.clear();
+        } else {
+            current.push(ch);
+        }
+    }
+    cells.push(current.trim().to_string());
+    cells
+}
+
+/// Legge una tabella CSV/TSV o Markdown proposta dall'AI.
+fn parse_ai_table(text: &str) -> Result<Vec<Vec<String>>, String> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Err("Nessuna tabella CSV nella risposta".into());
+    }
+    let lines: Vec<&str> = trimmed.lines().collect();
+    let markdown = lines
+        .first()
+        .is_some_and(|line| line.trim_start().starts_with('|'))
+        && lines.get(1).is_some_and(|line| markdown_separator(line));
+    if markdown {
+        return Ok(lines
+            .iter()
+            .enumerate()
+            .filter(|(index, line)| !(*index == 1 && markdown_separator(line)))
+            .map(|(_, line)| split_markdown_row(line))
+            .collect());
+    }
+    oxi_spreadsheet::parse(trimmed)
+        .map(|table| table.rows)
+        .map_err(|error| format!("Tabella non valida: {error}"))
 }
 
 fn parse_with(text: &str, delimiter: char) -> oxi_spreadsheet::Table {
@@ -843,6 +1089,10 @@ pub fn key(
         return Some(open_search(state, tab));
     }
     let sheet = state.sheet_tabs.get_mut(&tab)?;
+    if sheet.fill_drag.is_some() && matches!(key, keyboard::Key::Named(Named::Escape)) {
+        sheet.fill_drag = None;
+        return Some(Task::none());
+    }
     if sheet.rename.is_some() || sheet.export.is_some() || sheet.chart.is_some() {
         if matches!(key, keyboard::Key::Named(Named::Escape)) {
             sheet.rename = None;
@@ -1081,6 +1331,43 @@ pub fn update(state: &mut State, tab: TabId, edit: Edit) -> Task<Msg> {
                     operation::focus(BAR_ID),
                     operation::move_cursor_to_end(BAR_ID),
                 ]);
+            }
+        }
+        Edit::FillStart(vrow, col) => {
+            if editable {
+                sheet.fill_drag = Some(FillDrag {
+                    source: sheet.selection(),
+                    target: (vrow, col),
+                });
+            }
+            return Task::none();
+        }
+        Edit::FillHover(vrow, col) => {
+            let Some(drag) = &mut sheet.fill_drag else {
+                return Task::none();
+            };
+            drag.target = (
+                vrow.min(sheet.visible.len().saturating_sub(1)),
+                col.min(sheet.header.len().saturating_sub(1)),
+            );
+            return Task::none();
+        }
+        Edit::FillEnd => {
+            let Some(drag) = sheet.fill_drag.take() else {
+                return Task::none();
+            };
+            let cells = sheet.fill_from_drag(drag);
+            if cells > 0 {
+                let ((r0, _), (c0, _)) = drag.source;
+                sheet.anchor = (r0, c0);
+                sheet.cursor = (
+                    drag.target.0.min(sheet.visible.len().saturating_sub(1)),
+                    drag.target.1.min(sheet.header.len().saturating_sub(1)),
+                );
+                sheet.sync_bar();
+                sheet.status = format!("Riempite {cells} celle");
+                state.status = sheet.status.clone();
+                state.set_editor_keyboard(true);
             }
         }
         Edit::CellMenu(vrow, col) => {
@@ -1807,10 +2094,13 @@ fn cell_style(
     current: bool,
     head: bool,
     search_match: bool,
+    fill_preview: bool,
 ) -> impl Fn(&Theme) -> container::Style {
     move |_| container::Style {
         background: Some(Background::Color(if selected {
             Color { a: 0.35, ..ACCENT }
+        } else if fill_preview {
+            Color { a: 0.22, ..ACCENT }
         } else if search_match {
             Color {
                 r: 0.95,
@@ -1942,7 +2232,7 @@ pub fn view<'a>(state: &'a State, tab: TabId, sheet: &'a SheetTab) -> Element<'a
         container(text(address).size(12).font(Font::MONOSPACE))
             .width(Length::Fixed(70.0))
             .padding(Padding::from([3.0, 6.0]))
-            .style(cell_style(c, false, false, true, false)),
+            .style(cell_style(c, false, false, true, false, false)),
         bar_input,
     ]
     .spacing(4)
@@ -2246,7 +2536,7 @@ fn grid<'a>(c: Chrome, tab: TabId, sheet: &'a SheetTab) -> Element<'a, Msg> {
             .height(Length::Fixed(HEAD_H))
             .padding(Padding::from([2.0, 6.0]))
             .clip(true)
-            .style(cell_style(c, false, false, true, false)),
+            .style(cell_style(c, false, false, true, false, false)),
         )
         .on_press(Msg::Sheet(tab, Edit::HeaderClick(col)))
         .on_right_press(Msg::Sheet(tab, Edit::HeaderMenu(col)))
@@ -2256,7 +2546,7 @@ fn grid<'a>(c: Chrome, tab: TabId, sheet: &'a SheetTab) -> Element<'a, Msg> {
         container(text(""))
             .width(Length::Fixed(NUM_W))
             .height(Length::Fixed(HEAD_H))
-            .style(cell_style(c, false, false, true, false)),
+            .style(cell_style(c, false, false, true, false, false)),
         Space::new().width(Length::Fixed(left_pad)),
     ];
     for col in col_first..col_last {
@@ -2267,6 +2557,9 @@ fn grid<'a>(c: Chrome, tab: TabId, sheet: &'a SheetTab) -> Element<'a, Msg> {
         Space::new().height(Length::Fixed(first as f32 * ROW_H)),
         head
     ];
+    let ((_, sel_r1), (_, sel_c1)) = sheet.selection();
+    let dragging = sheet.fill_drag.is_some();
+    let editable = !sheet.read_only;
     for vrow in first..first + count {
         let data_row = sheet.visible[vrow];
         let mut line = row![
@@ -2275,7 +2568,7 @@ fn grid<'a>(c: Chrome, tab: TabId, sheet: &'a SheetTab) -> Element<'a, Msg> {
                     .width(Length::Fixed(NUM_W))
                     .height(Length::Fixed(ROW_H))
                     .padding(Padding::from([3.0, 6.0]))
-                    .style(cell_style(c, false, false, true, false)),
+                    .style(cell_style(c, false, false, true, false, false)),
             )
             .on_press(Msg::Sheet(tab, Edit::RowClick(vrow))),
             Space::new().width(Length::Fixed(left_pad)),
@@ -2298,19 +2591,60 @@ fn grid<'a>(c: Chrome, tab: TabId, sheet: &'a SheetTab) -> Element<'a, Msg> {
             let selected = sheet.selected(vrow, col);
             let current = sheet.cursor == (vrow, col);
             let matched = matching.contains(&(vrow, col));
-            line = line.push(
-                mouse_area(
-                    container(label)
-                        .width(Length::Fixed(sheet.width(col)))
-                        .height(Length::Fixed(ROW_H))
-                        .padding(Padding::from([3.0, 6.0]))
-                        .clip(true)
-                        .style(cell_style(c, selected, current, false, matched)),
+            let fill_preview = sheet.fill_preview_contains(vrow, col);
+            let mut area = mouse_area(
+                container(label)
+                    .width(Length::Fixed(sheet.width(col)))
+                    .height(Length::Fixed(ROW_H))
+                    .padding(Padding::from([3.0, 6.0]))
+                    .clip(true)
+                    .style(cell_style(
+                        c,
+                        selected,
+                        current,
+                        false,
+                        matched,
+                        fill_preview,
+                    )),
+            )
+            .on_press(Msg::Sheet(tab, Edit::Click(vrow, col)))
+            .on_double_click(Msg::Sheet(tab, Edit::Open(vrow, col)))
+            .on_right_press(Msg::Sheet(tab, Edit::CellMenu(vrow, col)));
+            if dragging {
+                area = area
+                    .on_enter(Msg::Sheet(tab, Edit::FillHover(vrow, col)))
+                    .on_release(Msg::Sheet(tab, Edit::FillEnd));
+            }
+            let mut cell: Element<'a, Msg> = area.into();
+            if editable && vrow == sel_r1 && col == sel_c1 {
+                let handle = mouse_area(
+                    container(
+                        Space::new()
+                            .width(Length::Fixed(7.0))
+                            .height(Length::Fixed(7.0)),
+                    )
+                    .style(|_| container::Style {
+                        background: Some(Background::Color(ACCENT)),
+                        border: Border {
+                            color: Color::WHITE,
+                            width: 1.0,
+                            radius: 1.0.into(),
+                        },
+                        ..Default::default()
+                    }),
                 )
-                .on_press(Msg::Sheet(tab, Edit::Click(vrow, col)))
-                .on_double_click(Msg::Sheet(tab, Edit::Open(vrow, col)))
-                .on_right_press(Msg::Sheet(tab, Edit::CellMenu(vrow, col))),
-            );
+                .interaction(iced::mouse::Interaction::Crosshair)
+                .on_press(Msg::Sheet(tab, Edit::FillStart(vrow, col)))
+                .on_release(Msg::Sheet(tab, Edit::FillEnd));
+                let overlay = container(handle)
+                    .width(Length::Fixed(sheet.width(col)))
+                    .height(Length::Fixed(ROW_H))
+                    .align_x(iced::alignment::Horizontal::Right)
+                    .align_y(iced::alignment::Vertical::Bottom)
+                    .padding(Padding::default().right(2.0).bottom(2.0));
+                cell = iced::widget::stack![cell, overlay].into();
+            }
+            line = line.push(cell);
         }
         line = line.push(Space::new().width(Length::Fixed(right_pad.max(0.0))));
         lines = lines.push(line);
@@ -2614,5 +2948,63 @@ mod tests {
         let _ = update(&mut state, tab, Edit::SearchClose);
         assert!(!state.sheet_tabs[&tab].search_open);
         assert!(state.sheet_tabs[&tab].search_text.is_empty());
+    }
+
+    #[test]
+    fn dragging_the_fill_handle_copies_formulas_with_relative_references() {
+        use crate::menu_audit::{Doc, Env, fresh};
+        let env = Env::new("sheet-fill");
+        let (mut state, _) = fresh(&env, 1, Doc::Md);
+        let path = env.file("calcoli.csv");
+        fs::write(&path, "a,b,totale\n1,2,=A1+B1\n3,4,\n5,6,\n").unwrap();
+        open_path(&mut state, path);
+        let tab = state.active().unwrap();
+        let _ = update(&mut state, tab, Edit::Click(0, 2));
+        let _ = update(&mut state, tab, Edit::FillStart(0, 2));
+        assert!(state.sheet_tabs[&tab].fill_drag.is_some());
+        let _ = update(&mut state, tab, Edit::FillHover(2, 2));
+        assert!(state.sheet_tabs[&tab].fill_preview_contains(1, 2));
+        assert!(state.sheet_tabs[&tab].fill_preview_contains(2, 2));
+        let _ = update(&mut state, tab, Edit::FillEnd);
+        let sheet = &state.sheet_tabs[&tab];
+        assert_eq!(sheet.rows[0][2], "=A1+B1");
+        assert_eq!(sheet.rows[1][2], "=A2+B2");
+        assert_eq!(sheet.rows[2][2], "=A3+B3");
+        assert_eq!(sheet.display(1, 2), "7");
+        assert_eq!(sheet.display(2, 2), "11");
+        assert_eq!(sheet.status, "Riempite 2 celle");
+        assert!(sheet.fill_drag.is_none());
+        let _ = update(&mut state, tab, Edit::Undo);
+        assert_eq!(state.sheet_tabs[&tab].rows[1][2], "");
+        assert_eq!(state.sheet_tabs[&tab].rows[2][2], "");
+    }
+
+    #[test]
+    fn ai_context_contains_sheet_and_applies_csv_or_markdown_tables() {
+        let mut sheet = SheetTab::from_csv(
+            PathBuf::from("/x/dati.csv"),
+            "nome,valore\nA,=1+2\nB,4\n".into(),
+        )
+        .unwrap();
+        let (csv, truncated) = sheet.ai_csv(false, 10_000);
+        assert!(!truncated);
+        assert!(csv.contains("nome,valore"));
+        assert!(csv.contains("A,=1+2"), "{csv}");
+        assert_eq!(sheet.ai_address(), "A1");
+        assert!(!sheet.ai_csv(false, 5).0.is_empty());
+        assert!(sheet.ai_csv(false, 5).1);
+        assert!(!sheet.has_multi_selection());
+
+        let cells = sheet
+            .apply_ai_csv("| nome | valore |\n|---|---|\n| A | 10 |\n| B | 20 |\n")
+            .unwrap();
+        assert_eq!(cells, 4);
+        assert_eq!(sheet.header, vec!["nome", "valore"]);
+        assert_eq!(sheet.rows[1], vec!["B", "20"]);
+        assert!(sheet.modified);
+        let _ = sheet.apply_ai_csv("nome;valore\nX;1\n").unwrap();
+        assert_eq!(sheet.header, vec!["nome", "valore"]);
+        assert_eq!(sheet.rows[0], vec!["X", "1"]);
+        assert!(sheet.apply_ai_csv("   ").is_err());
     }
 }

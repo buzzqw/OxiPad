@@ -139,6 +139,106 @@ pub enum Token {
     Punct(char),
 }
 
+/// Sposta i riferimenti di cella della formula di `row_delta` righe e
+/// `col_delta` colonne, come il trascinamento della maniglia del foglio:
+/// i riferimenti non ancorati cambiano, quelli con `$` restano fissi.
+/// I riferimenti che finiscono fuori dal foglio diventano `#REF!`.
+#[must_use]
+pub fn shift_formula(formula: &str, row_delta: i32, col_delta: i32) -> String {
+    if row_delta == 0 && col_delta == 0 {
+        return formula.to_string();
+    }
+    let chars: Vec<char> = formula.chars().collect();
+    let mut out = String::with_capacity(formula.len() + 8);
+    let mut i = 0;
+    while i < chars.len() {
+        let current = chars[i];
+        if current == '"' {
+            out.push('"');
+            i += 1;
+            while i < chars.len() {
+                let inner = chars[i];
+                out.push(inner);
+                i += 1;
+                if inner == '"' {
+                    if chars.get(i) == Some(&'"') {
+                        out.push('"');
+                        i += 1;
+                        continue;
+                    }
+                    break;
+                }
+            }
+            continue;
+        }
+        let previous_ok = i == 0
+            || !(chars[i - 1].is_ascii_alphanumeric() || matches!(chars[i - 1], '_' | '$' | '.'));
+        if previous_ok && (current == '$' || current.is_ascii_alphabetic()) {
+            let mut j = i;
+            let col_absolute = if chars[j] == '$' {
+                j += 1;
+                true
+            } else {
+                false
+            };
+            let letters_start = j;
+            while j < chars.len() && chars[j].is_ascii_alphabetic() {
+                j += 1;
+            }
+            let letters = j - letters_start;
+            let row_absolute = j < chars.len() && chars[j] == '$';
+            if row_absolute {
+                j += 1;
+            }
+            let digits_start = j;
+            while j < chars.len() && chars[j].is_ascii_digit() {
+                j += 1;
+            }
+            let digits = j - digits_start;
+            let boundary_ok = j >= chars.len()
+                || !(chars[j].is_ascii_alphanumeric() || matches!(chars[j], '_' | '.' | '$' | '('));
+            if (1..=3).contains(&letters) && digits > 0 && boundary_ok {
+                let column = chars[letters_start..letters_start + letters]
+                    .iter()
+                    .fold(0i64, |acc, ch| {
+                        acc * 26 + i64::from(ch.to_ascii_uppercase() as u8 - b'A' + 1)
+                    })
+                    - 1;
+                let row_text: String = chars[digits_start..digits_start + digits].iter().collect();
+                if let Ok(row) = row_text.parse::<i64>() {
+                    let new_col = if col_absolute {
+                        column
+                    } else {
+                        column + i64::from(col_delta)
+                    };
+                    let new_row = if row_absolute {
+                        row
+                    } else {
+                        row + i64::from(row_delta)
+                    };
+                    if new_col < 0 || new_row < 1 || new_col >= 16_384 || new_row > 1_048_576 {
+                        out.push_str("#REF!");
+                    } else {
+                        if col_absolute {
+                            out.push('$');
+                        }
+                        out.push_str(&column_name(new_col as usize));
+                        if row_absolute {
+                            out.push('$');
+                        }
+                        out.push_str(&new_row.to_string());
+                    }
+                    i = j;
+                    continue;
+                }
+            }
+        }
+        out.push(current);
+        i += 1;
+    }
+    out
+}
+
 /// Formula non valida (simbolo sconosciuto, stringa non chiusa).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BadFormula;
@@ -896,6 +996,20 @@ mod tests {
         assert_eq!(engine.evaluate("1+"), Value::Error("#ERRORE"));
         assert_eq!(engine.evaluate("(1"), Value::Error("#ERRORE"));
         assert_eq!(engine.evaluate("\"aperta"), Value::Error("#ERRORE"));
+    }
+
+    #[test]
+    fn shifting_formulas_respects_anchors_ranges_and_strings() {
+        assert_eq!(shift_formula("=A1+B1*2", 2, 0), "=A3+B3*2");
+        assert_eq!(shift_formula("=SUM(A1:B2)", 0, 1), "=SUM(B1:C2)");
+        assert_eq!(shift_formula("=$A$1+A$1+$A1", 3, 2), "=$A$1+C$1+$A4");
+        assert_eq!(
+            shift_formula("=IF(A1=\"A1\",B1,C1)", 1, 1),
+            "=IF(B2=\"A1\",C2,D2)"
+        );
+        assert_eq!(shift_formula("=LOG10(A1)", 1, 0), "=LOG10(A2)");
+        assert_eq!(shift_formula("=A1", 0, -1), "=#REF!");
+        assert_eq!(shift_formula("=A1", 0, 0), "=A1");
     }
 
     #[test]

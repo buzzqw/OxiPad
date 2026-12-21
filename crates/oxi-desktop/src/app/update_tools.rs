@@ -50,6 +50,7 @@ pub(crate) fn update_tools_handles(msg: &Msg) -> bool {
             | Msg::FmtToggleOnSave
             | Msg::FunctionListToggleKind(..)
             | Msg::GeneratePdfPicked(..)
+            | Msg::MarkdownPdfPicked(..)
             | Msg::LanguageChoose
             | Msg::LtClose
             | Msg::LtInput(..)
@@ -221,17 +222,34 @@ pub(crate) fn update_tools(state: &mut State, msg: Msg) -> Task<Msg> {
                 return Task::none();
             };
             let bytes = page_pdf_for(&state.settings, editor.text());
-            match crate::write_atomic(&path, &bytes) {
-                Ok(()) => {
-                    let opened = open_url(&path.to_string_lossy());
-                    state.status = if opened.starts_with("Impossibile") {
-                        format!("PDF generato in {} (avviso: {opened})", path.display())
-                    } else {
-                        format!("PDF generato in {}", path.display())
-                    };
-                }
-                Err(error) => state.status = format!("Generazione PDF non riuscita: {error}"),
+            finish_generated_pdf(state, &path, &bytes);
+        }
+        Msg::MarkdownPdfPicked(picked, source) => {
+            let Some(mut path) = picked else {
+                state.status = "Generazione PDF annullata".to_string();
+                return Task::none();
+            };
+            let is_pdf = path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"));
+            if !is_pdf {
+                path.set_extension("pdf");
             }
+            let Some(text) = state
+                .active_editor()
+                .map(|editor| editor.text().to_string())
+            else {
+                state.status = "Nessun documento attivo".to_string();
+                return Task::none();
+            };
+            let base = active_path(state).and_then(|path| path.parent().map(Path::to_path_buf));
+            let bytes = match source {
+                MarkdownPdfSource::Preview => {
+                    markdown_pdf_for(&state.settings, &text, base.as_deref())
+                }
+                MarkdownPdfSource::Text => page_pdf_for(&state.settings, &text),
+            };
+            finish_generated_pdf(state, &path, &bytes);
         }
         Msg::RunPlugin(plugin, command) => {
             if !plugin_manager::is_enabled(state, &plugin) {

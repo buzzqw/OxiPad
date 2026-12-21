@@ -145,6 +145,33 @@ pub(crate) fn show_toast(state: &mut State, text: String, action: Option<Msg>) {
     state.toast = Some((text, Instant::now(), action.map(Box::new)));
 }
 
+/// Vero se il documento attivo è Markdown (estensione o lingua).
+pub(crate) fn is_markdown_document(state: &State) -> bool {
+    active_path(state).is_some_and(|path| {
+        path.extension()
+            .and_then(OsStr::to_str)
+            .is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "md" | "markdown"))
+    }) || state
+        .active_editor()
+        .is_some_and(|editor| editor.highlight_mode() == HighlightMode::Markdown)
+}
+
+/// Chiede se il PDF Markdown va generato dall'anteprima formattata o
+/// dal testo del file.
+pub(crate) fn ask_markdown_pdf_source(state: &mut State) {
+    state.chooser = Some(Chooser {
+        title: "Genera PDF dal Markdown".to_string(),
+        items: vec![
+            "Dall'anteprima (formattato)".to_string(),
+            "Dal file di testo (sorgente non formattato)".to_string(),
+        ],
+        kind: ChooserKind::MarkdownPdf,
+        filter: String::new(),
+        data: vec!["preview".into(), "text".into()],
+    });
+    state.set_editor_keyboard(false);
+}
+
 /// Nome file proposto per l'esportazione nel formato scelto.
 pub(crate) fn export_name_for(state: &State, format: ExportFormat) -> String {
     let stem = active_path(state)
@@ -196,6 +223,21 @@ pub(crate) fn export_html(text: &str, markdown_document: bool, title: &str) -> S
          code{{font-family:monospace}}</style></head><body>\n{body}\n</body></html>\n",
         xml_escape(title)
     )
+}
+
+/// Scrive il PDF generato e apre l'esito nella barra di stato.
+pub(crate) fn finish_generated_pdf(state: &mut State, path: &Path, bytes: &[u8]) {
+    match crate::write_atomic(path, bytes) {
+        Ok(()) => {
+            let opened = open_url(&path.to_string_lossy());
+            state.status = if opened.starts_with("Impossibile") {
+                format!("PDF generato in {} (avviso: {opened})", path.display())
+            } else {
+                format!("PDF generato in {}", path.display())
+            };
+        }
+        Err(error) => state.status = format!("Generazione PDF non riuscita: {error}"),
+    }
 }
 
 /// Esegue l'esportazione nel formato scelto e scrive il file.
