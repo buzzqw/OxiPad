@@ -292,7 +292,7 @@ impl State {
 
     /// Registra lo stamp disco del file appena caricato: è la baseline
     /// per rilevare le modifiche esterne (follow file e conflitti).
-    fn note_external_baseline(&mut self, tab: TabId, path: &Path) {
+    pub(crate) fn note_external_baseline(&mut self, tab: TabId, path: &Path) {
         if let Ok(meta) = fs::metadata(path) {
             self.follow_mtimes.insert(
                 tab,
@@ -748,7 +748,7 @@ impl State {
             auto_close: self.settings.auto_close(),
             smart_typography: self.settings.smart_typography(),
             paragraph_focus: self.settings.paragraph_focus(),
-            follow_file: self.settings.follow_file() || self.settings.autoreload_on_change(),
+            follow_file: self.settings.follow_file(),
             smart_highlight: self.settings.smart_highlight(),
             incremental: self.incremental.is_some(),
             eol,
@@ -1360,6 +1360,7 @@ impl State {
                         tab,
                         modified: false,
                     });
+                    self.note_external_baseline(tab, path);
                     self.status = format!("Ricaricato {}", path.display());
                 }
                 Err(error) => self.status = format!("{}: {error}", path.display()),
@@ -1368,6 +1369,7 @@ impl State {
         }
         if let std::collections::hash_map::Entry::Occupied(mut entry) = self.pdf_tabs.entry(tab) {
             entry.insert(pdf_tab::PdfTab::open(path.to_path_buf()));
+            self.note_external_baseline(tab, path);
             self.status = format!("Ricaricato {}", path.display());
             return;
         }
@@ -1489,6 +1491,7 @@ impl State {
             tab,
             modified: false,
         });
+        self.note_external_baseline(tab, path);
         self.git_cache.remove(&tab);
         if self.active() == Some(tab) {
             self.ensure_git();
@@ -1510,10 +1513,14 @@ impl State {
     fn save_tab_impl(&mut self, tab: TabId, override_path: Option<&Path>) -> bool {
         if self.sheet_tabs.contains_key(&tab) {
             let _ = sheet_tab::update(self, tab, sheet_tab::Edit::Save);
-            return self
+            let saved = self
                 .sheet_tabs
                 .get(&tab)
                 .is_some_and(|sheet| !sheet.modified);
+            if saved && let Some(path) = self.sheet_tabs.get(&tab).map(|sheet| sheet.path.clone()) {
+                self.note_external_baseline(tab, &path);
+            }
+            return saved;
         }
         if self.pdf_tabs.contains_key(&tab) {
             self.status = "PDF: il visualizzatore è in sola lettura".to_string();
@@ -1673,6 +1680,7 @@ impl State {
             tab,
             modified: false,
         });
+        self.note_external_baseline(tab, &path);
         // Il diff Git legge il file su disco: dopo il salvataggio la cache
         // della revisione non è più valida.
         self.git_cache.remove(&tab);

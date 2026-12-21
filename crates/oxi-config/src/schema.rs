@@ -162,7 +162,7 @@ pub const KEYS: &[KeySpec] = &[
     b("file/trim_trailing", false),
     b("file/add_newline_eof", true),
     b("file/autosave_on_focus_loss", false),
-    b("file/autoreload_on_change", false),
+    b("file/autoreload_on_change", true),
     b("file/restore_session", true),
     b("file/restore_unsaved", true),
     b("file/defer_session_tabs", true),

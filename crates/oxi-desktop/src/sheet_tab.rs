@@ -1054,6 +1054,7 @@ pub fn update(state: &mut State, tab: TabId, edit: Edit) -> Task<Msg> {
         return Task::none();
     };
     let editable = !sheet.read_only;
+    let mut saved_baseline: Option<PathBuf> = None;
     match edit {
         Edit::Click(vrow, col) => {
             if insert_column_letters(sheet, vrow, col) {
@@ -1428,10 +1429,16 @@ pub fn update(state: &mut State, tab: TabId, edit: Edit) -> Task<Msg> {
                 sheet.modified = false;
                 sheet.status.clone_from(&message);
                 state.status = message;
+                if !sheet.path.as_os_str().is_empty() {
+                    saved_baseline = Some(sheet.path.clone());
+                }
                 state.model.apply(Command::SetModified {
                     tab,
                     modified: false,
                 });
+                if let Some(path) = saved_baseline {
+                    state.note_external_baseline(tab, &path);
+                }
                 return Task::none();
             }
             Err(error) => {

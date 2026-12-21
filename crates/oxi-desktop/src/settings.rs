@@ -672,7 +672,7 @@ impl AppSettings {
     pub fn autoreload_on_change(&self) -> bool {
         self.file
             .get_bool("file/autoreload_on_change")
-            .unwrap_or(false)
+            .unwrap_or(true)
     }
 
     pub fn toggle_autoreload_on_change(&mut self) -> bool {

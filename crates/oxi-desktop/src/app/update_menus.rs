@@ -50,6 +50,7 @@ pub(crate) fn update_menus_handles(msg: &Msg) -> bool {
             | Msg::ReplaceInput(..)
             | Msg::ReplaceOne
             | Msg::Tick
+            | Msg::ExternalFilesChanged
             | Msg::FileBrowserScanned(..)
             | Msg::ToastAction
             | Msg::ToastDismiss
@@ -165,6 +166,10 @@ pub(crate) fn update_menus(state: &mut State, msg: Msg) -> Task<Msg> {
             let (text, sample) = usage::sample(state.cpu_sample);
             state.usage = text;
             state.cpu_sample = sample;
+        }
+        Msg::ExternalFilesChanged => {
+            follow_file_tick(state);
+            return Task::none();
         }
         Msg::Tick => {
             // Al posto del watcher di Qt: l'albero visibile si rilegge,

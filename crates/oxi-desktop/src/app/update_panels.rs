@@ -1270,7 +1270,10 @@ pub(crate) fn update_panels(state: &mut State, msg: Msg) -> Task<Msg> {
         }
         Msg::Compare(edit) => return compare_view::update(state, edit),
         // Ciò che è stato copiato in altre applicazioni mentre si era via.
-        Msg::WindowFocused(_) => return iced::clipboard::read().map(Msg::ClipboardSeed),
+        Msg::WindowFocused(_) => {
+            follow_file_tick(state);
+            return iced::clipboard::read().map(Msg::ClipboardSeed);
+        }
         Msg::History(edit) => return local_history::update(state, edit),
         Msg::GitRefresh => {
             let dir = git_panel::search_dir(state);

@@ -70,6 +70,7 @@ mod debug_session;
 mod env_sync;
 mod export_as;
 mod file_browser;
+mod file_watch;
 mod find_dock;
 mod ftp_panel;
 mod function_presets;
@@ -920,6 +921,8 @@ enum Msg {
     FileDropped(PathBuf),
     /// Ogni 2 s: orologio e consumo di risorse.
     Tick,
+    /// Uno o più file aperti sono cambiati su disco (watcher leggero).
+    ExternalFilesChanged,
     /// Albero del file browser riletto in background dal tick.
     FileBrowserScanned(Box<FileBrowserScan>),
     /// Ricampiona RAM e CPU a fine avvio.
@@ -3636,9 +3639,17 @@ pub fn run() -> iced::Result {
             // sia `EscapeCaptured` portano l'evento e vedono lo stato).
             // Tasto destro e uscita finestra viaggiano invece qui,
             // incondizionati: gli handler sono no-op senza drag attivo.
+            let watch_paths: Vec<PathBuf> = state
+                .model
+                .snapshot()
+                .tabs
+                .iter()
+                .filter_map(|tab| tab.path.clone())
+                .collect();
             iced::Subscription::batch([
                 keyboard::listen().map(Msg::Key),
                 single_instance::subscription(),
+                file_watch::subscription(watch_paths),
                 iced::window::close_requests().map(Msg::RequestClose),
                 // Focus/resize e pointer portano l'id finestra: in
                 // `update` gli eventi delle staccate sono scartati (i
@@ -6366,10 +6377,12 @@ fn follow_file_tick(state: &mut State) {
         if !follow {
             if state.external_notices.get(&tab) != Some(&stamp) {
                 state.external_notices.insert(tab, stamp);
-                state.status = format!(
+                let message = format!(
                     "{} modificato esternamente: Documento › Ricarica dal disco per ricaricare",
                     path.display()
                 );
+                state.status.clone_from(&message);
+                show_toast(state, message, None);
             }
             continue;
         }
@@ -10844,5 +10857,27 @@ mod goal_completion_tests {
         assert!(state.panels.panel_open(5));
         assert!(state.panels.panel_open(13));
         assert!(state.panels.panel_open(oxi_session::PANEL_PREVIEW));
+    }
+
+    #[test]
+    fn external_change_reloads_clean_buffer_by_default_and_save_refreshes_baseline() {
+        use crate::menu_audit::{Doc, Env, fresh};
+        let env = Env::new("external-reload");
+        let (mut state, _) = fresh(&env, 1, Doc::Tex);
+        assert!(state.settings.autoreload_on_change());
+        let path = env.file("doc.tex");
+        fs::write(&path, "versione esterna\n").unwrap();
+        let _ = update(&mut state, Msg::ExternalFilesChanged);
+        assert_eq!(state.active_editor().unwrap().text(), "versione esterna\n");
+        // Un salvataggio di OxiPad aggiorna la baseline: il tick non deve
+        // segnalare il file come modificato esternamente.
+        state.save_active();
+        let _ = update(&mut state, Msg::Tick);
+        assert!(
+            !state
+                .external_notices
+                .contains_key(&state.active().unwrap()),
+            "salvataggio interno scambiato per modifica esterna"
+        );
     }
 }
