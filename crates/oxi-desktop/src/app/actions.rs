@@ -60,11 +60,9 @@ pub(crate) fn run_action(state: &mut State, action: Action) -> Task<Msg> {
     } else {
         Task::none()
     };
-    Task::batch([
-        task,
-        super::update_panels::reconcile_panel_layout(state),
-        background,
-    ])
+    let panel_task = super::update_panels::reconcile_panel_layout(state);
+    state.sync_latex_layout();
+    Task::batch([task, panel_task, background])
 }
 
 /// Corpo del riquadro «Pannello caratteri»: il carattere al cursore e i

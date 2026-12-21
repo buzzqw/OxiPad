@@ -208,19 +208,100 @@ pub(crate) fn apply_latex_layout(state: &mut State) {
     state.panels.sync_legacy();
 }
 
+/// Pannelli del layout TeXstudio.
+const LATEX_LAYOUT_PANELS: [u8; 4] = [1, 5, 13, oxi_session::PANEL_PREVIEW];
+
 impl State {
-    /// Applica una sola volta per sessione il layout LaTeX automatico
-    /// quando viene caricato un documento `.tex` e l'opzione è attiva.
-    pub(crate) fn maybe_apply_latex_layout(&mut self, is_latex: bool) {
-        if self.restoring_session
-            || !is_latex
-            || !self.settings.latex_layout_on_open()
-            || self.latex_layout_auto_applied
-        {
+    fn active_tab_is_latex(&self) -> bool {
+        active_path(self)
+            .and_then(|path| {
+                path.extension()
+                    .and_then(OsStr::to_str)
+                    .map(|ext| ext.to_ascii_lowercase())
+            })
+            .is_some_and(|ext| matches!(ext.as_str(), "tex" | "ltx" | "latex"))
+            || self
+                .active_editor()
+                .is_some_and(|editor| editor.highlight_mode() == HighlightMode::Latex)
+    }
+
+    /// Applica il layout TeXstudio alla scheda LaTeX attiva, ricordando
+    /// quali pannelli erano chiusi (aperti solo dall'automatismo).
+    pub(crate) fn apply_auto_latex_layout(&mut self) {
+        if self.restoring_session {
             return;
         }
+        let auto_panels: Vec<u8> = LATEX_LAYOUT_PANELS
+            .iter()
+            .copied()
+            .filter(|panel| !self.panels.panel_open(*panel))
+            .collect();
         apply_latex_layout(self);
-        self.latex_layout_auto_applied = true;
+        self.latex_layout_auto_panels = auto_panels;
+        self.latex_layout_tab = self.active();
+        self.save_workspace();
+    }
+
+    /// Chiude i pannelli aperti automaticamente dal layout TeXstudio;
+    /// quelli già aperti dall'utente restano aperti.
+    pub(crate) fn clear_auto_latex_layout(&mut self) {
+        let auto_panels = std::mem::take(&mut self.latex_layout_auto_panels);
+        self.latex_layout_tab = None;
+        let mut closed = false;
+        for panel in auto_panels {
+            if self.panels.panel_open(panel) {
+                self.panels.set_panel(panel, false);
+                closed = true;
+            }
+        }
+        if closed {
+            self.panels.sync_legacy();
+            self.save_workspace();
+        }
+    }
+
+    /// Allinea il layout automatico TeXstudio alla scheda attiva:
+    /// applica entrando in una scheda LaTeX, ripristina i pannelli
+    /// automatici uscendo verso una scheda non LaTeX.
+    pub(crate) fn sync_latex_layout(&mut self) {
+        if self.restoring_session {
+            return;
+        }
+        // Un pannello automatico chiuso dall'utente non è più nostro:
+        // se lo riapre deve restare aperto.
+        self.latex_layout_auto_panels
+            .retain(|panel| self.panels.panel_open(*panel));
+        let active_tab = self.active();
+        let is_latex = self.active_tab_is_latex();
+        let changed =
+            self.latex_layout_last_tab != active_tab || self.latex_layout_last_is_latex != is_latex;
+        self.latex_layout_last_tab = active_tab;
+        self.latex_layout_last_is_latex = is_latex;
+        if !self.settings.latex_layout_on_open() {
+            if self.latex_layout_tab.is_some() {
+                self.clear_auto_latex_layout();
+            }
+            return;
+        }
+        if is_latex {
+            if self.latex_layout_tab.is_none() && changed {
+                self.apply_auto_latex_layout();
+            } else if self.latex_layout_tab.is_some() {
+                self.latex_layout_tab = active_tab;
+            }
+        } else if self.latex_layout_tab.is_some() {
+            self.clear_auto_latex_layout();
+        }
+    }
+
+    /// All'avvio/in caricamento sessione il layout salvato vince: il sync
+    /// parte dalla scheda già attiva, senza applicare nulla finché non
+    /// c'è un vero cambio di scheda.
+    pub(crate) fn reset_latex_layout_observation(&mut self) {
+        self.latex_layout_tab = None;
+        self.latex_layout_auto_panels.clear();
+        self.latex_layout_last_tab = self.active();
+        self.latex_layout_last_is_latex = self.active_tab_is_latex();
     }
 }
 
@@ -507,16 +588,11 @@ pub(crate) fn update_panels(state: &mut State, msg: Msg) -> Task<Msg> {
                 SettingKind::LatexLayoutOnOpen => {
                     let enabled = state.settings.toggle_latex_layout_on_open();
                     if enabled {
-                        state.latex_layout_auto_applied = false;
-                        if state
-                            .active_editor()
-                            .is_some_and(|editor| editor.highlight_mode() == HighlightMode::Latex)
-                        {
-                            apply_latex_layout(state);
-                            state.latex_layout_auto_applied = true;
+                        if state.active_tab_is_latex() {
+                            state.apply_auto_latex_layout();
                         }
                     } else {
-                        state.latex_layout_auto_applied = false;
+                        state.clear_auto_latex_layout();
                     }
                 }
                 SettingKind::PdfCanvasCycle => {

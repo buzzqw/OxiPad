@@ -2175,8 +2175,14 @@ struct State {
     prefs_filter: String,
     /// Override di «a capo automatico» per singolo documento.
     tab_word_wrap: HashMap<TabId, bool>,
-    /// Il layout LaTeX automatico è già stato applicato in questa sessione.
-    latex_layout_auto_applied: bool,
+    /// Scheda LaTeX su cui è attivo il layout automatico TeXstudio.
+    latex_layout_tab: Option<TabId>,
+    /// Pannelli aperti automaticamente dal layout TeXstudio e non ancora
+    /// disabilitati/gestiti dall'utente: si richiudono uscendo dal LaTeX.
+    latex_layout_auto_panels: Vec<u8>,
+    /// Ultima scheda vista dal sync del layout automatico LaTeX.
+    latex_layout_last_tab: Option<TabId>,
+    latex_layout_last_is_latex: bool,
     /// Ripristino di una sessione in corso: il layout salvato non va
     /// toccato dal layout automatico dei `.tex` caricati in background.
     restoring_session: bool,
@@ -4226,7 +4232,9 @@ fn update_wrapped(state: &mut State, msg: Msg) -> Task<Msg> {
         state.set_editor_keyboard(true);
     }
     state.sync_modals();
-    let task = Task::batch([task, update_panels::reconcile_panel_layout(state)]);
+    let panel_task = update_panels::reconcile_panel_layout(state);
+    state.sync_latex_layout();
+    let task = Task::batch([task, panel_task]);
     // «Aggiorna risultati automaticamente»: l'elenco segue il testo senza
     // spostare il cursore.
     if typed && state.find_open && state.find.auto_refresh {
@@ -11074,6 +11082,62 @@ mod goal_completion_tests {
         assert!(state.panels.panel_open(5));
         assert!(state.panels.panel_open(13));
         assert!(state.panels.panel_open(oxi_session::PANEL_PREVIEW));
+    }
+
+    #[test]
+    fn latex_layout_follows_active_tab_and_restores_only_auto_opened_panels() {
+        use crate::menu_audit::{Doc, Env, fresh};
+        let env = Env::new("latex-layout-tabs");
+        let (mut state, _) = fresh(&env, 1, Doc::Tex);
+        // Struttura aperta dall'utente prima del layout automatico.
+        let _ = crate::run_action(&mut state, Action::LeftPanel(1));
+        assert!(state.panels.panel_open(1));
+        assert!(!state.settings.latex_layout_on_open());
+        let _ = update(
+            &mut state,
+            Msg::SettingToggle(SettingKind::LatexLayoutOnOpen),
+        );
+        assert!(state.panels.panel_open(1));
+        assert!(state.panels.panel_open(5));
+        assert!(state.panels.panel_open(13));
+        assert!(state.panels.panel_open(oxi_session::PANEL_PREVIEW));
+        let snapshot = state.model.snapshot();
+        let tex_tab = snapshot
+            .tabs
+            .iter()
+            .find(|tab| tab.path.as_deref().is_some_and(|p| p.ends_with("doc.tex")))
+            .map(|tab| tab.id)
+            .unwrap();
+        let md_tab = snapshot
+            .tabs
+            .iter()
+            .find(|tab| tab.path.as_deref().is_some_and(|p| p.ends_with("note.md")))
+            .map(|tab| tab.id)
+            .unwrap();
+        // Passando a Markdown si chiudono solo i pannelli aperti
+        // automaticamente; Struttura (utente) resta aperta.
+        let _ = update(&mut state, Msg::Tab(md_tab));
+        assert!(state.panels.panel_open(1), "chiuso un pannello utente");
+        assert!(!state.panels.panel_open(5));
+        assert!(!state.panels.panel_open(13));
+        assert!(!state.panels.panel_open(oxi_session::PANEL_PREVIEW));
+        // Tornando al .tex il layout riapre i pannelli automatici.
+        let _ = update(&mut state, Msg::Tab(tex_tab));
+        assert!(state.panels.panel_open(5));
+        assert!(state.panels.panel_open(13));
+        assert!(state.panels.panel_open(oxi_session::PANEL_PREVIEW));
+        // Se l'utente chiude e riapre un pannello automatico, ora è suo:
+        // passando a Markdown non viene più chiuso.
+        let _ = update(&mut state, Msg::CloseDock(5));
+        assert!(!state.panels.panel_open(5));
+        let _ = crate::run_action(&mut state, Action::LeftPanel(5));
+        assert!(state.panels.panel_open(5));
+        let _ = update(&mut state, Msg::Tab(md_tab));
+        assert!(state.panels.panel_open(1));
+        assert!(state.panels.panel_open(5));
+        assert!(!state.panels.panel_open(13));
+        assert!(!state.panels.panel_open(oxi_session::PANEL_PREVIEW));
+        let _ = fs::remove_dir_all(&env.root);
     }
 
     #[test]

@@ -228,7 +228,10 @@ impl State {
             settings_tab: 0,
             prefs_filter: String::new(),
             tab_word_wrap: HashMap::new(),
-            latex_layout_auto_applied: false,
+            latex_layout_tab: None,
+            latex_layout_auto_panels: Vec::new(),
+            latex_layout_last_tab: None,
+            latex_layout_last_is_latex: false,
             restoring_session: false,
             fl_preset: None,
             toolbar_dialog: None,
@@ -569,6 +572,7 @@ impl State {
             }
         }
         state.restoring_session = false;
+        state.reset_latex_layout_observation();
         // Il file esplicito arriva dopo il ripristino e diventa la scheda
         // attiva (`OpenPaths` attiva l'ultimo percorso).
         if from_cli_paths {
@@ -584,19 +588,18 @@ impl State {
         if workspace.as_ref().is_some_and(|w| !w.tabs.is_empty()) {
             state.defer_restored_tabs();
         }
+        let active_before_unsaved = state.active();
         state.restore_cursors(workspace.as_ref());
         state.restore_unsaved(workspace.as_ref());
         // I buffer senza nome ripristinati possono aver attivato un nuovo
         // tab: riporta il focus sulla scheda attiva della sessione.
-        if !from_cli_paths
-            && gotos.is_empty()
-            && let Some(workspace) = &workspace
-            && let Some(tab) = state
+        if let Some(tab) = active_before_unsaved
+            && state
                 .model
                 .snapshot()
                 .tabs
-                .get(workspace.active)
-                .map(|t| t.id)
+                .iter()
+                .any(|entry| entry.id == tab)
         {
             state.model.apply(Command::ActivateTab(tab));
         }

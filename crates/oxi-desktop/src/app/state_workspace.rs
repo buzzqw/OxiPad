@@ -370,5 +370,6 @@ impl State {
         self.refresh_file_browser();
         self.refresh_project_includes();
         self.restoring_session = false;
+        self.reset_latex_layout_observation();
     }
 }

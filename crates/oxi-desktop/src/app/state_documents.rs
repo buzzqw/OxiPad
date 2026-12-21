@@ -430,9 +430,6 @@ impl State {
                                     label.unwrap_or("UTF-8")
                                 );
                             }
-                            let is_latex = matches!(extension.as_str(), "tex" | "ltx" | "latex")
-                                && self.active() == Some(tab);
-                            self.maybe_apply_latex_layout(is_latex);
                         }
                         Err(error) => {
                             self.readonly.insert(tab);
@@ -497,6 +494,7 @@ impl State {
         // da qui: senza questo, gutter e blame restavano vuoti fino al primo
         // cambio di tab.
         self.ensure_git();
+        self.sync_latex_layout();
     }
 
     /// Default dei documenti nuovi (upstream `file/default_encoding`
