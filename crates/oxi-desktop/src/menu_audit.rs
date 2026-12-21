@@ -2233,18 +2233,7 @@ fn check(
             ensure!(state.crypto.is_some(), "dialogo cifratura non aperto");
             state.crypto = None;
         }
-        Action::CryptoAlgorithm(algorithm) => {
-            let expected = match *algorithm {
-                "chacha20" => "chacha20",
-                "cbc-hmac" => "cbc-hmac",
-                _ => "aes-gcm",
-            };
-            ensure!(
-                state.settings.encrypt_algorithm() == expected,
-                "algoritmo non salvato: {}",
-                state.settings.encrypt_algorithm()
-            );
-        }
+
         Action::ContextHelp => {
             ensure!(state.help.is_some(), "aiuto contestuale non aperto");
             state.help = None;

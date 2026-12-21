@@ -743,7 +743,6 @@ mod tests {
         let _ = update(&mut state, Edit::Select("oxipad.encrypt".into()));
         let _ = update(&mut state, Edit::EncryptAlgorithm("chacha20"));
         assert_eq!(state.settings.encrypt_algorithm(), "chacha20");
-        assert_eq!(state.menu_context().crypto_algorithm, "chacha20");
         assert_eq!(
             state
                 .plugin_panel_inputs
@@ -762,7 +761,6 @@ mod tests {
         );
         let _ = update(&mut state, Edit::EncryptAlgorithm("cbc-hmac"));
         assert_eq!(state.settings.encrypt_algorithm(), "cbc-hmac");
-        assert_eq!(state.menu_context().crypto_algorithm, "cbc-hmac");
     }
 
     #[test]

@@ -10300,12 +10300,9 @@ mod tests {
         let (mut state, _) = fresh(&env, 1, Doc::Tex);
         set_text(&mut state, "ciao mondo");
         select(&mut state, 0, 10);
-        let _ = update(
-            &mut state,
-            Msg::Activate(Action::CryptoAlgorithm("chacha20")),
-        );
-        assert_eq!(state.settings.encrypt_algorithm(), "chacha20");
         let _ = update(&mut state, Msg::Crypto(crypto_dialog::Edit::Open(false)));
+        let _ = update(&mut state, Msg::Crypto(crypto_dialog::Edit::Algorithm(1)));
+        assert_eq!(state.settings.encrypt_algorithm(), "chacha20");
         assert_eq!(state.crypto.as_ref().unwrap().algorithm, 1);
         state.crypto.as_mut().unwrap().password = "segreta".into();
         let _ = update(&mut state, Msg::Crypto(crypto_dialog::Edit::Submit));
@@ -10328,12 +10325,9 @@ mod tests {
         // Terzo algoritmo: AES-256-CBC-HMAC-SHA512.
         set_text(&mut state, "ciao mondo");
         select(&mut state, 0, 10);
-        let _ = update(
-            &mut state,
-            Msg::Activate(Action::CryptoAlgorithm("cbc-hmac")),
-        );
-        assert_eq!(state.settings.encrypt_algorithm(), "cbc-hmac");
         let _ = update(&mut state, Msg::Crypto(crypto_dialog::Edit::Open(false)));
+        let _ = update(&mut state, Msg::Crypto(crypto_dialog::Edit::Algorithm(2)));
+        assert_eq!(state.settings.encrypt_algorithm(), "cbc-hmac");
         assert_eq!(state.crypto.as_ref().unwrap().algorithm, 2);
         state.crypto.as_mut().unwrap().password = "segreta".into();
         let _ = update(&mut state, Msg::Crypto(crypto_dialog::Edit::Submit));

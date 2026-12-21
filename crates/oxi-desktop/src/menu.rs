@@ -95,8 +95,6 @@ pub enum Action {
     EncryptText,
     /// «Decifra testo selezionato…» (Ctrl+Shift+W).
     DecryptText,
-    /// Algoritmo predefinito di Cifra/Decifra (`aes-gcm` / `chacha20`).
-    CryptoAlgorithm(&'static str),
     WrapEnvironment,
     InsertLineBreak,
     Wrap(&'static str, &'static str),
@@ -1152,8 +1150,6 @@ pub struct Context {
     /// Il pannello laterale sta a destra invece che a sinistra.
     pub left_on_right: bool,
     pub preview_position: PreviewPosition,
-    /// Algoritmo predefinito del plugin Cifra/Decifra.
-    pub crypto_algorithm: &'static str,
 }
 
 struct Builder {
@@ -2851,31 +2847,6 @@ fn tools_menu(ctx: &Context) -> Vec<Entry> {
                     enabled: doc,
                     radio: false,
                 },
-                Entry::Sep,
-                Entry::Item {
-                    label: "AES-256-GCM".to_string(),
-                    action: Action::CryptoAlgorithm("aes-gcm"),
-                    shortcut: "".into(),
-                    check: Some(ctx.crypto_algorithm == "aes-gcm"),
-                    enabled: true,
-                    radio: true,
-                },
-                Entry::Item {
-                    label: "ChaCha20-Poly1305".to_string(),
-                    action: Action::CryptoAlgorithm("chacha20"),
-                    shortcut: "".into(),
-                    check: Some(ctx.crypto_algorithm == "chacha20"),
-                    enabled: true,
-                    radio: true,
-                },
-                Entry::Item {
-                    label: "AES-256-CBC-HMAC-SHA512".to_string(),
-                    action: Action::CryptoAlgorithm("cbc-hmac"),
-                    shortcut: "".into(),
-                    check: Some(ctx.crypto_algorithm == "cbc-hmac"),
-                    enabled: true,
-                    radio: true,
-                },
             ],
         )
         // Extra di OxiPad (dopo le voci dell'upstream, come vuole il
@@ -3844,33 +3815,6 @@ fn plugin_menu(ctx: &Context) -> Vec<Entry> {
         if upstream_items > 0 && items.len() > upstream_items {
             items.insert(upstream_items, Entry::Sep);
         }
-        if plugin.name == "Encrypt" {
-            items.push(Entry::Sep);
-            items.push(Entry::Item {
-                label: "AES-256-GCM".to_string(),
-                action: Action::CryptoAlgorithm("aes-gcm"),
-                shortcut: "".into(),
-                check: Some(ctx.crypto_algorithm == "aes-gcm"),
-                enabled: true,
-                radio: true,
-            });
-            items.push(Entry::Item {
-                label: "ChaCha20-Poly1305".to_string(),
-                action: Action::CryptoAlgorithm("chacha20"),
-                shortcut: "".into(),
-                check: Some(ctx.crypto_algorithm == "chacha20"),
-                enabled: true,
-                radio: true,
-            });
-            items.push(Entry::Item {
-                label: "AES-256-CBC-HMAC-SHA512".to_string(),
-                action: Action::CryptoAlgorithm("cbc-hmac"),
-                shortcut: "".into(),
-                check: Some(ctx.crypto_algorithm == "cbc-hmac"),
-                enabled: true,
-                radio: true,
-            });
-        }
         // Il pannello Git si apre da qui: in Visualizza upstream non c'è.
         if plugin.name == "Git" {
             items.push(action_item("Pannello Git", Action::LeftPanel(6)));
@@ -4248,7 +4192,6 @@ mod tests {
             disabled_plugins: Vec::new(),
             left_on_right: false,
             preview_position: PreviewPosition::Right,
-            crypto_algorithm: "aes-gcm",
         }
     }
 

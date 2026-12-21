@@ -596,12 +596,6 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
         }
         Action::EncryptText => return update(state, Msg::Crypto(crypto_dialog::Edit::Open(false))),
         Action::DecryptText => return update(state, Msg::Crypto(crypto_dialog::Edit::Open(true))),
-        Action::CryptoAlgorithm(algorithm) => {
-            state.set_encrypt_algorithm(algorithm);
-            let label =
-                crate::settings::encrypt_algorithm_label(state.settings.encrypt_algorithm());
-            state.status = format!("{}: {label}", i18n::tr("Algoritmo"));
-        }
         Action::FormatDocument => {
             let detected = state
                 .active_editor()
