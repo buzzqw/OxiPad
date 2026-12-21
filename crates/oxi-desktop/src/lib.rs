@@ -944,6 +944,7 @@ enum Msg {
     PromptClose,
     ColumnDialog(column_dialog::Edit),
     ChooserPick(usize),
+    ChooserFilter(String),
     ChooserClose,
     ReplaceInput(String),
     ReplaceOne,
@@ -1645,6 +1646,8 @@ struct Chooser {
     kind: ChooserKind,
     /// Dati associati alle voci (percorsi, azioni) quando servono.
     data: Vec<String>,
+    /// Filtro di ricerca digitato nel chooser (vuoto = tutte le voci).
+    filter: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1746,6 +1749,7 @@ enum SettingKind {
     RespectMagicProgram,
     LanguageToolEnabled,
     LatexMenuCompact,
+    LatexLayoutOnOpen,
     LanguageToolAutoStart,
     WordWrap,
     Minimap,
@@ -1985,6 +1989,8 @@ struct State {
     prefs_filter: String,
     /// Override di «a capo automatico» per singolo documento.
     tab_word_wrap: HashMap<TabId, bool>,
+    /// Il layout LaTeX automatico è già stato applicato in questa sessione.
+    latex_layout_auto_applied: bool,
     /// Preset Function List selezionato nelle Preferenze (per i pattern).
     fl_preset: Option<String>,
     toolbar_dialog: Option<customize_toolbar::Dialog>,
@@ -7132,6 +7138,7 @@ fn choose_citation(state: &mut State) {
         title: "Scegli citazione".to_string(),
         items,
         kind: ChooserKind::Citation,
+        filter: String::new(),
         data: Vec::new(),
     });
     state.set_editor_keyboard(false);
@@ -10777,5 +10784,65 @@ mod goal_completion_tests {
             })
             .collect();
         assert_eq!(kept.len(), 1);
+    }
+
+    #[test]
+    fn latex_layout_option_opens_texstudio_style_panels() {
+        use crate::menu_audit::{Doc, Env, fresh};
+        use oxi_session::DockArea;
+        let env = Env::new("latex-layout-toggle");
+        let (mut state, _) = fresh(&env, 1, Doc::Tex);
+        assert!(!state.settings.latex_layout_on_open());
+        let _ = update(
+            &mut state,
+            Msg::SettingToggle(SettingKind::LatexLayoutOnOpen),
+        );
+        assert!(state.settings.latex_layout_on_open());
+        assert!(state.panels.panel_open(1));
+        assert!(state.panels.panel_open(5));
+        assert!(state.panels.panel_open(13));
+        assert!(state.panels.panel_open(oxi_session::PANEL_PREVIEW));
+        assert_eq!(
+            state.panels.panel_location(1).map(|(a, _, _)| a),
+            Some(DockArea::Left)
+        );
+        assert_eq!(
+            state.panels.panel_location(5).map(|(a, _, _)| a),
+            Some(DockArea::Left)
+        );
+        assert_eq!(
+            state.panels.panel_location(13).map(|(a, _, _)| a),
+            Some(DockArea::Bottom)
+        );
+        assert_eq!(
+            state
+                .panels
+                .panel_location(oxi_session::PANEL_PREVIEW)
+                .map(|(a, _, _)| a),
+            Some(DockArea::Right)
+        );
+        let (area, group, tab) = state.panels.panel_location(1).unwrap();
+        assert_eq!(
+            state.panels.dock_layout.areas[area.index()].groups[group].active,
+            tab
+        );
+        assert!(state.panels.right_open && state.panels.bottom_open);
+    }
+
+    #[test]
+    fn opening_a_tex_file_applies_the_latex_layout_when_enabled() {
+        use crate::menu_audit::{Doc, Env, fresh};
+        let env = Env::new("latex-layout-open");
+        let (mut state, _) = fresh(&env, 1, Doc::Md);
+        assert!(!state.panels.panel_open(1));
+        assert!(state.settings.toggle_latex_layout_on_open());
+        let path = env.file("nuovo.tex");
+        std::fs::write(&path, "\\section{Nuovo}\nTesto.\n").unwrap();
+        let events = state.model.apply(Command::OpenPaths(vec![path]));
+        state.handle_events(events);
+        assert!(state.panels.panel_open(1));
+        assert!(state.panels.panel_open(5));
+        assert!(state.panels.panel_open(13));
+        assert!(state.panels.panel_open(oxi_session::PANEL_PREVIEW));
     }
 }

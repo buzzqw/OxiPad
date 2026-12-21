@@ -248,6 +248,7 @@ pub fn update(state: &mut State, edit: Edit) -> Task<Msg> {
                 title: "Il progetto ha modifiche non salvate. Salvare?".to_string(),
                 items: vec!["Salva".to_string(), "Non salvare".to_string()],
                 kind: ChooserKind::ProjectUnsaved,
+                filter: String::new(),
                 data: vec![tag.to_string()],
             });
             state.set_editor_keyboard(false);

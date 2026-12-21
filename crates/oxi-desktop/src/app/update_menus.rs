@@ -15,6 +15,7 @@ pub(crate) fn update_menus_handles(msg: &Msg) -> bool {
             | Msg::Activate(..)
             | Msg::BarLeave(..)
             | Msg::BibImportPicked(..)
+            | Msg::ChooserFilter(..)
             | Msg::ChooserClose
             | Msg::ChooserPick(..)
             | Msg::ColumnDialog(..)
@@ -1060,6 +1061,11 @@ pub(crate) fn update_menus(state: &mut State, msg: Msg) -> Task<Msg> {
             state.set_editor_keyboard(state.prompt.is_none());
             if state.prompt.is_some() {
                 return operation::focus(PROMPT_INPUT);
+            }
+        }
+        Msg::ChooserFilter(value) => {
+            if let Some(chooser) = &mut state.chooser {
+                chooser.filter = value;
             }
         }
         Msg::ChooserClose => {

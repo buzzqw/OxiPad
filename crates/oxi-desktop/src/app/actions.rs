@@ -878,6 +878,7 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
                 title: "BibTeX Wizard".to_string(),
                 items,
                 kind: ChooserKind::BibWizard,
+                filter: String::new(),
                 data: Vec::new(),
             });
             state.set_editor_keyboard(false);
@@ -926,6 +927,7 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
                 title: "Assistente LaTeX".to_string(),
                 items,
                 kind: ChooserKind::LatexWizard,
+                filter: String::new(),
                 data: Vec::new(),
             });
             state.set_editor_keyboard(false);
@@ -939,6 +941,7 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
                 title: "Palette simboli LaTeX".to_string(),
                 items,
                 kind: ChooserKind::Symbols,
+                filter: String::new(),
                 data: Vec::new(),
             });
             state.set_editor_keyboard(false);
@@ -964,6 +967,7 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
                 title: "Ricette di compilazione".to_string(),
                 items: names,
                 kind: ChooserKind::Recipe,
+                filter: String::new(),
                 data: Vec::new(),
             });
             state.set_editor_keyboard(false);
@@ -1006,6 +1010,7 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
                 title: "Strumenti LaTeX esterni".to_string(),
                 items,
                 kind: ChooserKind::ExternalTools,
+                filter: String::new(),
                 data: Vec::new(),
             });
             state.set_editor_keyboard(false);
@@ -2054,6 +2059,7 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
                     data: items.clone(),
                     items,
                     kind: ChooserKind::Recents,
+                    filter: String::new(),
                 });
                 state.set_editor_keyboard(false);
             }
@@ -2075,6 +2081,7 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
                         .map(|f| f.label().to_string())
                         .collect(),
                     kind: ChooserKind::ExportFormat,
+                    filter: String::new(),
                     data: EXPORT_FORMATS
                         .iter()
                         .map(|f| f.extension().to_string())
@@ -2148,6 +2155,7 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
                 title: format!("Attività di progetto — {}", dir.display()),
                 items: names,
                 kind: ChooserKind::ProjectTask,
+                filter: String::new(),
                 data: commands,
             });
             state.set_editor_keyboard(false);

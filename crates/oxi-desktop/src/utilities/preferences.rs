@@ -387,6 +387,11 @@ const SEARCH_INDEX: &[(&str, &str, usize)] = &[
     ),
     ("lingua language interfaccia", "Lingua", 8),
     ("scorciatoie shortcut profilo", "Profilo scorciatoie", 8),
+    (
+        "layout latex texstudio apertura file tex",
+        "Layout LaTeX all'apertura di file .tex",
+        1,
+    ),
     ("languagetool grammatica", "LanguageTool", 8),
     ("formatter", "Formatter", 8),
     ("ai provider modello chiave", "AI", 7),
@@ -656,6 +661,15 @@ pub(crate) fn view(state: &State) -> Element<'_, Msg> {
                             settings.window_title_full_path(),
                             SettingKind::WindowTitleFullPath,
                         ),
+                        settings_toggle_row(
+                            c,
+                            "All'apertura di un file .tex attiva il layout LaTeX (stile TeXstudio)",
+                            settings.latex_layout_on_open(),
+                            SettingKind::LatexLayoutOnOpen,
+                        ),
+                        text("Apre Structure e Include a sinistra, Build in basso e Preview PDF a destra.")
+                            .size(11)
+                            .color(c.text_dim),
                         settings_divider(c),
                         text("Accessibilità").size(12).color(c.text_dim),
                         settings_numeric_row(
@@ -1326,7 +1340,7 @@ pub(crate) fn view(state: &State) -> Element<'_, Msg> {
                 crate::keymaps::profile(&settings.shortcut_profile()).label.to_string(),
                 |label| Msg::Preferences(Edit::ShortcutProfile(label)),
             ),
-            text("Il profilo assegna le combinazioni di Notepad++, UltraEdit o VS Code ai comandi equivalenti; le scorciatoie personalizzate restano prioritarie.")
+            text("Il profilo assegna le combinazioni di Notepad++, UltraEdit, VS Code o TeXstudio ai comandi equivalenti; le scorciatoie personalizzate restano prioritarie.")
                 .size(11)
                 .color(c.text_dim),
             settings_toggle_row(

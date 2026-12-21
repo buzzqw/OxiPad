@@ -683,6 +683,7 @@ pub(crate) fn update_tools(state: &mut State, msg: Msg) -> Task<Msg> {
                 title: "Tema attivo".to_string(),
                 items: themes::theme_names(),
                 kind: ChooserKind::Theme,
+                filter: String::new(),
                 data: Vec::new(),
             });
             state.set_editor_keyboard(false);
@@ -703,6 +704,7 @@ pub(crate) fn update_tools(state: &mut State, msg: Msg) -> Task<Msg> {
                     "हिन्दी".to_string(),
                 ],
                 kind: ChooserKind::Language,
+                filter: String::new(),
                 data: Vec::new(),
             });
             state.set_editor_keyboard(false);

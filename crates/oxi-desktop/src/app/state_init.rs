@@ -228,6 +228,7 @@ impl State {
             settings_tab: 0,
             prefs_filter: String::new(),
             tab_word_wrap: HashMap::new(),
+            latex_layout_auto_applied: false,
             fl_preset: None,
             toolbar_dialog: None,
             focus_mode,

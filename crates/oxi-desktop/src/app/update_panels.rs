@@ -147,6 +147,79 @@ pub(crate) fn ensure_dock_layout(state: &mut State) {
     state.panels.migrate_legacy(&dock_order, preview_area);
 }
 
+/// Applica il layout LaTeX in stile TeXstudio: Structure (con Include)
+/// a sinistra, Build/Log in basso e Preview PDF a destra.
+pub(crate) fn apply_latex_layout(state: &mut State) {
+    ensure_dock_layout(state);
+    let left = oxi_session::DockArea::Left;
+    if state.panels.panel_location(1).map(|(area, _, _)| area) != Some(left) {
+        state.panels.move_panel(1, left, None, 0);
+    }
+    let structure_group = state.panels.panel_location(1).and_then(|(area, group, _)| {
+        (area == left).then(|| {
+            state.panels.dock_layout.areas[area.index()]
+                .groups
+                .get(group)
+                .map(|group| group.id)
+        })?
+    });
+    if let Some(group_id) = structure_group {
+        let same_group = state
+            .panels
+            .panel_location(5)
+            .is_some_and(|(area, group, _)| {
+                area == left
+                    && state.panels.dock_layout.areas[area.index()]
+                        .groups
+                        .get(group)
+                        .is_some_and(|entry| entry.id == group_id)
+            });
+        if !same_group {
+            state.panels.move_panel(5, left, Some(group_id), usize::MAX);
+        }
+    }
+    if state.panels.panel_location(13).map(|(area, _, _)| area)
+        != Some(oxi_session::DockArea::Bottom)
+    {
+        state
+            .panels
+            .move_panel(13, oxi_session::DockArea::Bottom, None, 0);
+    }
+    if state
+        .panels
+        .panel_location(oxi_session::PANEL_PREVIEW)
+        .map(|(area, _, _)| area)
+        != Some(oxi_session::DockArea::Right)
+    {
+        state.panels.move_panel(
+            oxi_session::PANEL_PREVIEW,
+            oxi_session::DockArea::Right,
+            None,
+            0,
+        );
+    }
+    state.panels.activate_panel(1);
+    state.panels.set_panel(5, true);
+    state.panels.activate_panel(13);
+    state.panels.activate_panel(oxi_session::PANEL_PREVIEW);
+    state.panels.bottom_open = true;
+    state.panels.bottom_tab = 0;
+    state.panels.right_open = true;
+    state.panels.sync_legacy();
+}
+
+impl State {
+    /// Applica una sola volta per sessione il layout LaTeX automatico
+    /// quando viene caricato un documento `.tex` e l'opzione è attiva.
+    pub(crate) fn maybe_apply_latex_layout(&mut self, is_latex: bool) {
+        if !is_latex || !self.settings.latex_layout_on_open() || self.latex_layout_auto_applied {
+            return;
+        }
+        apply_latex_layout(self);
+        self.latex_layout_auto_applied = true;
+    }
+}
+
 /// Vero se il pannello è aperto e attivo nella sua scheda di gruppo:
 /// a differenza dei mirror legacy (`bottom_open`/`bottom_tab`), vale
 /// anche quando il pannello è stato spostato fuori dall'area Bottom.
@@ -427,6 +500,21 @@ pub(crate) fn update_panels(state: &mut State, msg: Msg) -> Task<Msg> {
                 SettingKind::LatexUserConstructs => {
                     state.settings.toggle_latex_user_constructs();
                 }
+                SettingKind::LatexLayoutOnOpen => {
+                    let enabled = state.settings.toggle_latex_layout_on_open();
+                    if enabled {
+                        state.latex_layout_auto_applied = false;
+                        if state
+                            .active_editor()
+                            .is_some_and(|editor| editor.highlight_mode() == HighlightMode::Latex)
+                        {
+                            apply_latex_layout(state);
+                            state.latex_layout_auto_applied = true;
+                        }
+                    } else {
+                        state.latex_layout_auto_applied = false;
+                    }
+                }
                 SettingKind::PdfCanvasCycle => {
                     state.settings.cycle_preview_pdf_canvas();
                 }
@@ -573,6 +661,10 @@ pub(crate) fn update_panels(state: &mut State, msg: Msg) -> Task<Msg> {
                 SettingKind::LatexUserConstructs => on_off(
                     "Comandi/ambienti definiti nel documento",
                     state.settings.latex_user_constructs(),
+                ),
+                SettingKind::LatexLayoutOnOpen => on_off(
+                    "Layout LaTeX all'apertura di file .tex",
+                    state.settings.latex_layout_on_open(),
                 ),
                 SettingKind::PdfCanvasCycle => {
                     let bg = state.settings.preview_pdf_canvas();

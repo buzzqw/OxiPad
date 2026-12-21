@@ -430,6 +430,8 @@ impl State {
                                     label.unwrap_or("UTF-8")
                                 );
                             }
+                            let is_latex = matches!(extension.as_str(), "tex" | "ltx" | "latex");
+                            self.maybe_apply_latex_layout(is_latex);
                         }
                         Err(error) => {
                             self.readonly.insert(tab);

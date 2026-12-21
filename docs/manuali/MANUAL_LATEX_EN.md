@@ -170,14 +170,17 @@ The dynamic **LaTeX** menu is available when the active tab is a `.tex`, `.ltx`
 or `.latex` file, or when the editor language is set to LaTeX. The tools below
 are located in this menu.
 
-- **LaTeX Wizard** creates equations, environments and tables. Generated code
-  can be reviewed and edited before insertion.
+- **LaTeX Wizard** creates equations, environments and tables, with math
+  templates for matrices, cases, fractions, roots, integrals, summations,
+  limits, column vectors and theorem environments. Generated code can be
+  reviewed and edited before insertion.
 - **Quick Table** configures environment, alignment, borders, merged cells,
   caption and label for visual table layout.
 - **BibTeX Wizard** creates guided bibliography entries, generates a key and
   can retrieve metadata from a DOI through Crossref.
-- **Symbol Palette** searches commands grouped by Greek letters, operators,
-  relations, arrows, delimiters and font commands.
+- **Symbol Palette** is searchable (filter field) and groups commands by
+  Greek letters, uppercase Greek, operators, relations, arrows, delimiters,
+  misc symbols and font commands.
 - **Citation chooser** searches project-wide BibTeX keys and inserts the
   selected key.
 
@@ -462,6 +465,12 @@ equivalent Perl modules for the current distribution. The internal checker does
 not depend on `latexindent`.
 
 ## 11. Useful Shortcuts
+
+Enable **Tools → Preferences → Appearance → When opening a .tex file,
+activate the LaTeX layout (TeXstudio style)** to arrange Structure/Include on
+the left, Build/Log at the bottom and Preview PDF on the right when a `.tex`
+file is opened. The TeXstudio shortcut profile maps `F5` to **Compile and
+show** (Build & View).
 
 | Shortcut | Action |
 |---|---|

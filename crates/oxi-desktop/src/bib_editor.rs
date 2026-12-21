@@ -178,6 +178,7 @@ pub fn start(state: &mut State) -> Task<Msg> {
                         })
                         .collect(),
                     kind: ChooserKind::BibEditorFile,
+                    filter: String::new(),
                     data: found.iter().map(|p| p.display().to_string()).collect(),
                 });
                 return Task::none();

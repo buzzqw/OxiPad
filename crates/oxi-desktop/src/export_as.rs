@@ -43,6 +43,7 @@ pub fn pick(state: &mut State, format: ExportFormat, confirmed: bool) -> Task<Ms
             ),
             items: vec!["Sì".to_string()],
             kind: ChooserKind::ExportPlain,
+            filter: String::new(),
             data: vec![format.extension().to_string()],
         });
         state.set_editor_keyboard(false);

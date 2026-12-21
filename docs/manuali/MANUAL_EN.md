@@ -1280,6 +1280,8 @@ The Preferences dialog has a **Cerca impostazioni…** search box: typing filter
 Font size (`editor/font_size`, ±), font family (`editor/font_family`, “Automatic” + installed monospace families), tab width (`editor/tab_width`), side-panel width, toggles: Line numbers, Word wrap, Minimap, Use tabs instead of spaces (`editor/use_tabs`), Auto-indent, **Vim mode** (`editor/vim_mode_enabled`, applies to open documents at once), guide column (`editor/edge_column`, 0 = off), typewriter dead-zone rows (`editor/typewriter_deadzone`); under “Editor tiling”: Split editor by dragging files onto edges (`view/tiling_enabled`) and edge-zone size (`view/tiling_edge_percent`, default 25 %). Applied immediately.
 
 ### Appearance tab
+Under **LaTeX layout**, **When opening a .tex file, activate the LaTeX layout (TeXstudio style)** (`view/latex_layout_on_open`, off by default) opens Structure and Include on the left, Build/Log at the bottom and PDF Preview on the right the first time a `.tex` file is opened in the session, giving a TeXstudio-like workspace; you can still dock, close or rearrange panels freely afterwards.
+
 Active theme name with **Choose theme…**, **Import…**, **Export…** (JSON) and **Edit theme…** (live preview) buttons (`theme/active`, custom themes in `themes_custom.json`); inside the theme editor, **Genera da 2 colori (sfondo + testo)** creates a complete coordinated theme from just two colors and saves/activates it as a custom theme; Follow system theme (`theme/follow_system`); Toolbar visible (`view/toolbar`); Full file path in title bar (`view/window_title_full_path`, on by default: the window title bar shows the full path of the active file instead of just its name); under “Accessibility”: interface zoom 80–200 % (`view/ui_scale`, live), Minimum WCAG AA contrast (`theme/min_contrast`, raises editor palette and tokens of any theme to ≥ 4.5:1), Status bar (`view/statusbar`).
 
 ### File tab
@@ -1298,7 +1300,7 @@ Save before building (`build/save_before`); Respect `% !TEX program` (`build/res
 Bundled per-language presets (name, extensions, pattern count) with enable/disable dots — enabled presets replace the built-in parsers for that language; selecting a preset shows its pattern kinds, each hideable per language (`function_list/hidden_kinds`, `hidden_kinds_by_lang`, `disabled_presets`); toggle “Project parser for multi-file LaTeX” (`function_list/latex_prefer_project_parser`).
 
 ### Language tab
-Interface language chooser (Italian, English, German, Spanish, French, Polish, Russian, Chinese, Hindi — see [section 29](#29-themes-languages-accessibility); applied immediately, English fallback for missing strings); Shortcut profile chooser (OxiPad / Notepad++ / UltraEdit / VS Code, `editor/shortcut_profile`); Compact LaTeX menu toggle (`view/latex_menu_compact`, off by default — the snippet submenus move to the command palette); LanguageTool grammar check toggle + **LanguageTool Settings…** and **Formatter Settings…** buttons (separate panels/files).
+Interface language chooser (Italian, English, German, Spanish, French, Polish, Russian, Chinese, Hindi — see [section 29](#29-themes-languages-accessibility); applied immediately, English fallback for missing strings); Shortcut profile chooser (OxiPad / Notepad++ / UltraEdit / VS Code / TeXstudio, `editor/shortcut_profile`); Compact LaTeX menu toggle (`view/latex_menu_compact`, off by default — the snippet submenus move to the command palette); LanguageTool grammar check toggle + **LanguageTool Settings…** and **Formatter Settings…** buttons (separate panels/files).
 
 ### AI tab
 Shows the current endpoint/model (`ai/endpoint`, `ai/model`) and opens the AI settings (`OXIPAD_AI_*` environment variables take precedence over saved values there).
@@ -1365,9 +1367,17 @@ OxiPad has comprehensive LaTeX support. The editor, checkers, PDF viewer and Syn
 The dynamic **LaTeX** menu includes tools that build on the existing project,
 checker and build infrastructure:
 
-- **Symbol Palette**: searchable LaTeX commands grouped by Greek letters,
-  operators, relations, arrows, delimiters and font commands. Entries show a
-  package hint when one is commonly required.
+- **TeXstudio-like layout**: enable **Tools → Preferences → Appearance →
+  When opening a .tex file, activate the LaTeX layout (TeXstudio style)**
+  (`view/latex_layout_on_open`) to open Structure/Include on the left,
+  Build/Log at the bottom and Preview PDF on the right automatically when a
+  `.tex` file is opened. The TeXstudio shortcut profile (Preferences →
+  Language → Shortcut profile) maps `F5` to **Compile and show** (Build & View).
+- **Symbol Palette**: searchable (type in the filter field) LaTeX commands
+  grouped by Greek letters, uppercase Greek, operators, relations, arrows,
+  delimiters, misc symbols and font commands, with a rich set of math
+  templates in the LaTeX Wizard (matrix, cases, fractions, roots, integrals,
+  summations, limits, vectors and theorem environments).
 - **Citation chooser**: searches BibTeX keys across the current project and
   inserts the selected key without replacing the BibTeX entry wizard.
 - **Semantic navigation**: Ctrl-click or hover over `\ref`, `\pageref`,
@@ -1559,10 +1569,11 @@ Regexes use the Rust `regex` engine through a Python-compatibility layer (`crate
 ## 19. Keyboard Shortcuts: Summary
 
 **Profiles.** Preferences › Language › *Shortcut profile* (also on the
-welcome page) switches to the key combinations of Notepad++, UltraEdit or
-VS Code: for example Notepad++ uses Ctrl+D to duplicate a line,
+welcome page) switches to the key combinations of Notepad++, UltraEdit,
+VS Code or TeXstudio: for example Notepad++ uses Ctrl+D to duplicate a line,
 Ctrl+Shift+↑/↓ to move it, Ctrl+L to delete it and Ctrl+Q to toggle a
-comment; VS Code uses Alt+↑/↓, Ctrl+/ and Ctrl+P. A key taken by the
+comment; VS Code uses Alt+↑/↓, Ctrl+/ and Ctrl+P; TeXstudio maps F5 to
+**Compile and show** (Build & View). A key taken by the
 profile is removed from the command that had it before; shortcuts you set
 yourself always win. The tables below show the OxiPad profile.
 
@@ -2910,6 +2921,7 @@ All keys of schema 1 (`crates/oxi-config/src/schema.rs`, TOML file, `schema = 1`
 | `view/left_side` | "left" |
 | `view/dock_order` | "" |
 | `view/preview_position` | "right" |
+| `view/latex_layout_on_open` | false |
 | `view/latex_menu_compact` | false |
 | `view/preview_height` | 280 |
 

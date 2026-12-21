@@ -1688,8 +1688,24 @@ pub(crate) fn chooser_overlay(state: &State) -> Element<'_, Msg> {
         return Space::new().into();
     };
     let is_export = chooser.kind == ChooserKind::ExportFormat;
+    let searchable = matches!(
+        chooser.kind,
+        ChooserKind::Symbols
+            | ChooserKind::LatexWizard
+            | ChooserKind::Citation
+            | ChooserKind::BibWizard
+            | ChooserKind::Theme
+            | ChooserKind::Language
+            | ChooserKind::ExternalTools
+    );
+    let query = chooser.filter.trim().to_lowercase();
     let mut list = column![].spacing(2);
+    let mut shown = 0usize;
     for (index, label) in chooser.items.iter().enumerate() {
+        if searchable && !query.is_empty() && !label.to_lowercase().contains(&query) {
+            continue;
+        }
+        shown += 1;
         let content: Element<'_, Msg> = if is_export {
             let ext = chooser.data.get(index).map(String::as_str).unwrap_or("");
             let head: Element<'_, Msg> = row![
@@ -1713,30 +1729,46 @@ pub(crate) fn chooser_overlay(state: &State) -> Element<'_, Msg> {
         };
         list = list.push(chooser_row(c, content, Msg::ChooserPick(index)));
     }
-    let panel = container(
-        column![
-            row![
-                text(chooser.title.clone())
-                    .size(14)
-                    .color(c.text)
-                    .width(Length::Fill),
-                setting_button("✕", Msg::ChooserClose),
-            ]
-            .align_y(iced::alignment::Vertical::Center)
-            .spacing(8),
-            settings_divider(c),
-            list,
-            row![
-                Space::new().width(Length::Fill),
-                settings_button(c, "Annulla", Msg::ChooserClose),
-            ]
-            .spacing(8),
+    if searchable && shown == 0 {
+        list = list.push(
+            container(text("Nessun risultato").size(12).color(c.text_dim))
+                .padding(Padding::from([8.0, 4.0])),
+        );
+    }
+    let mut body = column![].spacing(10);
+    body = body.push(
+        row![
+            text(chooser.title.clone())
+                .size(14)
+                .color(c.text)
+                .width(Length::Fill),
+            setting_button("✕", Msg::ChooserClose),
         ]
-        .spacing(10),
-    )
-    .width(Length::Fixed(if is_export { 460.0 } else { 420.0 }))
-    .padding(Padding::from(16))
-    .style(move |_| overlay_style(c, dark));
+        .align_y(iced::alignment::Vertical::Center)
+        .spacing(8),
+    );
+    body = body.push(settings_divider(c));
+    if searchable {
+        body = body.push(
+            text_input("Filtra…", &chooser.filter)
+                .on_input(Msg::ChooserFilter)
+                .style(qt_line_edit_style(c))
+                .padding(Padding::from([5.0, 8.0]))
+                .width(Length::Fill),
+        );
+    }
+    body = body.push(list);
+    body = body.push(
+        row![
+            Space::new().width(Length::Fill),
+            settings_button(c, "Annulla", Msg::ChooserClose),
+        ]
+        .spacing(8),
+    );
+    let panel = container(body)
+        .width(Length::Fixed(if is_export { 460.0 } else { 420.0 }))
+        .padding(Padding::from(16))
+        .style(move |_| overlay_style(c, dark));
     modal_layer(panel.into(), dark, Msg::ChooserClose)
 }
 

@@ -271,6 +271,7 @@ pub const KEYS: &[KeySpec] = &[
     s("search/incremental_pos", ""),
     s("view/preview_position", "right"),
     b("view/latex_menu_compact", false),
+    b("view/latex_layout_on_open", false),
     i("view/preview_height", 280),
     // toolbar
     KeySpec { key: "toolbar/items", kind: Kind::StringList, default: Default::EmptyList },

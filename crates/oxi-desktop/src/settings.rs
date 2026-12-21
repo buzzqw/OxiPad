@@ -2440,6 +2440,19 @@ impl AppSettings {
         value
     }
 
+    /// All'apertura di un file `.tex`: apre il layout LaTeX stile TeXstudio.
+    pub fn latex_layout_on_open(&self) -> bool {
+        self.file
+            .get_bool("view/latex_layout_on_open")
+            .unwrap_or(false)
+    }
+
+    pub fn toggle_latex_layout_on_open(&mut self) -> bool {
+        let value = !self.latex_layout_on_open();
+        self.set("view/latex_layout_on_open", SettingValue::Bool(value));
+        value
+    }
+
     pub fn shortcut_overrides(&self) -> BTreeMap<String, String> {
         self.file
             .get_str("editor/shortcut_overrides")

@@ -53,7 +53,10 @@ both directions (forward SyncTeX starts from the selection when text is
 selected) and uses hayro, with optional Poppler (`pdftoppm`) rendering, a
 configurable page-area background color, and clickable diagnostics.
 Document-defined commands and environments can be toggled in completion and
-tooltips (`latex/user_constructs`).
+tooltips (`latex/user_constructs`). **Tools → Preferences → Appearance** can
+activate a TeXstudio-style LaTeX layout (Structure/Include left, Build/Log
+bottom, PDF Preview right) automatically when opening a `.tex` file, and the
+shortcut profile list includes TeXstudio (`F5` = Compile and show).
 
 ## Markdown, Typst, LyX and rich text
 
@@ -105,6 +108,11 @@ Git tooling offers a side-by-side split diff, editable comparison between
 Codeberg in the status-bar blame badge, and an on-demand, cancellable
 repository scan.
 
+The LaTeX symbol palette is searchable and covers Greek, operators, relations,
+arrows, delimiters, misc symbols and fonts; the LaTeX Wizard includes math
+templates for matrices, cases, fractions, roots, integrals, summations, limits
+and vectors.
+
 The AI Assistant includes a local manual assistant (`/help <topic>`), message
 queueing while streaming, local tools (`/goto`, `/find`, `/build`,
 `/replace <old> => <new>` with diff preview), Git command preview/permissions
@@ -128,9 +136,9 @@ themes and a two-color theme generator in the Theme Editor.
 ## Coming from Notepad++ or NotePadPQ?
 
 The menu layout, docking panels, Find/Replace, function list, macros and
-command palette are familiar. Shortcut profiles for OxiPad, Notepad++, UltraEdit
-and VS Code are built in (shortcut editor included), so you do not have to
-relearn your muscle memory. The [manual](docs/manuali/MANUAL_EN.md) documents
+command palette are familiar. Shortcut profiles for OxiPad, Notepad++, UltraEdit,
+VS Code and TeXstudio are built in (shortcut editor included), so you do not
+have to relearn your muscle memory. The [manual](docs/manuali/MANUAL_EN.md) documents
 every menu entry in Appendix A.
 
 ## Measured performance

@@ -1,4 +1,4 @@
-//! Profili di scorciatoie: Notepad++, UltraEdit, VS Code.
+//! Profili di scorciatoie: Notepad++, UltraEdit, VS Code, TeXstudio.
 //!
 //! Un profilo è uno strato sopra le scorciatoie di OxiPad: assegna un tasto
 //! a una voce (percorso di menu italiano, la chiave delle scorciatoie
@@ -68,6 +68,11 @@ pub(crate) const PROFILES: &[Profile] = &[
             ("Strumenti › Registra macro", "Ctrl+Shift+R"),
             ("Strumenti › Esegui macro", "Ctrl+M"),
         ],
+    },
+    Profile {
+        id: "texstudio",
+        label: "TeXstudio",
+        keys: &[("Compila/Esegui › Compila e mostra", "F5")],
     },
     Profile {
         id: "vscode",

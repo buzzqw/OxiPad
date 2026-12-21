@@ -28,6 +28,7 @@ pub fn ask_delete(state: &mut State, path: &Path) {
         title: confirm(path),
         items: vec!["Sposta nel cestino".to_string()],
         kind: ChooserKind::DeleteFile,
+        filter: String::new(),
         data: vec![path.to_string_lossy().into_owned()],
     });
     state.set_editor_keyboard(false);

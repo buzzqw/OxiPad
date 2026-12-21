@@ -656,6 +656,7 @@ pub(super) fn run(state: &mut State, command: BarCmd) -> Task<Msg> {
                 title: "Stile bibliografia".to_string(),
                 items: langbar::BIB_STYLES.map(str::to_string).to_vec(),
                 kind: ChooserKind::BibStyle,
+                filter: String::new(),
                 data: Vec::new(),
             });
             state.set_editor_keyboard(false);
