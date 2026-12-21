@@ -13,14 +13,10 @@ pub(crate) enum Edit {
     Input(String),
     /// Scelta dagli slider o dai campioni: `(r, g, b)`.
     Rgb(u8, u8, u8),
-    /// «Prendi dallo schermo…»: cattura lo schermo in background.
+    /// «Prendi dallo schermo…»: aspetta un clic globale sulla schermata.
     Capture,
-    /// Esito della cattura: `(pixel RGBA, larghezza, altezza)`.
-    Captured(Result<(Vec<u8>, u32, u32), String>),
-    /// Posizione del mouse sullo screenshot mostrato.
-    ShotMove(f32, f32),
-    /// Click sullo screenshot: prende il colore al punto.
-    ShotPick,
+    /// Esito del prelievo diretto: colore RGB del pixel cliccato.
+    Picked(Result<(u8, u8, u8), String>),
     Insert(String),
     Copy(String),
     Close,
@@ -32,12 +28,9 @@ pub(crate) struct ColorPickerState {
     /// Ultimo colore valido: alimenta slider e campioni anche mentre
     /// il campo testuale contiene un valore non valido.
     pub(crate) rgb: (u8, u8, u8),
-    /// Screenshot per l'eyedropper: `(pixel RGBA, larghezza, altezza)`.
-    pub(crate) screenshot: Option<(Vec<u8>, u32, u32)>,
-    /// Ultima posizione del mouse sullo screenshot (coordinate locali
-    /// all'immagine come è mostrata).
-    pub(crate) shot_point: Option<(f32, f32)>,
-    /// Nota/avviso mostrato nel dialogo (esiti della cattura schermo).
+    /// Prelievo dallo schermo in corso (attesa del clic).
+    pub(crate) picking: bool,
+    /// Nota/avviso mostrato nel dialogo (esiti del prelievo schermo).
     pub(crate) note: String,
 }
 
@@ -139,48 +132,40 @@ pub(crate) fn update(state: &mut State, edit: Edit) -> Task<Msg> {
             }
         }
         Edit::Capture => {
+            let Some(picker) = state.color_picker.as_mut() else {
+                return Task::none();
+            };
+            if picker.picking {
+                return Task::none();
+            }
+            picker.picking = true;
+            picker.note = "Clicca in qualsiasi punto dello schermo per prendere il colore (tasto destro per annullare).".to_string();
             return Task::perform(
                 async {
                     let (sender, receiver) = futures::channel::oneshot::channel();
                     std::thread::spawn(move || {
-                        let _ = sender.send(capture_screen());
+                        let _ = sender.send(pick_screen_color());
                     });
                     receiver
                         .await
-                        .unwrap_or_else(|_| Err("cattura dello schermo interrotta".to_string()))
+                        .unwrap_or_else(|_| Err("prelievo dallo schermo interrotto".to_string()))
                 },
-                |result| Msg::ColorPicker(Edit::Captured(result)),
+                |result| Msg::ColorPicker(Edit::Picked(result)),
             );
         }
-        Edit::Captured(result) => {
+        Edit::Picked(result) => {
             if let Some(picker) = state.color_picker.as_mut() {
+                picker.picking = false;
                 match result {
-                    Ok((pixels, width, height)) => {
-                        picker.screenshot = Some((pixels, width, height));
-                        picker.shot_point = None;
-                        picker.note = "Clicca un punto dello screenshot per prendere il colore lì."
-                            .to_string();
+                    Ok((r, g, b)) => {
+                        picker.rgb = (r, g, b);
+                        picker.input = format!("#{r:02X}{g:02X}{b:02X}");
+                        picker.note = format!("Colore preso: #{r:02X}{g:02X}{b:02X}");
                     }
                     Err(error) => {
-                        picker.note = format!("Cattura dello schermo non riuscita: {error}");
+                        picker.note = format!("Prelievo dallo schermo non riuscito: {error}");
                     }
                 }
-            }
-        }
-        Edit::ShotMove(x, y) => {
-            if let Some(picker) = state.color_picker.as_mut() {
-                picker.shot_point = Some((x, y));
-            }
-        }
-        Edit::ShotPick => {
-            if let Some(picker) = state.color_picker.as_mut()
-                && let Some((pixels, width, height)) = picker.screenshot.as_ref()
-                && let Some(point) = picker.shot_point
-                && let Some((r, g, b)) = sample_shot(pixels, *width, *height, point)
-            {
-                picker.rgb = (r, g, b);
-                picker.input = format!("#{r:02X}{g:02X}{b:02X}");
-                picker.note = format!("Colore preso: #{r:02X}{g:02X}{b:02X}");
             }
         }
         Edit::Insert(text) => {
@@ -198,29 +183,6 @@ pub(crate) fn update(state: &mut State, edit: Edit) -> Task<Msg> {
     Task::none()
 }
 
-/// Dimensioni di visualizzazione dello screenshot nel dialogo:
-/// larghezza piena (512 px utili nel pannello da 560), altezza in
-/// proporzione ma cappata a 240 px.
-fn shot_display_dims(width: u32, height: u32) -> (f32, f32) {
-    let display_w = 512.0_f32;
-    let display_h = (display_w * height as f32 / (width.max(1) as f32)).clamp(48.0, 240.0);
-    (display_w, display_h)
-}
-
-/// Campione RGBA allo screenshot: converte il punto locale
-/// all'immagine mostrata nelle coordinate del pixel reale.
-fn sample_shot(pixels: &[u8], width: u32, height: u32, point: (f32, f32)) -> Option<(u8, u8, u8)> {
-    let (display_w, display_h) = shot_display_dims(width, height);
-    if width == 0 || height == 0 || point.0 < 0.0 || point.1 < 0.0 {
-        return None;
-    }
-    let x = ((point.0 / display_w) * width as f32) as u32;
-    let y = ((point.1 / display_h) * height as f32) as u32;
-    let index = (y.min(height - 1) * width + x.min(width - 1)) as usize * 4;
-    let pixel = pixels.get(index..index + 3)?;
-    Some((pixel[0], pixel[1], pixel[2]))
-}
-
 /// Estrae un canale da un valore pixel X11 secondo maschera e bit.
 fn channel_from_mask(pixel: u32, mask: u32) -> u8 {
     if mask == 0 {
@@ -235,104 +197,130 @@ fn channel_from_mask(pixel: u32, mask: u32) -> u8 {
         .map_or(0, |scaled| scaled as u8)
 }
 
-/// Cattura l'intero schermo in RGBA. Su X11 legge la root window con
-/// x11rb; in fallback usa `grim` (compositori Wayland wlroots) o
-/// `import` (ImageMagick, X11). Su Wayland non-wlroots senza XWayland
-/// non esiste un modo per un'app di leggere pixel globali: errore onesto.
-fn capture_screen() -> Result<(Vec<u8>, u32, u32), String> {
-    let mut errors = Vec::new();
-    #[cfg(target_os = "linux")]
-    match capture_x11() {
-        Ok(shot) => return Ok(shot),
-        Err(error) => errors.push(error),
+fn pixel_rgb(
+    data: &[u8],
+    lsb_first: bool,
+    red_mask: u32,
+    green_mask: u32,
+    blue_mask: u32,
+) -> Option<(u8, u8, u8)> {
+    if data.is_empty() || data.len() > 4 {
+        return None;
     }
-    for (program, args) in [
-        ("grim", vec!["-t", "png", "-"]),
-        ("import", vec!["-window", "root", "png:-"]),
-    ] {
-        match capture_tool(program, &args) {
-            Ok(shot) => return Ok(shot),
-            Err(error) => errors.push(format!("{program}: {error}")),
-        }
-    }
-    Err(errors.join("; "))
+    let mut raw = [0_u8; 4];
+    raw[..data.len()].copy_from_slice(data);
+    let pixel = if lsb_first {
+        u32::from_le_bytes(raw)
+    } else {
+        u32::from_be_bytes(raw)
+    };
+    Some((
+        channel_from_mask(pixel, red_mask),
+        channel_from_mask(pixel, green_mask),
+        channel_from_mask(pixel, blue_mask),
+    ))
 }
 
+/// Prelievo diretto del colore cliccato: nessuno screenshot mostrato,
+/// si aspetta un clic globale e si legge il pixel sotto il puntatore.
+fn pick_screen_color() -> Result<(u8, u8, u8), String> {
+    #[cfg(target_os = "linux")]
+    {
+        pick_x11()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        Err("prelievo globale del colore non disponibile su questa piattaforma".to_string())
+    }
+}
+
+/// Su X11: grab del puntatore sulla root window, attesa del clic e
+/// lettura del singolo pixel alla posizione del clic (tasto destro = annulla).
 #[cfg(target_os = "linux")]
-fn capture_x11() -> Result<(Vec<u8>, u32, u32), String> {
+fn pick_x11() -> Result<(u8, u8, u8), String> {
     use x11rb::connection::Connection;
-    use x11rb::protocol::xproto::{ConnectionExt as _, ImageFormat};
+    use x11rb::protocol::xproto::{
+        ConnectionExt as _, EventMask, GrabMode, GrabStatus, ImageFormat,
+    };
+
     let (conn, screen_no) = x11rb::rust_connection::RustConnection::connect(None)
         .map_err(|error| format!("X11: {error}"))?;
-    let setup = conn.setup();
-    let screen = setup
-        .roots
-        .get(screen_no)
-        .ok_or_else(|| "X11: schermo assente".to_string())?;
-    let width = u32::from(screen.width_in_pixels);
-    let height = u32::from(screen.height_in_pixels);
-    if width == 0 || height == 0 {
-        return Err("X11: schermo senza dimensioni".to_string());
+    let root = {
+        let setup = conn.setup();
+        let screen = setup
+            .roots
+            .get(screen_no)
+            .ok_or_else(|| "X11: schermo assente".to_string())?;
+        screen.root
+    };
+    let grabbed = conn
+        .grab_pointer(
+            false,
+            root,
+            EventMask::BUTTON_PRESS,
+            GrabMode::ASYNC,
+            GrabMode::ASYNC,
+            x11rb::NONE,
+            x11rb::NONE,
+            x11rb::CURRENT_TIME,
+        )
+        .map_err(|error| format!("X11: {error}"))?
+        .reply()
+        .map_err(|error| format!("X11: {error}"))?;
+    if grabbed.status != GrabStatus::SUCCESS {
+        return Err("X11: puntatore occupato da un altro programma".to_string());
     }
-    let visual = screen
-        .allowed_depths
-        .iter()
-        .flat_map(|depth| depth.visuals.iter())
-        .find(|visual| visual.visual_id == screen.root_visual)
-        .ok_or_else(|| "X11: visuale root non trovata".to_string())?;
-    let (red_mask, green_mask, blue_mask) = (visual.red_mask, visual.green_mask, visual.blue_mask);
+    let pressed = (|| -> Result<x11rb::protocol::xproto::ButtonPressEvent, String> {
+        loop {
+            if let x11rb::protocol::Event::ButtonPress(event) = conn
+                .wait_for_event()
+                .map_err(|error| format!("X11: {error}"))?
+            {
+                return Ok(event);
+            }
+        }
+    })();
+    if let Ok(cookie) = conn.ungrab_pointer(x11rb::CURRENT_TIME) {
+        let _ = cookie.check();
+    }
+    let event = pressed?;
+    if event.detail == 3 {
+        return Err("annullato".to_string());
+    }
+    let (target_root, target_visual, lsb_first) = {
+        let setup = conn.setup();
+        let screen = setup
+            .roots
+            .get(screen_no)
+            .ok_or_else(|| "X11: schermo assente".to_string())?;
+        let visual = screen
+            .allowed_depths
+            .iter()
+            .flat_map(|depth| depth.visuals.iter())
+            .find(|visual| visual.visual_id == screen.root_visual)
+            .ok_or_else(|| "X11: visuale root non trovata".to_string())?;
+        (
+            screen.root,
+            (visual.red_mask, visual.green_mask, visual.blue_mask),
+            setup.image_byte_order == x11rb::protocol::xproto::ImageOrder::LSB_FIRST,
+        )
+    };
     let reply = conn
         .get_image(
             ImageFormat::Z_PIXMAP,
-            screen.root,
-            0,
-            0,
-            screen.width_in_pixels,
-            screen.height_in_pixels,
+            target_root,
+            event.root_x,
+            event.root_y,
+            1,
+            1,
             u32::MAX,
         )
         .map_err(|error| format!("X11: {error}"))?
         .reply()
         .map_err(|error| format!("X11: {error}"))?;
-    let total = (width * height) as usize;
-    let bytes_per_pixel = reply.data.len() / total.max(1);
-    if !(3..=4).contains(&bytes_per_pixel) || reply.data.len() < total * bytes_per_pixel {
-        return Err("X11: formato immagine inatteso".to_string());
-    }
-    let lsb_first = setup.image_byte_order == x11rb::protocol::xproto::ImageOrder::LSB_FIRST;
-    let mut rgba = Vec::with_capacity(total * 4);
-    for chunk in reply.data[..total * bytes_per_pixel].chunks_exact(bytes_per_pixel) {
-        let mut raw = [0_u8; 4];
-        raw[..chunk.len()].copy_from_slice(chunk);
-        let pixel = if lsb_first {
-            u32::from_le_bytes(raw)
-        } else {
-            u32::from_be_bytes(raw)
-        };
-        rgba.push(channel_from_mask(pixel, red_mask));
-        rgba.push(channel_from_mask(pixel, green_mask));
-        rgba.push(channel_from_mask(pixel, blue_mask));
-        rgba.push(255);
-    }
-    Ok((rgba, width, height))
-}
-
-/// Cattura tramite un tool esterno che scrive una PNG su stdout.
-fn capture_tool(program: &str, args: &[&str]) -> Result<(Vec<u8>, u32, u32), String> {
-    let output = std::process::Command::new(program)
-        .args(args)
-        .output()
-        .map_err(|error| error.to_string())?;
-    if !output.status.success() || output.stdout.is_empty() {
-        return Err(format!("uscita {}", output.status));
-    }
-    let decoded = ::image::ImageReader::new(std::io::Cursor::new(output.stdout))
-        .with_guessed_format()
-        .map_err(|error| error.to_string())?
-        .decode()
-        .map_err(|error| error.to_string())?;
-    let (width, height) = (decoded.width(), decoded.height());
-    Ok((decoded.to_rgba8().into_raw(), width, height))
+    let (red_mask, green_mask, blue_mask) = target_visual;
+    pixel_rgb(&reply.data, lsb_first, red_mask, green_mask, blue_mask)
+        .ok_or_else(|| "X11: pixel non leggibile".to_string())
 }
 
 /// Tooltip informativo (pattern di `toolbars`/`menu_view`): Bottom,
@@ -570,40 +558,27 @@ pub(crate) fn view(state: &State) -> Element<'_, Msg> {
         row![
             tip_wrap(
                 c,
-                settings_button(c, "Prendi dallo schermo…", Msg::ColorPicker(Edit::Capture)),
-                "Cattura l'intero schermo in background e mostra lo screenshot qui sotto: poi clicca un punto dell'immagine per prelevare il colore di quel pixel. Su Wayland senza supporto alla cattura può fallire, e l'errore viene mostrato nella nota del dialogo.",
+                dynamic_button_enabled(
+                    c,
+                    "Prendi dallo schermo…",
+                    !picker.picking,
+                    Msg::ColorPicker(Edit::Capture),
+                ),
+                "Clicca questo pulsante e poi clicca in un punto qualsiasi dello schermo: il colore del pixel sotto il mouse viene letto direttamente, senza screenshot. Tasto destro per annullare; richiede un ambiente X11.",
             ),
-            text("poi clicca un punto dell'immagine")
-                .size(11)
-                .color(c.text_dim),
+            text(if picker.picking {
+                "Clicca in un punto qualsiasi dello schermo…"
+            } else {
+                "poi clicca in un punto qualsiasi dello schermo"
+            })
+            .size(11)
+            .color(c.text_dim),
         ]
         .spacing(8)
         .align_y(iced::alignment::Vertical::Center),
     );
     if !picker.note.is_empty() {
         creators = creators.push(text(picker.note.clone()).size(12).color(c.text_dim));
-    }
-    if let Some((pixels, shot_w, shot_h)) = &picker.screenshot {
-        let (display_w, display_h) = shot_display_dims(*shot_w, *shot_h);
-        let handle = iced::widget::image::Handle::from_rgba(*shot_w, *shot_h, pixels.clone());
-        let shot = mouse_area(
-            iced::widget::image(handle)
-                .width(Length::Fixed(display_w))
-                .height(Length::Fixed(display_h))
-                .content_fit(iced::ContentFit::Fill),
-        )
-        .on_move(|point| Msg::ColorPicker(Edit::ShotMove(point.x, point.y)))
-        .on_press(Msg::ColorPicker(Edit::ShotPick));
-        creators = creators.push(
-            text("Screenshot — clicca un punto per prendere il colore lì:")
-                .size(12)
-                .color(c.text_dim),
-        );
-        creators = creators.push(tip_wrap(
-            c,
-            shot.into(),
-            "Muovi il mouse per puntare un pixel, clicca per confermare: il colore preso aggiorna slider, anteprima e campo, e la nota sopra conferma il valore HEX.",
-        ));
     }
     let panel = container(scrollable(
         column![
@@ -664,10 +639,13 @@ pub(crate) fn view(state: &State) -> Element<'_, Msg> {
         .spacing(12)
         .height(Length::Fill),
     ))
-    // Prima 560×640: valori HEX/RGB/HSL a capo accanto ai pulsanti e
-    // screenshot (512 px) a ridosso della barra di scorrimento.
-    .width(Length::Fixed(720.0))
-    .height(Length::Fixed((state.window_size.1 - 40.0).clamp(400.0, 800.0)))
+    // Pannello ampio e alto quanto basta: prima 560×640 stretto, poi
+    // 720 px con lo screenshot; ora si adatta alla finestra (640–960 ×
+    // 460–900) senza tagliare le rappresentazioni.
+    .width(Length::Fixed((state.window_size.0 - 80.0).clamp(640.0, 960.0)))
+    .height(Length::Fixed(
+        (state.window_size.1 - 32.0).clamp(460.0, 900.0),
+    ))
     .padding(Padding::from(24))
     .style(move |_| overlay_style(c, dark));
     mouse_area(
@@ -709,36 +687,21 @@ mod tests {
     }
 
     #[test]
-    fn shot_sampling_maps_display_point_to_pixel() {
-        // Screenshot 4×2: pixel (2,1) è il terzo della seconda riga.
-        let mut pixels = vec![0_u8; 4 * 2 * 4];
-        let at = 24; // (riga 1 × larghezza 4 + colonna 2) × 4 byte RGBA
-        pixels[at..at + 4].copy_from_slice(&[10, 20, 30, 255]);
-        let (display_w, display_h) = shot_display_dims(4, 2);
-        // Centro del pixel (2,1) nelle coordinate di visualizzazione.
-        let point = (display_w * 2.5 / 4.0, display_h * 1.5 / 2.0);
-        assert_eq!(sample_shot(&pixels, 4, 2, point), Some((10, 20, 30)));
-        assert_eq!(sample_shot(&pixels, 4, 2, (-1.0, 0.0)), None);
-    }
-
-    #[test]
     fn x11_channel_extraction_scales_by_mask() {
         // Rosso in 5 bit (tipico 565): 0b11111 << 11 → 255.
         assert_eq!(channel_from_mask(0b11111 << 11, 0b11111 << 11), 255);
         assert_eq!(channel_from_mask(0, 0xFF), 0);
         assert_eq!(channel_from_mask(0xAB, 0xFF), 0xAB);
-    }
-
-    #[test]
-    fn capture_screen_soft_fails_without_a_display() {
-        // Su una macchina con schermo cattura davvero; senza, errore
-        // spiegato (mai panic né schermo vuoto spacciato per colore).
-        match capture_screen() {
-            Ok((pixels, width, height)) => {
-                assert!(width > 0 && height > 0);
-                assert_eq!(pixels.len(), (width * height * 4) as usize);
-            }
-            Err(error) => assert!(!error.is_empty()),
-        }
+        // Pixel X11 32-bit BGRA little-endian (byte 0 = blu).
+        assert_eq!(
+            pixel_rgb(
+                &[0x30, 0x80, 0xCC, 0x00],
+                true,
+                0xFF0000,
+                0x00FF00,
+                0x0000FF
+            ),
+            Some((0xCC, 0x80, 0x30))
+        );
     }
 }

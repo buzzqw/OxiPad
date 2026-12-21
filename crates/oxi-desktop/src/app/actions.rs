@@ -1120,8 +1120,7 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
             state.color_picker = Some(ColorPickerState {
                 input: "#308CC6".to_string(),
                 rgb: (0x30, 0x8C, 0xC6),
-                screenshot: None,
-                shot_point: None,
+                picking: false,
                 note: String::new(),
             });
             state.set_editor_keyboard(false);

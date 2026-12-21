@@ -925,7 +925,7 @@ about 3 seconds on an Intel N97).
 
 | Tool | Function |
 |---|---|
-| **Color Translator** | Select a color and view: HTML/CSS name, `#HEX` upper/lower, `rgb(r,g,b)`, `rgb(r%,g%,b%)`, `hsl(h,s%,l%)`; Insert and Copy buttons for each format |
+| **Color Translator** | Select a color and view: HTML/CSS name, `#HEX` upper/lower, `rgb(r,g,b)`, `rgb(r%,g%,b%)`, `hsl(h,s%,l%)`; Insert and Copy buttons for each format. **Take from screen…** waits for a click anywhere on the desktop and reads the colour of that pixel directly (no screenshot preview; right-click cancels; global picking requires X11) |
 | **Lorem Ipsum** | Generate placeholder text with options: number of paragraphs, sentences per paragraph, separator, classic first paragraph; preview and insert into document |
 | **Regex Tester** | Interactive dialog to test regular expressions on sample text |
 | **Numeric Converter** | Conversion between decimal, hexadecimal, binary, octal |
