@@ -2653,3 +2653,11 @@ fn documento_a_pezzi_nessuna_copia_intera_sul_percorso_caldo() {
         );
     }
 }
+
+#[test]
+fn reloaded_editor_instances_have_distinct_render_fingerprints() {
+    let first = Editor::from_text("stesso contenuto\n");
+    let second = Editor::from_text("stesso contenuto\n");
+    assert_eq!(first.revision(), second.revision());
+    assert_ne!(first.render_fingerprint(), second.render_fingerprint());
+}

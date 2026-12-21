@@ -1195,6 +1195,9 @@ impl Editor {
     pub fn render_fingerprint(&self) -> u64 {
         use std::hash::{Hash, Hasher};
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        // Un Editor ricaricato da disco è una nuova istanza con revisione 0:
+        // senza l'identità la cache canvas riuserebbe la geometria vecchia.
+        self.instance.hash(&mut hasher);
         self.revision.hash(&mut hasher);
         self.selection.anchor.0.hash(&mut hasher);
         self.selection.head.0.hash(&mut hasher);
