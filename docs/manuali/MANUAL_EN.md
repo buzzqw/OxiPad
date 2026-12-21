@@ -1786,6 +1786,8 @@ The last provider and model you chose are remembered and restored when OxiPad re
 3. Paste the API key for the desired provider
 4. Select provider and model from the two header selectors; the model list updates automatically with models available for the inserted key
 
+If HTTPS requests fail behind a local proxy or a network with a private CA (for example `invalid peer certificate: UnknownIssuer`), enable **Ignora verifica certificato TLS (proxy/rete locale)** in **⚙** (`ai/insecure_tls`, off by default). This disables certificate verification for AI requests only (chat, streaming and model refresh); use it only with trusted proxies/networks.
+
 ### Layout
 
 - **Header:** provider selector, model selector, **↻** reload models, **⚙** AI settings, and **＋** clear chat.
@@ -2998,7 +3000,7 @@ All keys of schema 1 (`crates/oxi-config/src/schema.rs`, TOML file, `schema = 1`
 | `spellcheck/user_words` | "" |
 | `spellcheck/language` | "it" |
 
-### `ai` (13 keys)
+### `ai` (17 keys)
 
 | Key | Default |
 |---|---|
@@ -3008,6 +3010,10 @@ All keys of schema 1 (`crates/oxi-config/src/schema.rs`, TOML file, `schema = 1`
 | `ai/assistant_model` | "" |
 | `ai/system_prompt` | "" |
 | `ai/max_tokens` | "" |
+| `ai/acp_command` | "" |
+| `ai/insecure_tls` | false |
+| `ai/git_allowed` | (list) |
+| `ai/audit_log` | (list) |
 | `ai/anthropic_key` | "" |
 | `ai/openai_key` | "" |
 | `ai/gemini_key` | "" |

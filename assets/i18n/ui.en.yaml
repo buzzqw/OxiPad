@@ -3551,3 +3551,5 @@ strings:
   "Nessuna occorrenza": "No matches"
   "Premi Ctrl+F per cercare": "Press Ctrl+F to search"
   "Cerca: {} di {} occorrenze": "Find: {} of {} matches"
+  "Ignora verifica certificato TLS (proxy/rete locale)": "Ignore TLS certificate verification (local proxy/network)"
+  "Disattiva il controllo dei certificati HTTPS per le richieste AI; usalo solo con proxy locali o reti fidate.": "Disables HTTPS certificate checking for AI requests; use only with local proxies or trusted networks."

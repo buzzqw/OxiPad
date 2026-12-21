@@ -298,6 +298,7 @@ pub const KEYS: &[KeySpec] = &[
     s("ai/system_prompt", ""),
     s("ai/max_tokens", ""),
     s("ai/acp_command", ""),
+    b("ai/insecure_tls", false),
     KeySpec { key: "ai/git_allowed", kind: Kind::StringList, default: Default::EmptyList },
     KeySpec { key: "ai/audit_log", kind: Kind::StringList, default: Default::EmptyList },
     s("ai/anthropic_key", ""),

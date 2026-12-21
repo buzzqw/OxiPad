@@ -2164,6 +2164,10 @@ fn ai_provider_chat(
         system: system.unwrap_or("").to_string(),
         max_tokens,
         thinking: false,
+        insecure_tls: args
+            .get("ai_insecure_tls")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
         messages: vec![oxi_ai::ChatMessage::user(prompt)],
     };
     let output = oxi_ai::chat(&request).map_err(PluginError::Protocol)?;

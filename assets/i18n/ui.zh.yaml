@@ -3551,3 +3551,5 @@ strings:
   "Nessuna occorrenza": "没有匹配项"
   "Premi Ctrl+F per cercare": "按 Ctrl+F 进行搜索"
   "Cerca: {} di {} occorrenze": "查找：第 {} 个，共 {} 个匹配"
+  "Ignora verifica certificato TLS (proxy/rete locale)": "忽略 TLS 证书验证（本地代理/网络）"
+  "Disattiva il controllo dei certificati HTTPS per le richieste AI; usalo solo con proxy locali o reti fidate.": "禁用 AI 请求的 HTTPS 证书检查；仅用于本地代理或可信网络。"

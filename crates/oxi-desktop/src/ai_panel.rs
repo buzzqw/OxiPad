@@ -304,6 +304,7 @@ pub struct SettingsUi {
     pub show: Vec<bool>,
     pub max_tokens: String,
     pub acp_command: String,
+    pub insecure_tls: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -369,6 +370,7 @@ pub enum Edit {
     ApplyPending,
     DismissPending,
     SettingsAcp(String),
+    SettingsTls(bool),
     Link(String),
     SettingsOpen,
     SettingsKey(usize, String),
@@ -444,6 +446,7 @@ pub(crate) fn plugin_ai_args(settings: &AppSettings) -> serde_json::Value {
         "ai_max_tokens": max_tokens,
         "ai_api_key": api_key,
         "ai_base_url": base_url,
+        "ai_insecure_tls": settings.ai_insecure_tls(),
     })
 }
 
@@ -479,6 +482,7 @@ pub(crate) fn plugin_ai_template(
         system: settings.get_string("ai/system_prompt"),
         max_tokens,
         thinking: false,
+        insecure_tls: settings.ai_insecure_tls(),
         messages: Vec::new(),
     }))
 }
@@ -730,6 +734,7 @@ pub struct Request {
     pub system: String,
     pub max_tokens: u32,
     pub thinking: bool,
+    pub insecure_tls: bool,
 }
 
 /// Registra un'azione dell'assistente nel log di audit persistente.
@@ -984,6 +989,7 @@ fn request(
         system: ai.system.trim().to_string(),
         max_tokens,
         thinking,
+        insecure_tls: state.settings.ai_insecure_tls(),
     };
     ai.generation += 1;
     let generation = ai.generation;
@@ -1056,6 +1062,7 @@ pub fn one_shot(state: &mut State, system: &str, prompt: &str) -> Result<Request
         system: system.to_string(),
         max_tokens: 4096,
         thinking: false,
+        insecure_tls: state.settings.ai_insecure_tls(),
     })
 }
 
@@ -1080,6 +1087,7 @@ fn to_chat_request(request: &Request) -> oxi_ai::ChatRequest {
         system: request.system.clone(),
         max_tokens: request.max_tokens,
         thinking: request.thinking,
+        insecure_tls: request.insecure_tls,
         messages: request
             .messages
             .iter()
@@ -1119,8 +1127,13 @@ pub fn stream(request: &Request, cancel: &AtomicBool, emit: impl Fn(Stream)) -> 
 }
 
 /// Elenco dei modelli dal provider (pulsante «↻»), via `oxi-ai`.
-pub fn fetch_models(pid: &str, key: &str, base: &str) -> Result<Vec<String>, String> {
-    oxi_ai::fetch_models(pid, key, base)
+pub fn fetch_models_with_tls(
+    pid: &str,
+    key: &str,
+    base: &str,
+    insecure_tls: bool,
+) -> Result<Vec<String>, String> {
+    oxi_ai::fetch_models_tls(pid, key, base, insecure_tls)
 }
 
 fn last_response(ai: &Ai) -> Option<&str> {
@@ -1325,10 +1338,11 @@ pub fn update(state: &mut State, edit: Edit) -> Task<Msg> {
                 state.ai.status = "Chiave API mancante: apri ⚙".into();
                 return Task::none();
             }
+            let insecure_tls = state.settings.ai_insecure_tls();
             state.ai.status = "⟳ Aggiornamento modelli…".into();
             let (sender, receiver) = futures::channel::oneshot::channel();
             std::thread::spawn(move || {
-                let _ = sender.send(fetch_models(pid, &key, &base));
+                let _ = sender.send(fetch_models_with_tls(pid, &key, &base, insecure_tls));
             });
             return Task::perform(receiver, move |result| {
                 Msg::Ai(Edit::ModelsLoaded(
@@ -1617,6 +1631,7 @@ pub fn update(state: &mut State, edit: Edit) -> Task<Msg> {
                     .unwrap_or(DEFAULT_MAX_TOKENS)
                     .to_string(),
                 acp_command: state.settings.get_string("ai/acp_command"),
+                insecure_tls: state.settings.ai_insecure_tls(),
             });
             state.set_editor_keyboard(false);
         }
@@ -1630,6 +1645,11 @@ pub fn update(state: &mut State, edit: Edit) -> Task<Msg> {
         Edit::SettingsAcp(value) => {
             if let Some(ui) = &mut state.ai_settings {
                 ui.acp_command = value;
+            }
+        }
+        Edit::SettingsTls(value) => {
+            if let Some(ui) = &mut state.ai_settings {
+                ui.insecure_tls = value;
             }
         }
         Edit::SettingsShow(index) => {
@@ -1658,6 +1678,7 @@ pub fn update(state: &mut State, edit: Edit) -> Task<Msg> {
                 state
                     .settings
                     .set_string("ai/acp_command", ui.acp_command.trim());
+                state.settings.set_ai_insecure_tls(ui.insecure_tls);
                 state.status = "Impostazioni AI salvate".into();
             }
             state.set_editor_keyboard(true);
@@ -2547,6 +2568,20 @@ pub fn settings_overlay(state: &State) -> Element<'_, Msg> {
         .spacing(6)
         .align_y(iced::Alignment::Center),
     );
+    form = form.push(
+        iced::widget::checkbox(ui.insecure_tls)
+            .label(crate::i18n::tr(
+                "Ignora verifica certificato TLS (proxy/rete locale)",
+            ))
+            .on_toggle(|on| Msg::Ai(Edit::SettingsTls(on)))
+            .size(14)
+            .text_size(12),
+    );
+    form = form.push(
+        text("Disattiva il controllo dei certificati HTTPS per le richieste AI; usalo solo con proxy locali o reti fidate.")
+            .size(10)
+            .color(c.text_dim),
+    );
     form = form.push(settings_divider(c)).push(
         row![
             Space::new().width(Length::Fill),
@@ -2643,6 +2678,7 @@ mod tests {
             system: "Rispondi in italiano".into(),
             max_tokens: 1000,
             thinking,
+            insecure_tls: false,
         }
     }
 
@@ -2844,6 +2880,30 @@ mod agent_tool_tests {
         let _ = update(&mut state, Edit::ApplyPending);
         assert_eq!(state.active_editor().unwrap().text(), "gamma\nbeta gamma\n");
         assert!(state.ai.edit_pending.is_none());
+    }
+
+    #[test]
+    fn insecure_tls_setting_round_trips_and_propagates_to_chat_request() {
+        let env = Env::new("ai-tls");
+        let (mut state, _) = fresh(&env, 1, Doc::Md);
+        let _ = update(&mut state, Edit::SettingsOpen);
+        let _ = update(&mut state, Edit::SettingsTls(true));
+        let _ = update(&mut state, Edit::SettingsOk);
+        assert!(state.settings.ai_insecure_tls());
+        let reloaded = AppSettings::load_from(state.settings.path().to_path_buf(), None);
+        assert!(reloaded.ai_insecure_tls());
+        let req = Request {
+            pid: "deepseek",
+            base: String::new(),
+            model: "deepseek-v4-pro".into(),
+            key: "sk-test".into(),
+            messages: vec![Message::new(Role::User, "ciao".into())],
+            system: String::new(),
+            max_tokens: 4096,
+            thinking: false,
+            insecure_tls: true,
+        };
+        assert!(to_chat_request(&req).insecure_tls);
     }
 
     #[test]

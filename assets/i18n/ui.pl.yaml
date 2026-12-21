@@ -3553,3 +3553,5 @@ strings:
   "Nessuna occorrenza": "Brak wystąpień"
   "Premi Ctrl+F per cercare": "Naciśnij Ctrl+F, aby wyszukać"
   "Cerca: {} di {} occorrenze": "Szukaj: {} z {} wystąpień"
+  "Ignora verifica certificato TLS (proxy/rete locale)": "Ignoruj weryfikację certyfikatu TLS (lokalny proxy/sieć)"
+  "Disattiva il controllo dei certificati HTTPS per le richieste AI; usalo solo con proxy locali o reti fidate.": "Wyłącza sprawdzanie certyfikatów HTTPS dla żądań AI; używaj tylko z lokalnymi serwerami proxy lub zaufanymi sieciami."

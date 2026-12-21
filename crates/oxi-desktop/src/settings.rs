@@ -2427,6 +2427,15 @@ impl AppSettings {
         true
     }
 
+    /// Se disattivare la verifica del certificato TLS per le richieste AI.
+    pub fn ai_insecure_tls(&self) -> bool {
+        self.file.get_bool("ai/insecure_tls").unwrap_or(false)
+    }
+
+    pub fn set_ai_insecure_tls(&mut self, value: bool) -> bool {
+        self.set("ai/insecure_tls", SettingValue::Bool(value))
+    }
+
     /// Menu LaTeX compatto (`menu::LATEX_COMPACT`).
     pub fn latex_menu_compact(&self) -> bool {
         self.file

@@ -3551,3 +3551,5 @@ strings:
   "Nessuna occorrenza": "कोई मिलान नहीं"
   "Premi Ctrl+F per cercare": "खोजने के लिए Ctrl+F दबाएँ"
   "Cerca: {} di {} occorrenze": "खोजें: {} में से {} मिलान"
+  "Ignora verifica certificato TLS (proxy/rete locale)": "TLS प्रमाणपत्र सत्यापन अनदेखा करें (स्थानीय प्रॉक्सी/नेटवर्क)"
+  "Disattiva il controllo dei certificati HTTPS per le richieste AI; usalo solo con proxy locali o reti fidate.": "AI अनुरोधों के लिए HTTPS प्रमाणपत्र जाँच अक्षम करता है; इसका उपयोग केवल स्थानीय प्रॉक्सी या विश्वसनीय नेटवर्क के साथ करें।"

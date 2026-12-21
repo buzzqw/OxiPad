@@ -1500,6 +1500,7 @@ mod tests {
             system: String::new(),
             max_tokens: 4096,
             thinking: false,
+            insecure_tls: false,
             messages: Vec::new(),
         });
         let limits = HostLimits {
@@ -1570,6 +1571,7 @@ mod tests {
             system: String::new(),
             max_tokens: 4096,
             thinking: false,
+            insecure_tls: false,
             messages: Vec::new(),
         });
         let limits = HostLimits {

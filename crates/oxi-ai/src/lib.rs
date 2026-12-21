@@ -68,6 +68,8 @@ pub struct ChatRequest {
     pub system: String,
     pub max_tokens: u32,
     pub thinking: bool,
+    /// Disattiva la verifica del certificato TLS (solo se scelto dall'utente).
+    pub insecure_tls: bool,
     pub messages: Vec<ChatMessage>,
 }
 
@@ -390,12 +392,13 @@ pub fn stream(
         .iter()
         .map(|(name, value)| (name.as_str(), value.as_str()))
         .collect();
-    let result = oxi_http::post_json_lines(
+    let result = oxi_http::post_json_lines_tls(
         &url,
         &header_refs,
         &body.to_string(),
         Duration::from_secs(20),
         Duration::from_secs(300),
+        request.insecure_tls,
         |line| {
             if cancel.load(Ordering::Relaxed) {
                 return false;
@@ -577,11 +580,12 @@ pub fn chat(request: &ChatRequest) -> Result<String, String> {
         .iter()
         .map(|(name, value)| (name.as_str(), value.as_str()))
         .collect();
-    let response = oxi_http::post_json(
+    let response = oxi_http::post_json_tls(
         &built.url,
         &header_refs,
         &built.body.to_string(),
         Duration::from_secs(60),
+        request.insecure_tls,
     )
     .map_err(friendly_error)?;
     parse_response(&request.provider, &response.body).map_err(|error| {
@@ -688,6 +692,15 @@ fn parse_openai_response(body: &str) -> Result<String, String> {
 }
 
 pub fn fetch_models(pid: &str, key: &str, base: &str) -> Result<Vec<String>, String> {
+    fetch_models_tls(pid, key, base, false)
+}
+
+pub fn fetch_models_tls(
+    pid: &str,
+    key: &str,
+    base: &str,
+    insecure_tls: bool,
+) -> Result<Vec<String>, String> {
     let timeout = Duration::from_secs(15);
     let key = key.trim();
     let (url, headers): (String, Vec<(&str, String)>) = match pid {
@@ -714,8 +727,8 @@ pub fn fetch_models(pid: &str, key: &str, base: &str) -> Result<Vec<String>, Str
         _ => (format!("{base}/v1/models"), Vec::new()),
     };
     let header_refs: Vec<(&str, &str)> = headers.iter().map(|(n, v)| (*n, v.as_str())).collect();
-    let response =
-        oxi_http::get_with_headers(&url, &header_refs, timeout).map_err(friendly_error)?;
+    let response = oxi_http::get_with_headers_tls(&url, &header_refs, timeout, insecure_tls)
+        .map_err(friendly_error)?;
     let value: Value = serde_json::from_str(&response.body).map_err(|e| e.to_string())?;
     let mut list: Vec<String> = match pid {
         "gemini" => value["models"]
@@ -771,6 +784,7 @@ mod tests {
             system: String::new(),
             max_tokens: 4096,
             thinking: false,
+            insecure_tls: false,
             messages: vec![ChatMessage::user("ciao")],
         }
     }

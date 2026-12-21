@@ -4925,6 +4925,7 @@ version = "1.0.0"
 name = "oxi-http"
 version = "1.0.0"
 dependencies = [
+ "rustls",
  "ureq",
 ]
 

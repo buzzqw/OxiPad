@@ -38,17 +38,97 @@ impl std::fmt::Display for HttpError {
 
 impl std::error::Error for HttpError {}
 
+/// Verificatore accettato solo quando l'utente abilita esplicitamente
+/// «ignora certificato TLS» (proxy/MITM o rete locale).
+#[derive(Debug)]
+struct NoVerify(std::sync::Arc<rustls::crypto::CryptoProvider>);
+
+impl rustls::client::danger::ServerCertVerifier for NoVerify {
+    fn verify_server_cert(
+        &self,
+        _: &rustls::pki_types::CertificateDer<'_>,
+        _: &[rustls::pki_types::CertificateDer<'_>],
+        _: &rustls::pki_types::ServerName<'_>,
+        _: &[u8],
+        _: rustls::pki_types::UnixTime,
+    ) -> Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
+        Ok(rustls::client::danger::ServerCertVerified::assertion())
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &rustls::pki_types::CertificateDer<'_>,
+        dss: &rustls::DigitallySignedStruct,
+    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls12_signature(
+            message,
+            cert,
+            dss,
+            &self.0.signature_verification_algorithms,
+        )
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &rustls::pki_types::CertificateDer<'_>,
+        dss: &rustls::DigitallySignedStruct,
+    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls13_signature(
+            message,
+            cert,
+            dss,
+            &self.0.signature_verification_algorithms,
+        )
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
+        self.0.signature_verification_algorithms.supported_schemes()
+    }
+}
+
+fn agent_builder(insecure_tls: bool) -> Result<ureq::AgentBuilder, HttpError> {
+    let mut builder =
+        ureq::AgentBuilder::new().user_agent(concat!("OxiPad/", env!("CARGO_PKG_VERSION")));
+    if insecure_tls {
+        // ring è il provider che ureq 2 usa già: niente secondo backend TLS.
+        #[allow(deprecated)]
+        let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
+        let config = rustls::ClientConfig::builder_with_provider(provider.clone())
+            .with_safe_default_protocol_versions()
+            .map_err(|error| HttpError::Network(format!("TLS: {error}")))?
+            .dangerous()
+            .with_custom_certificate_verifier(std::sync::Arc::new(NoVerify(provider)))
+            .with_no_client_auth();
+        builder = builder.tls_config(std::sync::Arc::new(config));
+    }
+    Ok(builder)
+}
+
+fn check_url(url: &str) -> Result<(), HttpError> {
+    if url.starts_with("http://") || url.starts_with("https://") {
+        Ok(())
+    } else {
+        Err(HttpError::Url(
+            "sono ammessi solo http:// e https://".into(),
+        ))
+    }
+}
+
 /// GET con timeout; accetta solo http/https e limita il corpo.
 pub fn get(url: &str, timeout: Duration) -> Result<HttpResponse, HttpError> {
-    if !(url.starts_with("http://") || url.starts_with("https://")) {
-        return Err(HttpError::Url(
-            "sono ammessi solo http:// e https://".into(),
-        ));
-    }
-    let agent = ureq::AgentBuilder::new()
-        .timeout(timeout)
-        .user_agent(concat!("OxiPad/", env!("CARGO_PKG_VERSION")))
-        .build();
+    get_tls(url, timeout, false)
+}
+
+/// Come [`get`], con verifica del certificato TLS disattivabile.
+pub fn get_tls(
+    url: &str,
+    timeout: Duration,
+    insecure_tls: bool,
+) -> Result<HttpResponse, HttpError> {
+    check_url(url)?;
+    let agent = agent_builder(insecure_tls)?.timeout(timeout).build();
     let response = agent.get(url).call().map_err(|error| match error {
         ureq::Error::Status(status, response) => {
             HttpError::Status(status, error_body(response, 500))
@@ -74,10 +154,7 @@ pub fn post_form(
         .map(|(key, value)| format!("{}={}", encode_query(key), encode_query(value)))
         .collect::<Vec<_>>()
         .join("&");
-    let agent = ureq::AgentBuilder::new()
-        .timeout(timeout)
-        .user_agent(concat!("OxiPad/", env!("CARGO_PKG_VERSION")))
-        .build();
+    let agent = agent_builder(false)?.timeout(timeout).build();
     let response = agent
         .post(url)
         .set("Content-Type", "application/x-www-form-urlencoded")
@@ -98,15 +175,19 @@ pub fn post_json(
     body: &str,
     timeout: Duration,
 ) -> Result<HttpResponse, HttpError> {
-    if !(url.starts_with("http://") || url.starts_with("https://")) {
-        return Err(HttpError::Url(
-            "sono ammessi solo http:// e https://".into(),
-        ));
-    }
-    let agent = ureq::AgentBuilder::new()
-        .timeout(timeout)
-        .user_agent(concat!("OxiPad/", env!("CARGO_PKG_VERSION")))
-        .build();
+    post_json_tls(url, headers, body, timeout, false)
+}
+
+/// Come [`post_json`], con verifica del certificato TLS disattivabile.
+pub fn post_json_tls(
+    url: &str,
+    headers: &[(&str, &str)],
+    body: &str,
+    timeout: Duration,
+    insecure_tls: bool,
+) -> Result<HttpResponse, HttpError> {
+    check_url(url)?;
+    let agent = agent_builder(insecure_tls)?.timeout(timeout).build();
     let mut request = agent.post(url).set("Content-Type", "application/json");
     for (name, value) in headers {
         request = request.set(name, value);
@@ -173,15 +254,18 @@ pub fn get_with_headers(
     headers: &[(&str, &str)],
     timeout: Duration,
 ) -> Result<HttpResponse, HttpError> {
-    if !(url.starts_with("http://") || url.starts_with("https://")) {
-        return Err(HttpError::Url(
-            "sono ammessi solo http:// e https://".into(),
-        ));
-    }
-    let agent = ureq::AgentBuilder::new()
-        .timeout(timeout)
-        .user_agent(concat!("OxiPad/", env!("CARGO_PKG_VERSION")))
-        .build();
+    get_with_headers_tls(url, headers, timeout, false)
+}
+
+/// Come [`get_with_headers`], con verifica del certificato TLS disattivabile.
+pub fn get_with_headers_tls(
+    url: &str,
+    headers: &[(&str, &str)],
+    timeout: Duration,
+    insecure_tls: bool,
+) -> Result<HttpResponse, HttpError> {
+    check_url(url)?;
+    let agent = agent_builder(insecure_tls)?.timeout(timeout).build();
     let mut request = agent.get(url);
     for (name, value) in headers {
         request = request.set(name, value);
@@ -207,15 +291,23 @@ pub fn post_json_lines(
     idle: Duration,
     on_line: impl FnMut(&str) -> bool,
 ) -> Result<(), HttpError> {
-    if !(url.starts_with("http://") || url.starts_with("https://")) {
-        return Err(HttpError::Url(
-            "sono ammessi solo http:// e https://".into(),
-        ));
-    }
-    let agent = ureq::AgentBuilder::new()
+    post_json_lines_tls(url, headers, body, connect, idle, false, on_line)
+}
+
+/// Come [`post_json_lines`], con verifica del certificato TLS disattivabile.
+pub fn post_json_lines_tls(
+    url: &str,
+    headers: &[(&str, &str)],
+    body: &str,
+    connect: Duration,
+    idle: Duration,
+    insecure_tls: bool,
+    on_line: impl FnMut(&str) -> bool,
+) -> Result<(), HttpError> {
+    check_url(url)?;
+    let agent = agent_builder(insecure_tls)?
         .timeout_connect(connect)
         .timeout_read(idle)
-        .user_agent(concat!("OxiPad/", env!("CARGO_PKG_VERSION")))
         .build();
     let mut request = agent.post(url).set("Content-Type", "application/json");
     for (name, value) in headers {
@@ -333,6 +425,12 @@ mod tests {
                 Ok(read) => data.extend_from_slice(&chunk[..read]),
             }
         }
+    }
+
+    #[test]
+    fn insecure_tls_agent_builder_is_available() {
+        assert!(agent_builder(false).is_ok());
+        assert!(agent_builder(true).is_ok());
     }
 
     #[test]

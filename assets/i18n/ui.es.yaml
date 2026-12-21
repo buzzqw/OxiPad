@@ -3553,3 +3553,5 @@ strings:
   "Nessuna occorrenza": "Ninguna coincidencia"
   "Premi Ctrl+F per cercare": "Pulsa Ctrl+F para buscar"
   "Cerca: {} di {} occorrenze": "Buscar: {} de {} coincidencias"
+  "Ignora verifica certificato TLS (proxy/rete locale)": "Ignorar la verificación del certificado TLS (proxy/red local)"
+  "Disattiva il controllo dei certificati HTTPS per le richieste AI; usalo solo con proxy locali o reti fidate.": "Desactiva la comprobación de certificados HTTPS para las solicitudes de IA; úsalo solo con proxies locales o redes de confianza."

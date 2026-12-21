@@ -10,3 +10,4 @@ publish = false
 
 [dependencies]
 ureq = { version = "2.12", default-features = true }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
