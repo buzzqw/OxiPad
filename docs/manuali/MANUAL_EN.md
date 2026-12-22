@@ -2036,7 +2036,7 @@ The "Save as" dialog automatically updates the suggested extension when you chan
 
 ### Conversions and plugin output
 
-Rich Text conversions (**Plugins → Rich text**) run on the selection, or on the whole document when nothing is selected. Conversions that produce a report or converted text — Markdown → HTML, Markdown → text, HTML → text, RTF → text — open a result dialog where the output is selectable (Ctrl+C works), **Copia output** copies the whole text to the clipboard and **Salva** writes it to a file (default name taken from the active document, with `.html` for HTML output and `.txt` otherwise). Document replacements (plain text → HTML) are applied directly to the editor and can be undone with Undo.
+Rich Text conversions (**Plugins → Rich text**, or the **Markdown → HTML** and **Markdown → text** entries at the bottom of the Markdown menu) run on the selection, or on the whole document when nothing is selected. Conversions that produce a report or converted text — Markdown → HTML, Markdown → text, HTML → text, RTF → text — open a result dialog where the output is selectable (Ctrl+C works), **Copia output** copies the whole text to the clipboard and **Salva** writes it to a file (default name taken from the active document, with `.html` for HTML output and `.txt` otherwise). Document replacements (plain text → HTML) are applied directly to the editor and can be undone with Undo.
 
 ### LyX documents (`.lyx`)
 
@@ -2780,6 +2780,8 @@ Every top-level menu and submenu, with each entry. Shortcuts are the ones bound 
 | Code Block | Fenced code block |
 | Table | Markdown table |
 | Horizontal Rule | `---` |
+| Markdown → HTML | Converts the selection/document and opens the HTML output dialog |
+| Markdown → text | Converts the selection/document to plain text (replaces in editor) |
 
 ### Window
 

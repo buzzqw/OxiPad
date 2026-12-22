@@ -3133,6 +3133,7 @@ strings:
   extra.all_branches: "Tutti i branch"
   extra.recent_commits: "Ultimi commit"
   extra.html_to_text: "HTML → testo"
+  extra.markdown_to_html: "Markdown → HTML"
   extra.markdown_to_text: "Markdown → testo"
   extra.rtf_to_text: "RTF → testo"
   extra.text_to_html: "Testo → HTML"

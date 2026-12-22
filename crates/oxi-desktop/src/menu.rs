@@ -3398,6 +3398,23 @@ fn markdown_menu() -> Vec<Entry> {
             "",
         ),
         w("Linea orizzontale", "\n---\n", "", ""),
+        Entry::Sep,
+        Entry::Item {
+            label: "Markdown → HTML".to_string(),
+            action: Action::Plugin("oxipad.richtext".to_string(), "to_html".to_string()),
+            shortcut: "".into(),
+            check: None,
+            enabled: true,
+            radio: false,
+        },
+        Entry::Item {
+            label: "Markdown → testo".to_string(),
+            action: Action::Plugin("oxipad.richtext".to_string(), "to_plain".to_string()),
+            shortcut: "".into(),
+            check: None,
+            enabled: true,
+            radio: false,
+        },
     ]
 }
 
@@ -4441,6 +4458,43 @@ mod tests {
         assert_eq!(
             submenu_tooltip_key("File recenti"),
             Some("oxipad.tooltip.open_recent")
+        );
+    }
+
+    #[test]
+    fn markdown_menu_exports_are_at_the_bottom_after_a_separator() {
+        let mut ctx = context();
+        ctx.mode = HighlightMode::Markdown;
+        let menus = build(&ctx);
+        let markdown = menus
+            .iter()
+            .find(|menu| menu.title == "Markdown")
+            .expect("menu Markdown");
+        let tail = &markdown.items[markdown.items.len() - 3..];
+        assert!(matches!(tail[0], Entry::Sep), "{tail:?}");
+        let Entry::Item {
+            label,
+            action: Action::Plugin(plugin, command),
+            ..
+        } = &tail[1]
+        else {
+            panic!("primo export non è una voce: {:?}", tail[1]);
+        };
+        assert_eq!(
+            (label.as_str(), plugin.as_str(), command.as_str()),
+            ("Markdown → HTML", "oxipad.richtext", "to_html")
+        );
+        let Entry::Item {
+            label,
+            action: Action::Plugin(plugin, command),
+            ..
+        } = &tail[2]
+        else {
+            panic!("secondo export non è una voce: {:?}", tail[2]);
+        };
+        assert_eq!(
+            (label.as_str(), plugin.as_str(), command.as_str()),
+            ("Markdown → testo", "oxipad.richtext", "to_plain")
         );
     }
 
