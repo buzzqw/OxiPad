@@ -1012,6 +1012,7 @@ enum ExportFormat {
     Odt,
     Html,
     Tex,
+    Xlsx,
 }
 
 impl ExportFormat {
@@ -1022,6 +1023,7 @@ impl ExportFormat {
             Self::Odt => "odt",
             Self::Html => "html",
             Self::Tex => "tex",
+            Self::Xlsx => "xlsx",
         }
     }
 
@@ -1032,6 +1034,19 @@ impl ExportFormat {
             Self::Odt => "OpenDocument Text",
             Self::Html => "HTML",
             Self::Tex => "LaTeX",
+            Self::Xlsx => "Excel XLSX",
+        }
+    }
+
+    fn from_extension(extension: &str) -> Option<Self> {
+        match extension.to_ascii_lowercase().as_str() {
+            "pdf" => Some(Self::Pdf),
+            "docx" => Some(Self::Docx),
+            "odt" => Some(Self::Odt),
+            "html" | "htm" => Some(Self::Html),
+            "tex" => Some(Self::Tex),
+            "xlsx" => Some(Self::Xlsx),
+            _ => None,
         }
     }
 }
@@ -1043,6 +1058,9 @@ const EXPORT_FORMATS: &[ExportFormat] = &[
     ExportFormat::Html,
     ExportFormat::Tex,
 ];
+
+/// Formati offerti da «Esporta come…» quando è attivo un foglio/CSV.
+const SPREADSHEET_EXPORT_FORMATS: &[ExportFormat] = &[ExportFormat::Xlsx];
 
 /// Sorgente scelto per il PDF di un documento Markdown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

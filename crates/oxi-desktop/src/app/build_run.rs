@@ -242,6 +242,9 @@ pub(crate) fn finish_generated_pdf(state: &mut State, path: &Path, bytes: &[u8])
 
 /// Esegue l'esportazione nel formato scelto e scrive il file.
 pub(crate) fn start_export(state: &mut State, format: ExportFormat, path: PathBuf) -> Task<Msg> {
+    if format == ExportFormat::Xlsx {
+        return export_as::convert_xlsx(state, path);
+    }
     let Some(text) = state
         .active_editor()
         .map(|editor| editor.text().to_string())
@@ -268,7 +271,7 @@ pub(crate) fn start_export(state: &mut State, format: ExportFormat, path: PathBu
             page_pdf_for(&state.settings, &text)
         }),
         ExportFormat::Html => Ok(export_html(&text, markdown_document, &title).into_bytes()),
-        ExportFormat::Docx | ExportFormat::Odt | ExportFormat::Tex => {
+        ExportFormat::Docx | ExportFormat::Odt | ExportFormat::Tex | ExportFormat::Xlsx => {
             return export_as::convert(state, format, path);
         }
     };

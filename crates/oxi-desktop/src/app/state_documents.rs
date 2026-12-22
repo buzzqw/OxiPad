@@ -630,6 +630,9 @@ impl State {
     pub(crate) fn menu_context(&self) -> menu::Context {
         let snapshot = self.model.snapshot();
         let editor = self.active_editor();
+        let active_sheet = snapshot
+            .active
+            .is_some_and(|tab| self.sheet_tabs.contains_key(&tab));
         let tabs = snapshot
             .tabs
             .iter()
@@ -697,6 +700,7 @@ impl State {
             .unwrap_or("UTF-8");
         menu::Context {
             has_doc: editor.is_some(),
+            sheet: active_sheet,
             has_path: active_path(self).is_some(),
             has_selection: editor.is_some_and(|e| !e.selection().is_empty()),
             read_only: editor.is_some_and(Editor::is_read_only),

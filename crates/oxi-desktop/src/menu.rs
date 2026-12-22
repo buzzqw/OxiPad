@@ -1066,6 +1066,8 @@ impl PreviewPosition {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Context {
     pub has_doc: bool,
+    /// La scheda attiva è un foglio di calcolo (CSV/XLSX/ODS).
+    pub sheet: bool,
     pub has_path: bool,
     pub has_selection: bool,
     pub read_only: bool,
@@ -1717,7 +1719,7 @@ fn file_menu(ctx: &Context) -> Vec<Entry> {
         .when(doc, "Stampa...", Action::Print, "Ctrl+P")
         .when(doc, "Anteprima di stampa", Action::PrintPreview, "")
         .when(doc, "Genera PDF", Action::GeneratePdf, "")
-        .when(doc, "Esporta come…", Action::ExportAs, "")
+        .when(doc || ctx.sheet, "Esporta come…", Action::ExportAs, "")
         .sep()
         .push("Chiudi", Action::Close, "Ctrl+W", None, doc)
         .push(
@@ -4160,6 +4162,7 @@ mod tests {
         Context {
             bibtex: false,
             has_doc: true,
+            sheet: false,
             has_path: true,
             has_selection: false,
             read_only: false,

@@ -4782,20 +4782,17 @@ fn export_writes_each_format() {
     isolate_network();
     let env = Env::new("esporta");
     let (mut state, mut rt) = fresh(&env, 995, Doc::Md);
+    set_text(
+        &mut state,
+        "# Titolo\n\nTesto **forte** e [OxiPad](https://example.org).\n\n| A | B |\n|---|---|\n| a_b | 1 |\n",
+    );
     let task = run_action(&mut state, Action::ExportAs);
     drive(&mut state, task, &mut rt);
     let chooser = state.chooser.as_ref().expect("chooser formati non aperto");
     assert_eq!(chooser.kind, ChooserKind::ExportFormat);
     assert_eq!(chooser.items.len(), EXPORT_FORMATS.len());
-    let pandoc = std::process::Command::new("pandoc")
-        .arg("--version")
-        .output()
-        .is_ok();
     let cases: [(usize, &str); 4] = [(2, "html"), (0, "docx"), (1, "odt"), (3, "tex")];
     for (index, extension) in cases {
-        if extension != "html" && !pandoc {
-            continue;
-        }
         let target = env.file(&format!("esportato.{extension}"));
         let _ = fs::remove_file(&target);
         SAVE_REPLY.with(|reply| *reply.borrow_mut() = Some(target.clone()));
@@ -4814,14 +4811,108 @@ fn export_writes_each_format() {
                 assert!(bytes.starts_with(b"PK"), "{extension} non è uno ZIP");
                 assert!(bytes.len() > 200, "{extension} troppo piccolo");
             }
-            // La struttura Markdown arriva nel formato di destinazione.
-            _ => assert!(
-                String::from_utf8_lossy(&bytes).contains("\\section"),
-                "titolo non convertito in sezione"
-            ),
+            // La struttura Markdown arriva nel formato di destinazione,
+            // dal convertitore nativo (link e header tabella in grassetto).
+            _ => {
+                let tex = String::from_utf8_lossy(&bytes);
+                assert!(
+                    tex.contains("\\section{Titolo}"),
+                    "titolo non convertito: {tex}"
+                );
+                assert!(
+                    tex.contains("\\href{https://example.org}{OxiPad}"),
+                    "link perso: {tex}"
+                );
+                assert!(
+                    tex.contains("\\textbf{A} & \\textbf{B}"),
+                    "header tabella non formattato: {tex}"
+                );
+            }
         }
     }
     SAVE_REPLY.with(|reply| *reply.borrow_mut() = None);
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+/// Con un CSV aperto come foglio, «File › Esporta come…» è attivo e
+/// offre Excel XLSX, scrivendo un file XLSX leggibile.
+#[test]
+fn csv_export_offers_and_writes_xlsx() {
+    isolate_network();
+    let env = Env::new("csv-xlsx");
+    fs::write(env.file("dati.csv"), "nome,valore\nalfa,1\nbeta,2\n").unwrap();
+    let (mut state, mut rt) = fresh(&env, 1701, Doc::Tex);
+    sheet_tab::open_path(&mut state, env.file("dati.csv"));
+    let tab = state
+        .active()
+        .filter(|tab| state.sheet_tabs.contains_key(tab))
+        .expect("CSV non aperto come foglio");
+    assert!(
+        state
+            .sheet_tabs
+            .get(&tab)
+            .is_some_and(|sheet| sheet.header == ["nome", "valore"]),
+        "intestazione CSV non caricata"
+    );
+    let menus = state.commands();
+    let export_enabled = menu::leaves(&menus).into_iter().find_map(|(path, entry)| {
+        (path == "File › Esporta come…")
+            .then_some(matches!(entry, menu::Entry::Item { enabled: true, .. }))
+    });
+    assert_eq!(
+        export_enabled,
+        Some(true),
+        "voce Esporta come… spenta sul foglio"
+    );
+
+    let task = run_action(&mut state, Action::ExportAs);
+    drive(&mut state, task, &mut rt);
+    let chooser = state.chooser.as_ref().expect("chooser formati non aperto");
+    assert_eq!(chooser.kind, ChooserKind::ExportFormat);
+    assert_eq!(chooser.items, vec!["Excel XLSX".to_string()]);
+    assert_eq!(chooser.data, vec!["xlsx".to_string()]);
+
+    let target = env.file("dati.xlsx");
+    let _ = fs::remove_file(&target);
+    SAVE_REPLY.with(|reply| *reply.borrow_mut() = Some(target.clone()));
+    let task = update(&mut state, Msg::ChooserPick(0));
+    drive(&mut state, task, &mut rt);
+    SAVE_REPLY.with(|reply| *reply.borrow_mut() = None);
+    let bytes = fs::read(&target).expect("XLSX non scritto");
+    assert!(bytes.starts_with(b"PK"), "XLSX non è uno ZIP");
+    let table = oxi_spreadsheet::book::read_sheet(&target, None).expect("XLSX illeggibile");
+    assert!(
+        table
+            .rows
+            .iter()
+            .any(|row| row.iter().any(|cell| cell == "alfa"))
+            && table
+                .rows
+                .iter()
+                .any(|row| row.iter().any(|cell| cell == "2")),
+        "dati mancanti nel XLSX: {:?}",
+        table.rows
+    );
+
+    // Anche un CSV aperto come testo semplice offre Excel XLSX in
+    // «File › Esporta come…» e lo scrive dal buffer corrente.
+    let (mut state, mut rt) = fresh(&env, 1702, Doc::Tex);
+    assert!(state.open_path_at(env.file("dati.csv"), 1, 1));
+    state.csv_ask = None;
+    let task = run_action(&mut state, Action::ExportAs);
+    drive(&mut state, task, &mut rt);
+    let chooser = state
+        .chooser
+        .as_ref()
+        .expect("chooser CSV testo non aperto");
+    assert_eq!(chooser.items, vec!["Excel XLSX".to_string()]);
+    let target = env.file("dati-testo.xlsx");
+    SAVE_REPLY.with(|reply| *reply.borrow_mut() = Some(target.clone()));
+    let task = update(&mut state, Msg::ChooserPick(0));
+    drive(&mut state, task, &mut rt);
+    SAVE_REPLY.with(|reply| *reply.borrow_mut() = None);
+    let bytes = fs::read(&target).expect("XLSX da CSV testo non scritto");
+    assert!(bytes.starts_with(b"PK"), "XLSX da CSV testo non valido");
     let _ = fs::remove_dir_all(&env.root);
 }
 

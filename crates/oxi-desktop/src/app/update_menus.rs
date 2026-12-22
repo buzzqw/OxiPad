@@ -964,7 +964,11 @@ pub(crate) fn update_menus(state: &mut State, msg: Msg) -> Task<Msg> {
                     }
                 }
                 ChooserKind::ExportFormat => {
-                    let Some(format) = EXPORT_FORMATS.get(index).copied() else {
+                    let Some(format) = chooser
+                        .data
+                        .get(index)
+                        .and_then(|extension| ExportFormat::from_extension(extension))
+                    else {
                         return Task::none();
                     };
                     return export_as::pick(state, format, false);
@@ -982,11 +986,12 @@ pub(crate) fn update_menus(state: &mut State, msg: Msg) -> Task<Msg> {
                     });
                 }
                 ChooserKind::ExportPlain => {
-                    let format = EXPORT_FORMATS
-                        .iter()
-                        .find(|f| chooser.data.first().is_some_and(|d| d == f.extension()));
+                    let format = chooser
+                        .data
+                        .first()
+                        .and_then(|extension| ExportFormat::from_extension(extension));
                     if let Some(format) = format {
-                        return export_as::pick(state, *format, true);
+                        return export_as::pick(state, format, true);
                     }
                 }
                 ChooserKind::Citation => {

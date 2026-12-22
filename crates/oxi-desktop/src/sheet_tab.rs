@@ -1242,6 +1242,11 @@ fn save_sheets(sheet: &SheetTab) -> Result<Vec<Sheet>, String> {
     Ok(sheets)
 }
 
+/// Esporta il foglio (tutti i suoi fogli) in XLSX.
+pub(crate) fn write_xlsx(sheet: &SheetTab, path: &Path) -> Result<(), String> {
+    write(sheet, path).map(|_| ())
+}
+
 /// Scrive il foglio in `path`, nel formato della sua estensione.
 fn write(sheet: &SheetTab, path: &Path) -> Result<String, String> {
     let current = sheet.current();

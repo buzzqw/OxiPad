@@ -1854,6 +1854,8 @@ When loading a CSV or TSV file for the first time, a wizard appears with:
 - Text encoding combo (UTF-8, Latin-1, Windows-1252, ...), auto-detected by the built-in detector
 - Raw text preview (first 15 rows) and real-time updated table preview
 
+**File → Export as… with a CSV/spreadsheet active:** the chooser offers **Excel XLSX** and writes the current sheet (all its sheets, preserving formulas) as an `.xlsx` workbook, without using external tools.
+
 **Multi-sheet files (XLSX/XLS):**
 If the file contains more than one sheet, a sheet selection dialog is shown before loading.
 
@@ -2036,7 +2038,7 @@ The "Save as" dialog automatically updates the suggested extension when you chan
 
 ### Conversions and plugin output
 
-Rich Text conversions (**Plugins → Rich text**, or the **Markdown → HTML**, **Markdown → text**, **Markdown → DOCX** and **Markdown → LaTeX** entries at the bottom of the Markdown menu) run on the selection, or on the whole document when nothing is selected. Conversions that produce a report or converted text — Markdown → HTML, Markdown → text, HTML → text, RTF → text — open a result dialog where the output is selectable (Ctrl+C works), **Copia output** copies the whole text to the clipboard and **Salva** writes it to a file (default name taken from the active document, with `.html` for HTML output and `.txt` otherwise). Document replacements (plain text → HTML) are applied directly to the editor and can be undone with Undo. **Markdown → DOCX** and **Markdown → LaTeX** save the whole active document through the native `oxi-build` converter in Rust, independently of pandoc: headings, bold/italic/strikethrough, inline code, links, lists (including nested and ordered start values), tables (padded cells, bold header), quotes, fenced code blocks, images (local images embedded in DOCX) and horizontal rules are preserved.
+Rich Text conversions (**Plugins → Rich text**, or the **Markdown → HTML**, **Markdown → text**, **Markdown → DOCX** and **Markdown → LaTeX** entries at the bottom of the Markdown menu) run on the selection, or on the whole document when nothing is selected. Conversions that produce a report or converted text — Markdown → HTML, Markdown → text, HTML → text, RTF → text — open a result dialog where the output is selectable (Ctrl+C works), **Copia output** copies the whole text to the clipboard and **Salva** writes it to a file (default name taken from the active document, with `.html` for HTML output and `.txt` otherwise). Document replacements (plain text → HTML) are applied directly to the editor and can be undone with Undo. **Markdown → DOCX** and **Markdown → LaTeX** save the whole active document through the native `oxi-build` converter in Rust, independently of pandoc. **File → Export as…** on a Markdown document uses the same native converter for DOCX, ODT and LaTeX (HTML remains the built-in renderer): headings, bold/italic/strikethrough, inline code, links, lists (including nested and ordered start values), tables (padded cells, bold header), quotes, fenced code blocks, images (local images embedded in DOCX) and horizontal rules are preserved.
 
 ### LyX documents (`.lyx`)
 

@@ -2100,21 +2100,16 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
             return Task::perform(save_as_dialog(name), Msg::GeneratePdfPicked);
         }
         Action::ExportAs => {
-            if state.active_editor().is_none() {
+            let formats = export_as::formats_for(state);
+            if formats.is_empty() {
                 state.status = "Nessun documento da esportare".to_string();
             } else {
                 state.chooser = Some(Chooser {
                     title: "Esporta come".to_string(),
-                    items: EXPORT_FORMATS
-                        .iter()
-                        .map(|f| f.label().to_string())
-                        .collect(),
+                    items: formats.iter().map(|f| f.label().to_string()).collect(),
                     kind: ChooserKind::ExportFormat,
                     filter: String::new(),
-                    data: EXPORT_FORMATS
-                        .iter()
-                        .map(|f| f.extension().to_string())
-                        .collect(),
+                    data: formats.iter().map(|f| f.extension().to_string()).collect(),
                 });
                 state.set_editor_keyboard(false);
             }
