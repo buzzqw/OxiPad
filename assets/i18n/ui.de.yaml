@@ -2039,6 +2039,7 @@ strings:
   "Finestre: documenti aperti da attivare": "Fenster: offene Dokumente zum Aktivieren"
   "Formato": "Format"
   "Formato:": "Format:"
+  "Formato non supportato: {}": "Nicht unterstütztes Format: {}"
   "Formatta il documento con il server LSP": "Dokument mit dem LSP-Server formatieren"
   "Formatta l'intero documento": "Ganzes Dokument formatieren"
   "Formatta la bibliografia .bib": ".bib-Bibliografie formatieren"

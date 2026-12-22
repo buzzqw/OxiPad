@@ -230,6 +230,10 @@ pub enum Action {
     MarkdownToc,
     MarkdownWikilink,
     MarkdownBacklinks,
+    /// «Markdown › Markdown → DOCX»: conversione nativa, senza pandoc.
+    MarkdownExportDocx,
+    /// «Markdown › Markdown → LaTeX»: conversione nativa, senza pandoc.
+    MarkdownExportLatex,
     RemoveMarkers,
     RemoveErrors,
     // Compila
@@ -3415,6 +3419,22 @@ fn markdown_menu() -> Vec<Entry> {
             enabled: true,
             radio: false,
         },
+        Entry::Item {
+            label: "Markdown → DOCX".to_string(),
+            action: Action::MarkdownExportDocx,
+            shortcut: "".into(),
+            check: None,
+            enabled: true,
+            radio: false,
+        },
+        Entry::Item {
+            label: "Markdown → LaTeX".to_string(),
+            action: Action::MarkdownExportLatex,
+            shortcut: "".into(),
+            check: None,
+            enabled: true,
+            radio: false,
+        },
     ]
 }
 
@@ -4470,7 +4490,7 @@ mod tests {
             .iter()
             .find(|menu| menu.title == "Markdown")
             .expect("menu Markdown");
-        let tail = &markdown.items[markdown.items.len() - 3..];
+        let tail = &markdown.items[markdown.items.len() - 5..];
         assert!(matches!(tail[0], Entry::Sep), "{tail:?}");
         let Entry::Item {
             label,
@@ -4495,6 +4515,20 @@ mod tests {
         assert_eq!(
             (label.as_str(), plugin.as_str(), command.as_str()),
             ("Markdown → testo", "oxipad.richtext", "to_plain")
+        );
+        let Entry::Item { label, action, .. } = &tail[3] else {
+            panic!("export DOCX non è una voce: {:?}", tail[3]);
+        };
+        assert_eq!(
+            (label.as_str(), action),
+            ("Markdown → DOCX", &Action::MarkdownExportDocx)
+        );
+        let Entry::Item { label, action, .. } = &tail[4] else {
+            panic!("export LaTeX non è una voce: {:?}", tail[4]);
+        };
+        assert_eq!(
+            (label.as_str(), action),
+            ("Markdown → LaTeX", &Action::MarkdownExportLatex)
         );
     }
 

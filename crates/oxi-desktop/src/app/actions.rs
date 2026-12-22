@@ -2119,6 +2119,12 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
                 state.set_editor_keyboard(false);
             }
         }
+        Action::MarkdownExportDocx => {
+            return export_as::pick_native(state, ExportFormat::Docx);
+        }
+        Action::MarkdownExportLatex => {
+            return export_as::pick_native(state, ExportFormat::Tex);
+        }
         Action::Build => return start_build(state),
         Action::Run => return start_build_mode(state, BuildMode::Run),
         Action::BuildOnly => return start_build_mode(state, BuildMode::Build),

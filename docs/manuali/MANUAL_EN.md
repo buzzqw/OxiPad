@@ -2036,7 +2036,7 @@ The "Save as" dialog automatically updates the suggested extension when you chan
 
 ### Conversions and plugin output
 
-Rich Text conversions (**Plugins → Rich text**, or the **Markdown → HTML** and **Markdown → text** entries at the bottom of the Markdown menu) run on the selection, or on the whole document when nothing is selected. Conversions that produce a report or converted text — Markdown → HTML, Markdown → text, HTML → text, RTF → text — open a result dialog where the output is selectable (Ctrl+C works), **Copia output** copies the whole text to the clipboard and **Salva** writes it to a file (default name taken from the active document, with `.html` for HTML output and `.txt` otherwise). Document replacements (plain text → HTML) are applied directly to the editor and can be undone with Undo.
+Rich Text conversions (**Plugins → Rich text**, or the **Markdown → HTML**, **Markdown → text**, **Markdown → DOCX** and **Markdown → LaTeX** entries at the bottom of the Markdown menu) run on the selection, or on the whole document when nothing is selected. Conversions that produce a report or converted text — Markdown → HTML, Markdown → text, HTML → text, RTF → text — open a result dialog where the output is selectable (Ctrl+C works), **Copia output** copies the whole text to the clipboard and **Salva** writes it to a file (default name taken from the active document, with `.html` for HTML output and `.txt` otherwise). Document replacements (plain text → HTML) are applied directly to the editor and can be undone with Undo. **Markdown → DOCX** and **Markdown → LaTeX** save the whole active document through the native `oxi-build` converter in Rust, independently of pandoc: headings, bold/italic/strikethrough, inline code, links, lists (including nested and ordered start values), tables (padded cells, bold header), quotes, fenced code blocks, images (local images embedded in DOCX) and horizontal rules are preserved.
 
 ### LyX documents (`.lyx`)
 
@@ -2782,6 +2782,8 @@ Every top-level menu and submenu, with each entry. Shortcuts are the ones bound 
 | Horizontal Rule | `---` |
 | Markdown → HTML | Converts the selection/document and opens the HTML output dialog |
 | Markdown → text | Converts the selection/document to plain text (replaces in editor) |
+| Markdown → DOCX | Saves the document as a Word DOCX through the native Rust converter (no pandoc; local images embedded) |
+| Markdown → LaTeX | Saves the document as a LaTeX fragment through the native Rust converter (no pandoc; `graphicx`, `[normalem]{ulem}` and `hyperref` packages for images, strikethrough and links) |
 
 ### Window
 

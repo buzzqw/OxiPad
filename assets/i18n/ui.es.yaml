@@ -2039,6 +2039,7 @@ strings:
   "Finestre: documenti aperti da attivare": "Ventanas: documentos abiertos para activar"
   "Formato": "Formato"
   "Formato:": "Formato:"
+  "Formato non supportato: {}": "Formato no compatible: {}"
   "Formatta il documento con il server LSP": "Formatear el documento con el servidor LSP"
   "Formatta l'intero documento": "Formatear todo el documento"
   "Formatta la bibliografia .bib": "Formatear la bibliografía .bib"

@@ -1171,6 +1171,8 @@ enum Msg {
     WikilinkPicked(Option<PathBuf>),
     /// Esito del dialogo di salvataggio dopo la scelta del formato.
     ExportFormatPicked(ExportFormat, Option<PathBuf>),
+    /// Esito del salvataggio nativo (senza pandoc) dal menu Markdown.
+    MarkdownExportPicked(ExportFormat, Option<PathBuf>),
     Bar(bar_dialogs::BarMsg),
     ExportFinished(String),
     ExportDone(PathBuf, Result<(), String>),
@@ -6777,11 +6779,17 @@ fn rich_blocks(blocks: &[oxi_build::markdown_doc::Block]) -> Vec<oxi_pdf::RichBl
 
 fn rich_runs(runs: &[oxi_build::markdown_doc::Run]) -> Vec<oxi_pdf::RichRun> {
     runs.iter()
-        .map(|run| oxi_pdf::RichRun {
-            text: run.text.clone(),
-            bold: run.bold,
-            italic: run.italic,
-            code: run.code,
+        .map(|run| {
+            let text = match &run.link {
+                Some(url) if run.text.trim() != url => format!("{} ({url})", run.text),
+                _ => run.text.clone(),
+            };
+            oxi_pdf::RichRun {
+                text,
+                bold: run.bold,
+                italic: run.italic,
+                code: run.code,
+            }
         })
         .collect()
 }

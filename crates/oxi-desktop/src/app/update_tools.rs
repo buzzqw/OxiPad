@@ -31,6 +31,7 @@ pub(crate) fn update_tools_handles(msg: &Msg) -> bool {
             | Msg::ExportDone(..)
             | Msg::ExportFinished(..)
             | Msg::ExportFormatPicked(..)
+            | Msg::MarkdownExportPicked(..)
             | Msg::ExternalTerminalDone(..)
             | Msg::FindClose
             | Msg::FindDock(..)
@@ -200,6 +201,13 @@ pub(crate) fn update_tools(state: &mut State, msg: Msg) -> Task<Msg> {
                 return Task::none();
             };
             return start_export(state, format, path);
+        }
+        Msg::MarkdownExportPicked(format, path) => {
+            let Some(path) = path else {
+                state.status = "Esportazione annullata".to_string();
+                return Task::none();
+            };
+            return export_as::convert_native(state, format, path);
         }
         Msg::ExportDone(path, result) => export_as::done(state, path, result),
         Msg::ExportCancel => export_as::cancel(state),

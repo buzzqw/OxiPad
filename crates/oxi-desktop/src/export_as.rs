@@ -57,6 +57,71 @@ pub fn pick(state: &mut State, format: ExportFormat, confirmed: bool) -> Task<Ms
     })
 }
 
+/// Esportazione nativa dal menu Markdown (DOCX/LaTeX): non passa da
+/// pandoc, usa direttamente i convertitori Rust di `oxi-build`.
+pub fn pick_native(state: &mut State, format: ExportFormat) -> Task<Msg> {
+    if busy(state) {
+        state.status = "Esportazione già in corso…".to_string();
+        return Task::none();
+    }
+    if state.active_editor().is_none() {
+        state.status = "Nessun documento da esportare".to_string();
+        return Task::none();
+    }
+    state.set_editor_keyboard(true);
+    let name = export_name_for(state, format);
+    state.status = format!("Esporta come {}: scegli dove salvare...", format.label());
+    Task::perform(save_as_dialog(name), move |path| {
+        Msg::MarkdownExportPicked(format, path)
+    })
+}
+
+/// Conversione Markdown → DOCX/LaTeX nativa (senza pandoc).
+pub fn convert_native(state: &mut State, format: ExportFormat, path: PathBuf) -> Task<Msg> {
+    if busy(state) {
+        state.status = "Esportazione già in corso…".to_string();
+        return Task::none();
+    }
+    let Some(text) = state.active_editor().map(|e| e.text().to_string()) else {
+        state.status = "Nessun documento da esportare".to_string();
+        return Task::none();
+    };
+    let path = path.with_extension(format.extension());
+    let cancel = CancelHandle::new();
+    state.export_cancel = Some(cancel.clone());
+    state.status = "Esportazione in corso…".to_string();
+    state.toast = Some((
+        "Esportazione in corso… (clic per annullare)".to_string(),
+        Instant::now(),
+        Some(Box::new(Msg::ExportCancel)),
+    ));
+    let (sender, receiver) = futures::channel::oneshot::channel();
+    let target = path.clone();
+    let base_dir = active_path(state).and_then(|path| path.parent().map(Path::to_path_buf));
+    std::thread::spawn(move || {
+        let result = if cancel.is_cancelled() {
+            Err("Esportazione annullata.".to_string())
+        } else {
+            match format {
+                ExportFormat::Docx => {
+                    oxi_build::markdown_doc::write_docx_in(&text, &target, base_dir.as_deref())
+                }
+                ExportFormat::Tex => oxi_build::markdown_doc::write_latex(&text, &target),
+                _ => Err(format!("Formato non supportato: {}", format.label())),
+            }
+        };
+        let _ = sender.send(result);
+    });
+    Task::perform(
+        async move {
+            receiver
+                .await
+                .unwrap_or_else(|_| Err("Esportazione interrotta.".to_string()))
+        },
+        move |result| Msg::ExportDone(path.clone(), result),
+    )
+}
+
 /// Avvia la conversione con pandoc.
 pub fn convert(state: &mut State, format: ExportFormat, path: PathBuf) -> Task<Msg> {
     if busy(state) {

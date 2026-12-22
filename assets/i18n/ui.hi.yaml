@@ -2572,6 +2572,7 @@ strings:
   "Finestre: documenti aperti da attivare": "विंडोज़: सक्रिय करने के लिए दस्तावेज़ खोलें"
   "Formato": "प्रारूप"
   "Formato:": "प्रारूप:"
+  "Formato non supportato: {}": "असमर्थित प्रारूप: {}"
   "Formatta il documento con il server LSP": "LSP सर्वर के साथ दस्तावेज़ को प्रारूपित करें"
   "Formatta l'intero documento": "संपूर्ण दस्तावेज़ को फ़ॉर्मेट करें"
   "Formatta la bibliografia .bib": ".बिब ग्रंथ सूची को प्रारूपित करें"

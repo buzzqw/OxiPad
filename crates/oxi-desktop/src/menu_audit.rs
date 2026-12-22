@@ -579,6 +579,20 @@ fn setup(env: &Env, state: &mut State, rt: &mut Runtime, action: &Action) {
         Action::ExportAs => {
             SAVE_REPLY.with(|r| *r.borrow_mut() = Some(env.file("esportato.txt")));
         }
+        Action::MarkdownExportDocx => {
+            set_text(
+                state,
+                "# Titolo\n\nTesto **forte** e [link](https://example.org).\n",
+            );
+            SAVE_REPLY.with(|r| *r.borrow_mut() = Some(env.file("markdown-export.docx")));
+        }
+        Action::MarkdownExportLatex => {
+            set_text(
+                state,
+                "# Titolo\n\nTesto **forte** e [link](https://example.org).\n",
+            );
+            SAVE_REPLY.with(|r| *r.borrow_mut() = Some(env.file("markdown-export.tex")));
+        }
         Action::ProjectTasks => {
             fs::write(env.file("Makefile"), "saluta:\n\techo ciao-task\n").unwrap();
         }
@@ -1947,6 +1961,31 @@ fn check(
                 exported.contains("<html"),
                 "HTML non scritto ({} byte)",
                 exported.len()
+            );
+        }
+        Action::MarkdownExportDocx => {
+            let target = env.file("markdown-export.docx");
+            let bytes = fs::read(&target).map_err(|e| format!("DOCX non scritto: {e}"))?;
+            ensure!(
+                bytes.starts_with(b"PK") && bytes.len() > 200,
+                "DOCX non valido ({} byte)",
+                bytes.len()
+            );
+            ensure!(
+                state.status.contains("completata") || state.info.is_some(),
+                "esito non mostrato: {:?}",
+                state.status
+            );
+        }
+        Action::MarkdownExportLatex => {
+            let target = env.file("markdown-export.tex");
+            let exported =
+                fs::read_to_string(&target).map_err(|e| format!("TeX non scritto: {e}"))?;
+            ensure!(
+                exported.contains("\\section{Titolo}")
+                    && exported.contains("\\textbf{forte}")
+                    && exported.contains("\\href{https://example.org}{link}"),
+                "LaTeX non convertito: {exported}"
             );
         }
         Action::ProjectTasks => {
@@ -4590,6 +4629,8 @@ fn every_action_variant_is_in_a_menu_or_allowlisted() {
         "MarkdownToc",
         "MarkdownWikilink",
         "MarkdownBacklinks",
+        "MarkdownExportDocx",
+        "MarkdownExportLatex",
         "RemoveMarkers",
         "RemoveErrors",
         "Build",

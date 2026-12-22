@@ -2295,6 +2295,7 @@ strings:
   "Finestre: documenti aperti da attivare": "Windows: open documents to activate"
   "Formato": "Format"
   "Formato:": "Format:"
+  "Formato non supportato: {}": "Unsupported format: {}"
   "Formatta il documento con il server LSP": "Format the document with the LSP server"
   "Formatta l'intero documento": "Format the whole document"
   "Formatta la bibliografia .bib": "Format the .bib bibliography"

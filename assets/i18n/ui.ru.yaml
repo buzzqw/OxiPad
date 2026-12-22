@@ -2572,6 +2572,7 @@ strings:
   "Finestre: documenti aperti da attivare": "Windows: откройте документы для активации"
   "Formato": "Формат"
   "Formato:": "Формат:"
+  "Formato non supportato: {}": "Неподдерживаемый формат: {}"
   "Formatta il documento con il server LSP": "Отформатируйте документ с помощью LSP-сервера."
   "Formatta l'intero documento": "Форматировать весь документ"
   "Formatta la bibliografia .bib": "Отформатируйте библиографию .bib"

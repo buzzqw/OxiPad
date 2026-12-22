@@ -22,6 +22,8 @@ pub struct Run {
     pub italic: bool,
     pub strike: bool,
     pub code: bool,
+    /// URL di destinazione quando il run fa parte di un link.
+    pub link: Option<String>,
 }
 
 impl Run {
@@ -64,6 +66,7 @@ struct Style {
     emphasis: usize,
     strong: usize,
     strike: usize,
+    link: Option<String>,
 }
 
 impl Style {
@@ -74,6 +77,7 @@ impl Style {
             italic: self.emphasis > 0,
             strike: self.strike > 0,
             code: false,
+            link: self.link.clone(),
         }
     }
 }
@@ -84,6 +88,7 @@ fn push_run(runs: &mut Vec<Run>, run: Run) {
     }
     if let Some(last) = runs.last_mut()
         && last.flags() == run.flags()
+        && last.link == run.link
     {
         last.text.push_str(&run.text);
     } else {
@@ -230,7 +235,7 @@ fn parser_options() -> Options {
 pub fn parse(markdown: &str) -> Vec<Block> {
     let mut stack = vec![Container::Doc(Vec::new())];
     let mut style = Style::default();
-    let mut links: Vec<(String, usize)> = Vec::new();
+    let mut links: Vec<Option<String>> = Vec::new();
     let mut images: Vec<(String, usize)> = Vec::new();
 
     for event in Parser::new_ext(markdown, parser_options()) {
@@ -285,7 +290,10 @@ pub fn parse(markdown: &str) -> Vec<Block> {
                 Tag::Strong => style.strong += 1,
                 Tag::Strikethrough => style.strike += 1,
                 Tag::Link { dest_url, .. } => {
-                    links.push((dest_url.to_string(), current_inline_len(&stack)));
+                    links.push(style.link.clone());
+                    let target = (!dest_url.is_empty() && !dest_url.starts_with('#'))
+                        .then(|| dest_url.to_string());
+                    style.link = target;
                 }
                 Tag::Image { dest_url, .. } => {
                     images.push((dest_url.to_string(), current_inline_len(&stack)));
@@ -407,8 +415,8 @@ pub fn parse(markdown: &str) -> Vec<Block> {
                 TagEnd::Strong => style.strong = style.strong.saturating_sub(1),
                 TagEnd::Strikethrough => style.strike = style.strike.saturating_sub(1),
                 TagEnd::Link => {
-                    if let Some((url, start)) = links.pop() {
-                        append_link(&mut stack, &style, &url, start);
+                    if let Some(previous) = links.pop() {
+                        style.link = previous;
                     }
                 }
                 TagEnd::Image => {
@@ -475,28 +483,6 @@ fn append_run(stack: &mut [Container], run: Run) {
         }
         if let Container::Item { pending, .. } = container {
             push_run(pending, run);
-            return;
-        }
-    }
-}
-
-fn append_link(stack: &mut [Container], style: &Style, url: &str, start: usize) {
-    if url.is_empty() || url.starts_with('#') {
-        return;
-    }
-    for container in stack.iter_mut().rev() {
-        if let Some(runs) = inline_runs(container) {
-            let shown = take_tail(runs, start);
-            if shown.trim() != url {
-                push_run(runs, style.run(format!(" ({url})")));
-            }
-            return;
-        }
-        if let Container::Item { pending, .. } = container {
-            let shown = take_tail(pending, start);
-            if shown.trim() != url {
-                push_run(pending, style.run(format!(" ({url})")));
-            }
             return;
         }
     }
@@ -658,10 +644,12 @@ fn load_embedded_image(url: &str, base: Option<&Path>) -> Option<EmbeddedImage> 
 
 struct DocxWriter {
     body: String,
-    ordered_starts: Vec<u64>,
+    ordered_starts: Vec<(usize, u64)>,
     base: Option<PathBuf>,
     images: Vec<EmbeddedImage>,
     image_rids: HashMap<String, (String, u32, u32, usize)>,
+    hyperlinks: Vec<String>,
+    hyperlink_ids: HashMap<String, String>,
 }
 
 impl DocxWriter {
@@ -672,7 +660,20 @@ impl DocxWriter {
             base: base.map(Path::to_path_buf),
             images: Vec::new(),
             image_rids: HashMap::new(),
+            hyperlinks: Vec::new(),
+            hyperlink_ids: HashMap::new(),
         }
+    }
+
+    /// Identificativo di relazione esterna per un URL (deduplicato).
+    fn hyperlink_id(&mut self, url: &str) -> String {
+        if let Some(id) = self.hyperlink_ids.get(url) {
+            return id.clone();
+        }
+        let id = format!("rIdL{}", self.hyperlinks.len() + 1);
+        self.hyperlinks.push(url.to_string());
+        self.hyperlink_ids.insert(url.to_string(), id.clone());
+        id
     }
 
     /// `(rId, larghezza EMU, altezza EMU)` di un'immagine locale, o `None`
@@ -717,7 +718,14 @@ impl DocxWriter {
         if run.text.is_empty() {
             return;
         }
+        let link = run.link.as_deref().map(|url| self.hyperlink_id(url));
+        if let Some(id) = &link {
+            self.body.push_str(&format!("<w:hyperlink r:id=\"{id}\">"));
+        }
         self.body.push_str("<w:r><w:rPr>");
+        if link.is_some() {
+            self.body.push_str("<w:rStyle w:val=\"Hyperlink\"/>");
+        }
         if run.bold || force_bold {
             self.body.push_str("<w:b/>");
         }
@@ -747,6 +755,9 @@ impl DocxWriter {
             }
         }
         self.body.push_str("</w:r>");
+        if link.is_some() {
+            self.body.push_str("</w:hyperlink>");
+        }
     }
 
     fn code(&mut self, text: &str) {
@@ -777,7 +788,7 @@ impl DocxWriter {
             return;
         }
         let num_id = if ordered {
-            self.ordered_starts.push(start.max(1));
+            self.ordered_starts.push((level.min(8), start.max(1)));
             self.ordered_starts.len() + 1
         } else {
             1
@@ -822,30 +833,48 @@ impl DocxWriter {
     }
 
     fn table(&mut self, header: &[Vec<Run>], rows: &[Vec<Vec<Run>>]) {
-        self.body.push_str(
+        let columns = header
+            .len()
+            .max(rows.iter().map(Vec::len).max().unwrap_or(0));
+        if columns == 0 {
+            return;
+        }
+        // Larghezza utile A4 (11906 twip meno i margini da 1134 per lato):
+        // `<w:tblGrid>` e larghezze esplicite evitano che LibreOffice/Word
+        // comprimano le colonne successive alla prima.
+        const USABLE_TWIPS: usize = 9638;
+        let cell_width = (USABLE_TWIPS / columns).max(1);
+        self.body.push_str(&format!(
             "<w:tbl><w:tblPr><w:tblStyle w:val=\"TableGrid\"/>\
-             <w:tblW w:w=\"0\" w:type=\"auto\"/><w:tblBorders>",
-        );
+             <w:tblW w:w=\"{USABLE_TWIPS}\" w:type=\"dxa\"/><w:tblBorders>"
+        ));
         for edge in ["top", "left", "bottom", "right", "insideH", "insideV"] {
             self.body.push_str(&format!(
                 "<w:{edge} w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"808080\"/>"
             ));
         }
-        self.body.push_str("</w:tblBorders></w:tblPr>");
+        self.body.push_str("</w:tblBorders></w:tblPr><w:tblGrid>");
+        for _ in 0..columns {
+            self.body
+                .push_str(&format!("<w:gridCol w:w=\"{cell_width}\"/>"));
+        }
+        self.body.push_str("</w:tblGrid>");
         if !header.is_empty() {
-            self.row(header, true);
+            self.row(header, true, columns, cell_width);
         }
         for row in rows {
-            self.row(row, false);
+            self.row(row, false, columns, cell_width);
         }
         self.body.push_str("</w:tbl><w:p/>");
     }
 
-    fn row(&mut self, cells: &[Vec<Run>], header: bool) {
+    fn row(&mut self, cells: &[Vec<Run>], header: bool, columns: usize, cell_width: usize) {
         self.body.push_str("<w:tr>");
-        for cell in cells {
-            self.body
-                .push_str("<w:tc><w:tcPr><w:tcW w:w=\"0\" w:type=\"auto\"/></w:tcPr><w:p>");
+        for index in 0..columns {
+            let cell = cells.get(index).map_or(&[][..], Vec::as_slice);
+            self.body.push_str(&format!(
+                "<w:tc><w:tcPr><w:tcW w:w=\"{cell_width}\" w:type=\"dxa\"/></w:tcPr><w:p>"
+            ));
             self.runs(cell, header);
             self.body.push_str("</w:p></w:tc>");
         }
@@ -972,11 +1001,11 @@ impl DocxWriter {
         }
         out.push_str("</w:abstractNum>");
         out.push_str("<w:num w:numId=\"1\"><w:abstractNumId w:val=\"0\"/></w:num>");
-        for (index, start) in self.ordered_starts.iter().enumerate() {
+        for (index, (level, start)) in self.ordered_starts.iter().enumerate() {
             let number = index + 2;
             out.push_str(&format!(
                 "<w:num w:numId=\"{number}\"><w:abstractNumId w:val=\"1\"/>\
-                 <w:lvlOverride w:ilvl=\"0\"><w:startOverride w:val=\"{start}\"/></w:lvlOverride></w:num>"
+                 <w:lvlOverride w:ilvl=\"{level}\"><w:startOverride w:val=\"{start}\"/></w:lvlOverride></w:num>"
             ));
         }
         out.push_str("</w:numbering>");
@@ -1022,6 +1051,8 @@ fn docx_styles() -> String {
          <w:pPr><w:pBdr><w:bottom w:val=\"single\" w:sz=\"6\" w:space=\"1\" w:color=\"808080\"/></w:pBdr></w:pPr></w:style>\
          <w:style w:type=\"paragraph\" w:styleId=\"ListParagraph\"><w:name w:val=\"List Paragraph\"/>\
          <w:basedOn w:val=\"Normal\"/><w:pPr><w:spacing w:after=\"0\"/></w:pPr></w:style>\
+         <w:style w:type=\"character\" w:styleId=\"Hyperlink\"><w:name w:val=\"Hyperlink\"/>\
+         <w:rPr><w:color w:val=\"0563C1\"/><w:u w:val=\"single\"/></w:rPr></w:style>\
          <w:style w:type=\"table\" w:styleId=\"TableGrid\"><w:name w:val=\"Table Grid\"/></w:style>\
          </w:styles>",
     );
@@ -1106,6 +1137,13 @@ pub fn write_docx_in(markdown: &str, path: &Path, base: Option<&Path>) -> Result
             name.strip_prefix("word/").unwrap_or(name)
         ));
     }
+    for (index, url) in writer.hyperlinks.iter().enumerate() {
+        document_rels.push_str(&format!(
+            "<Relationship Id=\"rIdL{}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink\" Target=\"{}\" TargetMode=\"External\"/>",
+            index + 1,
+            xml_escape(url)
+        ));
+    }
     document_rels.push_str("</Relationships>");
     let mut entries: Vec<(&str, &[u8], bool)> = vec![
         ("[Content_Types].xml", content_types.as_bytes(), false),
@@ -1173,7 +1211,13 @@ fn odt_run(run: &Run) -> String {
     } else {
         None
     };
-    let text = odt_text(&run.text);
+    let mut raw = run.text.clone();
+    if let Some(url) = &run.link
+        && raw.trim() != url
+    {
+        raw.push_str(&format!(" ({url})"));
+    }
+    let text = odt_text(&raw);
     match style {
         Some(style) => format!("<text:span text:style-name=\"{style}\">{text}</text:span>"),
         None => text,
@@ -1458,45 +1502,63 @@ fn tex_escape(text: &str) -> String {
             '%' => out.push_str("\\%"),
             '~' => out.push_str("\\textasciitilde{}"),
             '^' => out.push_str("\\textasciicircum{}"),
+            '☑' => out.push_str("{[x]}"),
+            '☐' => out.push_str("{[ ]}"),
+            '—' => out.push_str("---"),
+            '–' => out.push_str("--"),
+            '“' => out.push_str("``"),
+            '”' => out.push_str("''"),
+            '‘' => out.push('`'),
+            '’' => out.push('\''),
+            '…' => out.push_str("\\dots{}"),
+            '\u{00a0}' => out.push('~'),
             _ => out.push(ch),
         }
     }
     out
 }
 
-fn tex_runs(runs: &[Run]) -> String {
+fn tex_runs(runs: &[Run], hard_break: &str) -> String {
     let mut out = String::new();
     for run in runs {
-        let text = tex_escape(&run.text);
-        let text = if run.code {
-            format!("\\texttt{{{text}}}")
-        } else {
-            text
-        };
-        let text = if run.italic {
-            format!("\\textit{{{text}}}")
-        } else {
-            text
-        };
-        let text = if run.strike {
-            format!("\\sout{{{text}}}")
-        } else {
-            text
-        };
-        if run.bold {
-            out.push_str(&format!("\\textbf{{{text}}}"));
-        } else {
-            out.push_str(&text);
+        let mut text = run
+            .text
+            .split('\n')
+            .map(tex_escape)
+            .collect::<Vec<_>>()
+            .join(hard_break);
+        if run.code {
+            text = format!("\\texttt{{{text}}}");
         }
+        if run.italic {
+            text = format!("\\textit{{{text}}}");
+        }
+        if run.strike {
+            text = format!("\\sout{{{text}}}");
+        }
+        if run.bold {
+            text = format!("\\textbf{{{text}}}");
+        }
+        if let Some(url) = &run.link {
+            text = format!("\\href{{{}}}{{{text}}}", tex_escape(url));
+        }
+        out.push_str(&text);
     }
     out
 }
 
-fn tex_blocks(blocks: &[Block], out: &mut String, indent: usize, depth: usize) {
+fn trim_trailing_blank(out: &mut String) {
+    while out.ends_with("\n\n") {
+        out.pop();
+    }
+}
+
+fn tex_blocks(blocks: &[Block], out: &mut String, indent: usize, depth: usize, enum_depth: usize) {
     if depth > 128 {
         return;
     }
     let pad = " ".repeat(indent);
+    let line_break = "\\\\\n";
     for block in blocks {
         match block {
             Block::Heading { level, runs } => {
@@ -1507,14 +1569,18 @@ fn tex_blocks(blocks: &[Block], out: &mut String, indent: usize, depth: usize) {
                     4 => "paragraph",
                     _ => "subparagraph",
                 };
-                out.push_str(&format!("{pad}\\{command}{{{}}}\n\n", tex_runs(runs)));
+                out.push_str(&format!(
+                    "{pad}\\{command}{{{}}}\n\n",
+                    tex_runs(runs, line_break)
+                ));
             }
             Block::Paragraph(runs) => {
-                out.push_str(&format!("{pad}{}\n\n", tex_runs(runs)));
+                out.push_str(&format!("{pad}{}\n\n", tex_runs(runs, line_break)));
             }
             Block::Quote(blocks) => {
                 out.push_str(&format!("{pad}\\begin{{quote}}\n"));
-                tex_blocks(blocks, out, indent + 2, depth + 1);
+                tex_blocks(blocks, out, indent + 2, depth + 1, enum_depth);
+                trim_trailing_blank(out);
                 out.push_str(&format!("{pad}\\end{{quote}}\n\n"));
             }
             Block::Code { text, .. } => {
@@ -1522,15 +1588,35 @@ fn tex_blocks(blocks: &[Block], out: &mut String, indent: usize, depth: usize) {
                     "{pad}\\begin{{verbatim}}\n{text}\n{pad}\\end{{verbatim}}\n\n"
                 ));
             }
-            Block::List { ordered, items, .. } => {
+            Block::List {
+                ordered,
+                start,
+                items,
+            } => {
                 let environment = if *ordered { "enumerate" } else { "itemize" };
                 out.push_str(&format!("{pad}\\begin{{{environment}}}\n"));
+                if *ordered && *start > 1 {
+                    let counter = match enum_depth {
+                        0 => "enumi",
+                        1 => "enumii",
+                        2 => "enumiii",
+                        _ => "enumiv",
+                    };
+                    out.push_str(&format!(
+                        "{pad}  \\setcounter{{{counter}}}{{{}}}\n",
+                        start - 1
+                    ));
+                }
+                let child_enum_depth = enum_depth + usize::from(*ordered);
                 for item in items {
                     let mut first = true;
                     for block in item {
                         match block {
                             Block::Paragraph(runs) if first => {
-                                out.push_str(&format!("{pad}  \\item {}\n", tex_runs(runs)));
+                                out.push_str(&format!(
+                                    "{pad}  \\item {}\n",
+                                    tex_runs(runs, line_break)
+                                ));
                             }
                             Block::List {
                                 ordered,
@@ -1546,13 +1632,20 @@ fn tex_blocks(blocks: &[Block], out: &mut String, indent: usize, depth: usize) {
                                     out,
                                     indent + 2,
                                     depth + 1,
+                                    child_enum_depth,
                                 );
                             }
                             other => {
                                 if first {
                                     out.push_str(&format!("{pad}  \\item\n"));
                                 }
-                                tex_blocks(std::slice::from_ref(other), out, indent + 4, depth + 1);
+                                tex_blocks(
+                                    std::slice::from_ref(other),
+                                    out,
+                                    indent + 4,
+                                    depth + 1,
+                                    child_enum_depth,
+                                );
                             }
                         }
                         first = false;
@@ -1561,6 +1654,7 @@ fn tex_blocks(blocks: &[Block], out: &mut String, indent: usize, depth: usize) {
                         out.push_str(&format!("{pad}  \\item\n"));
                     }
                 }
+                trim_trailing_blank(out);
                 out.push_str(&format!("{pad}\\end{{{environment}}}\n\n"));
             }
             Block::Table { header, rows } => {
@@ -1576,20 +1670,25 @@ fn tex_blocks(blocks: &[Block], out: &mut String, indent: usize, depth: usize) {
                 ));
                 out.push_str(&format!("{pad}  \\hline\n"));
                 if !header.is_empty() {
-                    out.push_str(&format!(
-                        "{pad}  {} \\\\\n{pad}  \\hline\n",
-                        header
-                            .iter()
-                            .map(|cell| tex_runs(cell))
-                            .collect::<Vec<_>>()
-                            .join(" & ")
-                    ));
+                    let cells = header
+                        .iter()
+                        .map(|cell| {
+                            let body = tex_runs(cell, " ");
+                            if body.trim().is_empty() {
+                                String::new()
+                            } else {
+                                format!("\\textbf{{{body}}}")
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                        .join(" & ");
+                    out.push_str(&format!("{pad}  {cells} \\\\\n{pad}  \\hline\n"));
                 }
                 for row in rows {
                     out.push_str(&format!(
                         "{pad}  {} \\\\\n",
                         row.iter()
-                            .map(|cell| tex_runs(cell))
+                            .map(|cell| tex_runs(cell, " "))
                             .collect::<Vec<_>>()
                             .join(" & ")
                     ));
@@ -1605,7 +1704,9 @@ fn tex_blocks(blocks: &[Block], out: &mut String, indent: usize, depth: usize) {
                     tex_escape(alt)
                 ));
             }
-            Block::Rule => out.push_str(&format!("{pad}\\hrule\n\n")),
+            Block::Rule => out.push_str(&format!(
+                "{pad}\\par\\noindent\\rule{{0.5\\linewidth}}{{0.5pt}}\\par\n\n"
+            )),
         }
     }
 }
@@ -1615,7 +1716,7 @@ fn tex_blocks(blocks: &[Block], out: &mut String, indent: usize, depth: usize) {
 pub fn markdown_to_latex(markdown: &str) -> String {
     let blocks = parse(markdown);
     let mut out = String::new();
-    tex_blocks(&blocks, &mut out, 0, 0);
+    tex_blocks(&blocks, &mut out, 0, 0, 0);
     out.trim_end().to_string() + "\n"
 }
 
@@ -1917,8 +2018,114 @@ mod tests {
         );
         assert!(tex.contains("\\section{A \\& B}"), "{tex}");
         assert!(tex.contains("100\\%"), "{tex}");
-        assert!(tex.contains("https://example.org"), "{tex}");
+        assert!(tex.contains("\\href{https://example.org}{link}"), "{tex}");
         assert!(tex.contains("\\begin{enumerate}"), "{tex}");
         assert!(tex.contains("a\\_b"), "{tex}");
+    }
+
+    #[test]
+    fn links_keep_display_text_and_become_real_links() {
+        let markdown =
+            "Vedi [OxiPad **docs**](https://example.org/a?b=1&c=2) e <https://example.org>.";
+        let tex = markdown_to_latex(markdown);
+        assert!(
+            tex.contains("\\href{https://example.org/a?b=1\\&c=2}{OxiPad }"),
+            "{tex}"
+        );
+        assert!(
+            tex.contains("\\href{https://example.org/a?b=1\\&c=2}{\\textbf{docs}}"),
+            "{tex}"
+        );
+        assert!(
+            tex.contains("\\href{https://example.org}{https://example.org}"),
+            "{tex}"
+        );
+        assert!(tex.contains("Vedi "), "testo del link perso: {tex}");
+
+        let path = temp("docx-link", "link.docx");
+        write_docx(markdown, &path).unwrap();
+        let parts = xml_parts_are_well_formed(&path);
+        let document = parts
+            .iter()
+            .find(|(name, _)| name == "word/document.xml")
+            .map(|(_, text)| text.as_str())
+            .expect("document.xml");
+        assert!(
+            document.contains("<w:hyperlink r:id=\"rIdL1\">"),
+            "{document}"
+        );
+        assert!(document.contains(">OxiPad </w:t>"), "{document}");
+        assert!(document.contains(">docs</w:t>"), "{document}");
+        assert!(
+            document.contains(">https://example.org</w:t>"),
+            "{document}"
+        );
+        let rels = parts
+            .iter()
+            .find(|(name, _)| name == "word/_rels/document.xml.rels")
+            .map(|(_, text)| text.as_str())
+            .expect("document.xml.rels");
+        assert!(
+            rels.contains("Target=\"https://example.org/a?b=1&amp;c=2\" TargetMode=\"External\""),
+            "{rels}"
+        );
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn latex_handles_ordered_starts_tables_breaks_and_unicode() {
+        let tex = markdown_to_latex(
+            "3. tre\n4. quattro\n\n- [x] fatto\n- [ ] da fare\n\n\
+             | A | B |\n|---|---|\n| a_b | c |\n\n\
+             riga  \nnuova — “cit” …\n",
+        );
+        assert!(tex.contains("\\setcounter{enumi}{2}"), "{tex}");
+        assert!(tex.contains("\\item tre"), "{tex}");
+        assert!(tex.contains("\\item {[x]} fatto"), "{tex}");
+        assert!(tex.contains("\\item {[ ]} da fare"), "{tex}");
+        assert!(tex.contains("\\textbf{A} & \\textbf{B}"), "{tex}");
+        assert!(tex.contains("a\\_b & c"), "{tex}");
+        assert!(
+            tex.contains("riga\\\\\nnuova --- ``cit'' \\dots{}"),
+            "{tex}"
+        );
+        assert!(!tex.contains('☑') && !tex.contains('☐'), "{tex}");
+    }
+
+    #[test]
+    fn docx_pads_table_cells_and_keeps_nested_ordered_starts() {
+        let path = temp("docx-quality", "quality.docx");
+        write_docx(
+            "1. primo\n\n    3. terzo\n    4. quarto\n\n| A | B |\n|---|---|\n| solo |\n",
+            &path,
+        )
+        .unwrap();
+        let entries = zip_entries(&path);
+        let text = |name: &str| {
+            String::from_utf8(
+                entries
+                    .iter()
+                    .find(|(entry, _)| entry == name)
+                    .unwrap_or_else(|| panic!("manca {name}"))
+                    .1
+                    .clone(),
+            )
+            .unwrap()
+        };
+        let document = text("word/document.xml");
+        assert_eq!(
+            document.matches("<w:tc>").count(),
+            4,
+            "cella mancante nella riga: {document}"
+        );
+        assert!(document.contains("solo"), "{document}");
+        let numbering = text("word/numbering.xml");
+        assert!(
+            numbering.contains(
+                "<w:lvlOverride w:ilvl=\"1\"><w:startOverride w:val=\"3\"/></w:lvlOverride>"
+            ),
+            "{numbering}"
+        );
+        let _ = std::fs::remove_file(path);
     }
 }

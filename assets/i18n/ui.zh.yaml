@@ -2559,6 +2559,7 @@ strings:
   "Finestre: documenti aperti da attivare": "Windows：打开文档进行激活"
   "Formato": "格式"
   "Formato:": "格式："
+  "Formato non supportato: {}": "不支持的格式：{}"
   "Formatta il documento con il server LSP": "使用 LSP 服务器格式化文档"
   "Formatta l'intero documento": "设置整个文档的格式"
   "Formatta la bibliografia .bib": "设置 .bib 参考书目格式"
