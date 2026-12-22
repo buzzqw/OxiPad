@@ -188,6 +188,8 @@ impl State {
             replace_open: false,
             replace_text: String::new(),
             info: None,
+            info_editor: iced::widget::text_editor::Content::new(),
+            info_editor_source: String::new(),
             character_text: String::new(),
             status: String::new(),
             status_since: Instant::now(),

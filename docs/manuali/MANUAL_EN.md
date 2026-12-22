@@ -2034,6 +2034,10 @@ The "Save as" dialog automatically updates the suggested extension when you chan
 
 ## 23. Rich Text Editor
 
+### Conversions and plugin output
+
+Rich Text conversions (**Plugins → Rich text**) run on the selection, or on the whole document when nothing is selected. Conversions that produce a report or converted text — Markdown → HTML, Markdown → text, HTML → text, RTF → text — open a result dialog where the output is selectable (Ctrl+C works), **Copia output** copies the whole text to the clipboard and **Salva** writes it to a file (default name taken from the active document, with `.html` for HTML output and `.txt` otherwise). Document replacements (plain text → HTML) are applied directly to the editor and can be undone with Undo.
+
 ### LyX documents (`.lyx`)
 
 LyX files open as editable text documents (with XML-style highlighting for the LyX markup) and keep their original LyX format when saved. **File → Export as… → LaTeX (.tex)** converts the active `.lyx` document with the built-in native converter (document class, preamble, sections, lists, quotes, verbatim, emphasis/bold/typewriter, formulas, labels/refs/citations, includes, graphics, footnotes, URLs, floats with captions and raw ERT) without requiring pandoc. There is no Jodit/WebEngine WYSIWYG editor in the Rust build: documents are edited as text, and rich formats go through **File → Generate PDF / Export as…** (DOCX/ODT exports are produced by the built-in exporters and embed local PNG/JPEG/GIF/BMP/WebP images resolved against the source folder; remote or unreadable images keep their alt-text placeholder). Opening a `.docx`/`.odt` for editing as rich text is **not** supported — convert to Markdown/HTML first. (The old Python build's Jodit-based editor was dropped in the Rust rewrite.)

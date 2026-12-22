@@ -268,6 +268,26 @@ impl State {
         plugin_result_from_value(value)
     }
 
+    /// Allinea il contenuto selezionabile del dialogo informativo al suo testo:
+    /// ogni nuovo output (o errore) riparte da un editor pulito, mentre la
+    /// selezione resta quando il dialogo è lo stesso.
+    pub(crate) fn sync_info_editor(&mut self) {
+        match self.info.as_ref() {
+            None => {
+                if !self.info_editor_source.is_empty() {
+                    self.info_editor_source.clear();
+                    self.info_editor = iced::widget::text_editor::Content::new();
+                }
+            }
+            Some((_, body)) => {
+                if self.info_editor_source != *body {
+                    self.info_editor = iced::widget::text_editor::Content::with_text(body);
+                    self.info_editor_source = body.clone();
+                }
+            }
+        }
+    }
+
     /// Applica l'esito di un comando plugin (sincrono o asincrono) allo stato.
     pub(crate) fn deliver_plugin_result(
         &mut self,

@@ -34,7 +34,10 @@ pub(crate) fn update_menus_handles(msg: &Msg) -> bool {
             | Msg::HelpQuery(..)
             | Msg::HoverItem { .. }
             | Msg::HoverTop(..)
+            | Msg::InfoAction(..)
             | Msg::InfoClose
+            | Msg::InfoSave
+            | Msg::InfoSavePicked(..)
             | Msg::MenuScroll { .. }
             | Msg::OpenPopup { .. }
             | Msg::OpenSub(..)
@@ -1092,7 +1095,41 @@ pub(crate) fn update_menus(state: &mut State, msg: Msg) -> Task<Msg> {
         Msg::ReplaceInput(value) => state.replace_text = value,
         Msg::ReplaceOne => replace_current(state),
         Msg::ReplaceAll => replace_all(state),
-        Msg::InfoClose => state.info = None,
+        Msg::InfoAction(action) => {
+            if action.is_edit() {
+                return Task::none();
+            }
+            if matches!(
+                &action,
+                iced::widget::text_editor::Action::Click(_)
+                    | iced::widget::text_editor::Action::Drag(_)
+            ) {
+                state.set_editor_keyboard(false);
+            }
+            state.info_editor.perform(action);
+        }
+        Msg::InfoClose => {
+            state.info = None;
+            state.set_editor_keyboard(true);
+        }
+        Msg::InfoSave => {
+            if let Some((title, body)) = state.info.clone() {
+                let name = info_output_name(state, &title, &body);
+                return Task::perform(info_save_dialog(name), Msg::InfoSavePicked);
+            }
+        }
+        Msg::InfoSavePicked(path) => {
+            let Some(path) = path else {
+                return Task::none();
+            };
+            let Some((_, body)) = state.info.clone() else {
+                return Task::none();
+            };
+            match fs::write(&path, body.as_bytes()) {
+                Ok(()) => state.status = format!("Salvato: {}", path.display()),
+                Err(error) => state.status = format!("Errore salvataggio: {error}"),
+            }
+        }
         Msg::FileRenameReady(old, new, result) => {
             if let Ok(workspace) = result {
                 for (path, edits) in &workspace.edits {
@@ -1138,6 +1175,27 @@ pub(crate) fn update_menus(state: &mut State, msg: Msg) -> Task<Msg> {
         _ => unreachable!("variante fuori dal gruppo"),
     }
     Task::none()
+}
+
+/// Nome predefinito per salvare l'output di un dialogo informativo:
+/// stesso nome del documento attivo, `.html` per le conversioni verso HTML
+/// (o contenuti HTML) e `.txt` altrimenti.
+fn info_output_name(state: &State, title: &str, body: &str) -> String {
+    let lower_title = title.to_lowercase();
+    let trimmed = body.trim_start().to_ascii_lowercase();
+    let html = lower_title.contains("→ html")
+        || lower_title.contains("-> html")
+        || trimmed.starts_with("<!doctype html")
+        || trimmed.starts_with("<html");
+    let extension = if html { "html" } else { "txt" };
+    let stem = active_path(state)
+        .and_then(|path| {
+            path.file_stem()
+                .map(|stem| stem.to_string_lossy().into_owned())
+        })
+        .filter(|stem| !stem.is_empty())
+        .unwrap_or_else(|| "output".to_string());
+    format!("{stem}.{extension}")
 }
 
 /// Rinomina il file/cartella su disco e aggiorna i percorsi delle schede

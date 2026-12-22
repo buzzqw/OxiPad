@@ -1133,7 +1133,10 @@ enum Msg {
     ReplaceInput(String),
     ReplaceOne,
     ReplaceAll,
+    InfoAction(iced::widget::text_editor::Action),
     InfoClose,
+    InfoSave,
+    InfoSavePicked(Option<PathBuf>),
     CloseMenus,
     Tab(TabId),
     PanelEditor(usize, EditorMsg),
@@ -2124,6 +2127,9 @@ struct State {
     replace_open: bool,
     replace_text: String,
     info: Option<(String, String)>,
+    /// Testo selezionabile del dialogo informativo (output dei plugin).
+    info_editor: iced::widget::text_editor::Content,
+    info_editor_source: String,
     /// Corpo del pannello «Pannello caratteri» (pannello dock 22),
     /// ricalcolato al cursore in `character_panel::{toggle,refresh}`.
     character_text: String,
@@ -4232,6 +4238,7 @@ fn update_wrapped(state: &mut State, msg: Msg) -> Task<Msg> {
         state.set_editor_keyboard(true);
     }
     state.sync_modals();
+    state.sync_info_editor();
     let panel_task = update_panels::reconcile_panel_layout(state);
     state.sync_latex_layout();
     let task = Task::batch([task, panel_task]);
@@ -7994,6 +8001,20 @@ async fn save_as_dialog(name: String) -> Option<PathBuf> {
     return menu_audit::dialog_save(&name);
     #[cfg(not(test))]
     rfd::AsyncFileDialog::new()
+        .set_file_name(name)
+        .save_file()
+        .await
+        .map(|handle| handle.path().to_path_buf())
+}
+
+/// Salva il testo del dialogo informativo (output dei plugin) su un file.
+async fn info_save_dialog(name: String) -> Option<PathBuf> {
+    #[cfg(test)]
+    return menu_audit::dialog_save(&name);
+    #[cfg(not(test))]
+    rfd::AsyncFileDialog::new()
+        .add_filter("HTML", &["html", "htm"])
+        .add_filter("Testo", &["txt"])
         .set_file_name(name)
         .save_file()
         .await

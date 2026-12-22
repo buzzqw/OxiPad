@@ -4345,6 +4345,42 @@ fn save_all_asks_name_for_untitled() {
     let _ = fs::remove_dir_all(&env.root);
 }
 
+/// L'output di un plugin (es. Markdown → HTML) nel dialogo informativo è
+/// selezionabile, copiabile negli appunti e salvabile su file.
+#[test]
+fn plugin_output_dialog_can_copy_and_save() {
+    isolate_network();
+    let env = Env::new("plugin-output-copia-salva");
+    let (mut state, mut rt) = fresh(&env, 1601, Doc::Md);
+    set_text(&mut state, "# Titolo\n\n**grassetto**\n");
+    select_all(&mut state);
+    let task = run_action(
+        &mut state,
+        Action::Plugin("oxipad.richtext".into(), "to_html".into()),
+    );
+    drive(&mut state, task, &mut rt);
+    let (_, body) = state.info.clone().expect("output HTML mostrato");
+    assert!(body.contains("<h1>"), "{body}");
+    assert_eq!(state.info_editor.text(), body, "output non selezionabile");
+
+    let task = update(&mut state, Msg::CopyText(body.clone()));
+    drive(&mut state, task, &mut rt);
+    assert_eq!(rt.clipboard, body, "output non copiato negli appunti");
+
+    let target = env.file("note.html");
+    SAVE_REPLY.with(|reply| *reply.borrow_mut() = Some(target.clone()));
+    let task = update(&mut state, Msg::InfoSave);
+    drive(&mut state, task, &mut rt);
+    SAVE_REPLY.with(|reply| *reply.borrow_mut() = None);
+    assert_eq!(
+        fs::read_to_string(&target).unwrap_or_default(),
+        body,
+        "output non salvato"
+    );
+    assert!(state.status.starts_with("Salvato"), "{}", state.status);
+    let _ = fs::remove_dir_all(&env.root);
+}
+
 /// Plugin Database: il percorso salvato nelle impostazioni (`plugin/
 /// database_path`) deve bastare a eseguire query/tabelle, senza pannello
 /// né variabile d'ambiente.

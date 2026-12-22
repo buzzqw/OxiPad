@@ -1778,22 +1778,32 @@ pub(crate) fn info_overlay(state: &State) -> Element<'_, Msg> {
     let Some((title, body)) = &state.info else {
         return Space::new().into();
     };
+    let editor = iced::widget::text_editor(&state.info_editor)
+        .size(12)
+        .font(Font::MONOSPACE)
+        .height(Length::Shrink)
+        .padding(Padding::from([2.0, 4.0]))
+        .style(move |_, _| iced::widget::text_editor::Style {
+            background: Background::Color(Color::TRANSPARENT),
+            border: Border::default(),
+            placeholder: c.text_dim,
+            value: c.text,
+            selection: Color::from_rgba8(0x30, 0x8c, 0xc6, 0.35),
+        })
+        .on_action(Msg::InfoAction);
     let panel = container(
         column![
             row![
                 text(title.clone()).size(15).color(c.text),
                 Space::new().width(Length::Fill),
+                settings_button(c, "Copia output", Msg::CopyText(body.clone())),
+                settings_button(c, "Salva", Msg::InfoSave),
                 settings_button(c, "Chiudi", Msg::InfoClose),
             ]
+            .spacing(8)
             .align_y(iced::alignment::Vertical::Center),
             settings_divider(c),
-            scrollable(
-                text(body.clone())
-                    .size(12)
-                    .font(Font::MONOSPACE)
-                    .color(c.text)
-            )
-            .height(Length::Shrink),
+            scrollable(editor).height(Length::Shrink),
         ]
         .spacing(12),
     )
