@@ -49,9 +49,54 @@ pub(crate) fn open_file_editor(
     }
 }
 
+/// File su cui scrivere davvero quando si salva `path`: per un link
+/// simbolico è la sua destinazione. La rinomina atomica sul link lo
+/// sostituirebbe con un file normale, lasciando vecchio l'originale.
+pub(crate) fn save_target(path: &Path) -> PathBuf {
+    let mut target = path.to_path_buf();
+    // Limite come quello del kernel: un anello di link non deve girare
+    // all'infinito (il salvataggio fallirà con l'errore del sistema).
+    for _ in 0..40 {
+        let Ok(next) = fs::read_link(&target) else {
+            break;
+        };
+        // Un link relativo parte dalla cartella del link; `join` con un
+        // percorso assoluto lo sostituisce per intero.
+        target = match target.parent() {
+            Some(parent) => parent.join(next),
+            None => next,
+        };
+    }
+    target
+}
+
+/// Tratto cambiato fra due testi, senza prefisso e suffisso comuni:
+/// `(inizio, fine nel vecchio, fine nel nuovo)`, su confini di carattere.
+fn changed_span(old: &str, new: &str) -> (usize, usize, usize) {
+    let mut start = old
+        .bytes()
+        .zip(new.bytes())
+        .take_while(|(a, b)| a == b)
+        .count();
+    while !(old.is_char_boundary(start) && new.is_char_boundary(start)) {
+        start -= 1;
+    }
+    let mut tail = old.as_bytes()[start..]
+        .iter()
+        .rev()
+        .zip(new.as_bytes()[start..].iter().rev())
+        .take_while(|(a, b)| a == b)
+        .count();
+    while !(old.is_char_boundary(old.len() - tail) && new.is_char_boundary(new.len() - tail)) {
+        tail -= 1;
+    }
+    (start, old.len() - tail, new.len() - tail)
+}
+
 /// Crea il temporaneo di salvataggio accanto al documento: nome unico,
 /// creazione esclusiva (niente link simbolici) e permessi del file target
-/// (o 0600 se nuovo) applicati già alla creazione.
+/// applicati già alla creazione. Un file nuovo segue la umask, come con
+/// qualunque altro programma: 0600 fisso lo rendeva illeggibile agli altri.
 fn create_save_temp(path: &Path) -> std::io::Result<(PathBuf, std::fs::File)> {
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -68,7 +113,7 @@ fn create_save_temp(path: &Path) -> std::io::Result<(PathBuf, std::fs::File)> {
                 use std::os::unix::fs::PermissionsExt;
                 m.permissions().mode() & 0o777
             })
-            .unwrap_or(0o600);
+            .unwrap_or(0o666);
         options.mode(mode);
     }
     let file = options.open(&temp)?;
@@ -279,8 +324,36 @@ impl State {
             self.status = format!("{}: file non trovato", path.display());
             return;
         }
-        let events = self.model.apply(Command::OpenPaths(vec![path]));
+        let events = self.open_paths(vec![path]);
         self.handle_events(events);
+    }
+
+    /// `OpenPaths` che riconosce un file già aperto anche se raggiunto da
+    /// un link simbolico o da un percorso relativo: due schede sullo
+    /// stesso file si sovrascriverebbero a vicenda. Il modello confronta
+    /// solo i percorsi scritti uguali, perché non fa I/O.
+    pub(crate) fn open_paths(&mut self, paths: Vec<PathBuf>) -> Vec<Event> {
+        let snapshot = self.model.snapshot();
+        let open: Vec<&PathBuf> = snapshot
+            .tabs
+            .iter()
+            .filter_map(|tab| tab.path.as_ref())
+            .collect();
+        let paths = paths
+            .into_iter()
+            .map(|path| {
+                if open.contains(&&path) {
+                    return path;
+                }
+                let Ok(canonical) = path.canonicalize() else {
+                    return path;
+                };
+                open.iter()
+                    .find(|other| other.canonicalize().is_ok_and(|other| other == canonical))
+                    .map_or(path, |other| (*other).clone())
+            })
+            .collect();
+        self.model.apply(Command::OpenPaths(paths))
     }
 
     pub(crate) fn set_editor_keyboard(&mut self, enabled: bool) {
@@ -1446,27 +1519,30 @@ impl State {
     /// mappa del file originale resta valida perché il vecchio file non
     /// viene mai riscritto sul posto). Niente formattazione al salvataggio
     /// né cronologia locale: entrambe richiederebbero una copia di gigabyte.
-    fn save_piecewise(&mut self, tab: TabId, path: &Path) {
+    fn save_piecewise(&mut self, tab: TabId, path: &Path, override_path: Option<&Path>) {
         use std::io::Write;
+        let target = save_target(path);
         if self.settings.backup_on_save() && path.exists() {
             let mut backup_os = path.to_path_buf().into_os_string();
             backup_os.push(".bak");
             let backup_path = PathBuf::from(backup_os);
             if let Err(error) = fs::copy(path, &backup_path) {
-                self.status = format!("Backup non riuscito {}: {error}", backup_path.display());
+                let message = format!("Backup non riuscito {}: {error}", backup_path.display());
+                self.save_failed(tab, override_path, message);
                 return;
             }
         }
         let Some(editor) = self.documents.get(&tab) else {
             return;
         };
-        let permissions = std::fs::metadata(path)
+        let permissions = std::fs::metadata(&target)
             .ok()
             .map(|metadata| metadata.permissions());
-        let (temp, file) = match create_save_temp(path) {
+        let (temp, file) = match create_save_temp(&target) {
             Ok(created) => created,
             Err(error) => {
-                self.status = format!("Errore salvando {}: {error}", path.display());
+                let message = format!("Errore salvando {}: {error}", path.display());
+                self.save_failed(tab, override_path, message);
                 return;
             }
         };
@@ -1482,12 +1558,14 @@ impl State {
             Some(permissions) => std::fs::set_permissions(&temp, permissions.clone()),
             None => Ok(()),
         })
-        .and_then(|()| std::fs::rename(&temp, path));
+        .and_then(|()| std::fs::rename(&temp, &target));
         if let Err(error) = result {
             let _ = std::fs::remove_file(&temp);
-            self.status = format!("Errore salvando {}: {error}", path.display());
+            let message = format!("Errore salvando {}: {error}", path.display());
+            self.save_failed(tab, override_path, message);
             return;
         }
+        self.clear_save_failure(tab);
         if let Some(editor) = self.documents.get_mut(&tab) {
             editor.mark_saved();
         }
@@ -1502,6 +1580,27 @@ impl State {
         }
         self.status = format!("Salvato {}", path.display());
         self.settings.push_recent(path);
+    }
+
+    /// Salvataggio non riuscito: oltre alla barra di stato (che si svuota
+    /// dopo pochi secondi) un avviso che resta finché non si riprova.
+    pub(crate) fn save_failed(&mut self, tab: TabId, path: Option<&Path>, message: String) {
+        self.status.clone_from(&message);
+        let retry = Msg::SaveRetry(tab, path.map(Path::to_path_buf));
+        // Nuovo tentativo sulla stessa scheda: l'azione va aggiornata anche
+        // a testo uguale (`show_toast` terrebbe quella vecchia).
+        self.toast = None;
+        show_toast(self, message, Some(retry));
+    }
+
+    /// Toglie l'avviso di salvataggio fallito della scheda, ora salvata.
+    pub(crate) fn clear_save_failure(&mut self, tab: TabId) {
+        if matches!(
+            &self.toast,
+            Some((_, _, Some(action))) if matches!(**action, Msg::SaveRetry(failed, _) if failed == tab)
+        ) {
+            self.toast = None;
+        }
     }
 
     pub(crate) fn save_tab(&mut self, tab: TabId) -> bool {
@@ -1577,7 +1676,7 @@ impl State {
                 .get(&tab)
                 .is_none_or(|detection| detection.label == "UTF-8" && detection.bom.is_none())
         {
-            self.save_piecewise(tab, &path);
+            self.save_piecewise(tab, &path, override_path);
             return self
                 .documents
                 .get(&tab)
@@ -1625,19 +1724,28 @@ impl State {
             formatted
         };
         if formatted != editor.text() {
+            // Solo il tratto cambiato, come passo annullabile: ricreare
+            // l'editor buttava cronologia undo, piegature e scorrimento.
             let (line, column) = editor.cursor_position();
-            let mode = editor.highlight_mode();
-            let mut replacement = Editor::from_text(&formatted);
-            replacement.set_highlight_mode(mode);
-            self.settings.apply(&mut replacement);
-            replacement.set_keyboard_enabled(self.editor_keyboard);
-            replacement.set_selection(Selection::caret(replacement.offset_for(line, column)));
-            self.documents.insert(tab, replacement);
+            let (start, old_end, new_end) = changed_span(editor.text(), &formatted);
+            if let Some(editor) = self.documents.get_mut(&tab) {
+                editor.replace_as_step(start, old_end, &formatted[start..new_end]);
+                let caret = editor.offset_for(line, column);
+                editor.set_selection(Selection::caret(caret));
+                self.doc_stats
+                    .insert(tab, (editor.line_count(), editor.buffer().len_bytes()));
+            }
+            // Se la scrittura fallisce il documento è diverso dal disco.
+            self.model.apply(Command::SetModified {
+                tab,
+                modified: true,
+            });
         }
         let bytes = match self.encoded(tab) {
             Ok(bytes) => bytes,
             Err(error) => {
-                self.status = format!("Errore salvando {}: {error}", path.display());
+                let message = format!("Errore salvando {}: {error}", path.display());
+                self.save_failed(tab, override_path, message);
                 return false;
             }
         };
@@ -1646,37 +1754,39 @@ impl State {
             backup_os.push(".bak");
             let backup_path = PathBuf::from(backup_os);
             if let Err(error) = fs::copy(&path, &backup_path) {
-                self.status = format!("Backup non riuscito {}: {error}", backup_path.display());
+                let message = format!("Backup non riuscito {}: {error}", backup_path.display());
+                self.save_failed(tab, override_path, message);
                 return false;
             }
         }
-        let permissions = std::fs::metadata(&path)
+        let target = save_target(&path);
+        let permissions = std::fs::metadata(&target)
             .ok()
             .map(|metadata| metadata.permissions());
         let result = (|| {
             use std::io::Write as _;
-            let (temp, mut file) = create_save_temp(&path)?;
-            let written = file.write_all(&bytes).and_then(|()| file.sync_all());
-            if let Err(error) = written {
+            let (temp, mut file) = create_save_temp(&target)?;
+            let written = file
+                .write_all(&bytes)
+                .and_then(|()| file.sync_all())
+                .and_then(|()| match &permissions {
+                    // Il rename atomico creerebbe un file con i permessi di
+                    // default: conserva quelli del file che sta sostituendo.
+                    Some(permissions) => std::fs::set_permissions(&temp, permissions.clone()),
+                    None => Ok(()),
+                })
+                .and_then(|()| std::fs::rename(&temp, &target));
+            if written.is_err() {
                 let _ = std::fs::remove_file(&temp);
-                return Err(error);
             }
-            drop(file);
-            if let Some(permissions) = &permissions {
-                // Il rename atomico creerebbe un file con i permessi di
-                // default: conserva quelli del file che sta sostituendo.
-                std::fs::set_permissions(&temp, permissions.clone())?;
-            }
-            if let Err(error) = std::fs::rename(&temp, &path) {
-                let _ = std::fs::remove_file(&temp);
-                return Err(error);
-            }
-            Ok(())
+            written
         })();
         if let Err(error) = result {
-            self.status = format!("Errore salvando {}: {error}", path.display());
+            let message = format!("Errore salvando {}: {error}", path.display());
+            self.save_failed(tab, override_path, message);
             return false;
         }
+        self.clear_save_failure(tab);
         if let Some(editor) = self.documents.get_mut(&tab) {
             editor.mark_saved();
         }
@@ -1751,5 +1861,22 @@ impl State {
         self.menu_hover = None;
         self.menu_scroll.clear();
         self.menu_hover_switch = false;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn changed_span_is_minimal_and_on_char_boundaries() {
+        assert_eq!(changed_span("abc", "abc\n"), (3, 3, 4));
+        assert_eq!(changed_span("a  \nb", "a\nb"), (1, 3, 1));
+        assert_eq!(changed_span("aaa", "aa"), (2, 3, 2));
+        assert_eq!(changed_span("", "x"), (0, 0, 1));
+        // «è» (C3 A8) e «é» (C3 A9) condividono il primo byte; «è» e «Ψ»
+        // (CE A8) l'ultimo.
+        assert_eq!(changed_span("xèy", "xéy"), (1, 3, 3));
+        assert_eq!(changed_span("xèy", "xΨy"), (1, 3, 3));
     }
 }

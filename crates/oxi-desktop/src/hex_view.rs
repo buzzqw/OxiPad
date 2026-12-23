@@ -577,7 +577,9 @@ fn save(state: &mut State) {
     }
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(0);
-    let temp = path.with_file_name(format!(
+    // Un link simbolico resta un link: si riscrive la sua destinazione.
+    let target = save_target(&path);
+    let temp = target.with_file_name(format!(
         ".{}.oxipad-hex-{}-{}",
         path.file_name()
             .map(|name| name.to_string_lossy().into_owned())
@@ -597,7 +599,7 @@ fn save(state: &mut State) {
             .into_inner()
             .map_err(std::io::IntoInnerError::into_error)?;
         file.sync_all()?;
-        fs::rename(&temp, &path)
+        fs::rename(&temp, &target)
     })();
     if let Err(error) = result {
         let _ = fs::remove_file(&temp);

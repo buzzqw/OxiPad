@@ -24,12 +24,38 @@ impl State {
     }
 
     pub(crate) fn has_modified_documents(&self) -> bool {
-        self.model.snapshot().tabs.iter().any(|tab| {
-            tab.modified
-                && (self.documents.contains_key(&tab.id)
-                    || self.sheet_tabs.contains_key(&tab.id)
-                    || self.remote_tabs.contains_key(&tab.id))
-        })
+        !self.modified_documents().is_empty()
+    }
+
+    /// Schede con modifiche da salvare, con il percorso se ne hanno uno.
+    pub(crate) fn modified_documents(&self) -> Vec<(TabId, Option<PathBuf>)> {
+        self.model
+            .snapshot()
+            .tabs
+            .iter()
+            .filter(|tab| {
+                tab.modified
+                    && (self.documents.contains_key(&tab.id)
+                        || self.sheet_tabs.contains_key(&tab.id)
+                        || self.remote_tabs.contains_key(&tab.id))
+            })
+            .map(|tab| (tab.id, tab.path.clone()))
+            .collect()
+    }
+
+    /// Vero se chiudendo senza salvare le modifiche tornano al prossimo
+    /// avvio (sessione e buffer non salvati attivi, niente file enormi).
+    pub(crate) fn session_keeps_unsaved(&self) -> bool {
+        !self.no_session
+            && self.settings.restore_session()
+            && self.settings.restore_unsaved_buffers()
+            && self.modified_documents().iter().all(|(tab, _)| {
+                self.sheet_tabs.contains_key(tab)
+                    || self.documents.get(tab).is_some_and(|editor| {
+                        !editor.is_piecewise()
+                            || editor.len_bytes() <= recovery::MAX_PIECEWISE_BYTES
+                    })
+            })
     }
 
     pub(crate) fn open_path_at(&mut self, path: PathBuf, line: u64, column: u64) -> bool {
@@ -261,12 +287,27 @@ impl State {
             let Some(editor) = self.documents.get(&tab.id) else {
                 continue;
             };
-            if editor.is_piecewise() {
-                continue;
-            }
+            // Un documento passa a pezzi già da 16 MiB alla prima modifica:
+            // si salta solo oltre la soglia. I pezzi si leggono dal buffer,
+            // senza lasciare nell'editor una copia intera del testo.
+            let content = if editor.is_piecewise() {
+                if editor.len_bytes() > recovery::MAX_PIECEWISE_BYTES {
+                    continue;
+                }
+                let mut bytes = Vec::with_capacity(editor.len_bytes());
+                if editor.buffer().write_to(&mut bytes).is_err() {
+                    continue;
+                }
+                match String::from_utf8(bytes) {
+                    Ok(content) => content.trim_start_matches('\u{feff}').to_string(),
+                    Err(_) => continue,
+                }
+            } else {
+                editor.text().to_string()
+            };
             let (line, column) = editor.cursor_position();
             unsaved.push(UnsavedContent {
-                content: editor.text().to_string(),
+                content,
                 path: tab.path.clone(),
                 spreadsheet_source: self.spreadsheet_sources.get(&tab.id).cloned(),
                 odt_source: self.odt_sources.get(&tab.id).cloned(),

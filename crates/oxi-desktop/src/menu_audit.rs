@@ -9984,3 +9984,260 @@ fn magic_comment_replaces_existing_directive() {
     assert!(now.starts_with("% !TEX program = xelatex\n"), "{now}");
     let _ = fs::remove_dir_all(&env.root);
 }
+
+/// Salvare attraverso un link simbolico riscrive la destinazione e lascia
+/// il link; un file nuovo segue la umask come ogni altro programma.
+#[cfg(unix)]
+#[test]
+fn save_keeps_symlinks_and_new_files_follow_umask() {
+    use std::os::unix::fs::PermissionsExt as _;
+    isolate_network();
+    let env = Env::new("salva-link");
+    let (mut state, _rt) = fresh(&env, 1601, Doc::Tex);
+    let real = env.file("reale.txt");
+    let link = env.file("link.txt");
+    fs::write(&real, "prima\n").unwrap();
+    // Link relativo: va risolto dalla cartella del link.
+    std::os::unix::fs::symlink("reale.txt", &link).unwrap();
+    let _ = update(&mut state, Msg::OpenPicked(vec![link.clone()]));
+    set_text(&mut state, "dopo\n");
+    state.save_active();
+    assert!(
+        fs::symlink_metadata(&link).unwrap().is_symlink(),
+        "il link è stato sostituito da un file"
+    );
+    assert_eq!(fs::read_to_string(&real).unwrap(), "dopo\n");
+
+    // Stesso file dal percorso reale: la scheda già aperta, non una nuova.
+    let tabs = tab_count(&state);
+    let _ = update(&mut state, Msg::OpenPicked(vec![real]));
+    assert_eq!(tab_count(&state), tabs, "due schede sullo stesso file");
+
+    let reference = env.file("riferimento.txt");
+    fs::write(&reference, "x").unwrap();
+    let created = env.file("creato.txt");
+    let tab = state.active().unwrap();
+    assert!(state.save_tab_to(tab, &created));
+    let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(&created), mode(&reference), "permessi del file nuovo");
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+/// La formattazione al salvataggio è un passo annullabile: prima
+/// ricreava l'editor e Ctrl+Z non faceva più nulla.
+#[test]
+fn save_formatting_keeps_the_undo_history() {
+    isolate_network();
+    let env = Env::new("salva-undo");
+    let (mut state, _rt) = fresh(&env, 1602, Doc::Tex);
+    let original = text(&state);
+    set_text(&mut state, "perché\nsenza a capo");
+    let tab = state.active().unwrap();
+    state.save_active();
+    assert_eq!(text(&state), "perché\nsenza a capo\n");
+    assert!(!modified(&state, tab));
+    state.undo_active(false);
+    assert_eq!(text(&state), "perché\nsenza a capo");
+    assert!(modified(&state, tab), "diverso dal disco");
+    state.undo_active(false);
+    assert_eq!(text(&state), original, "cronologia persa al salvataggio");
+    state.undo_active(true);
+    state.undo_active(true);
+    assert_eq!(text(&state), "perché\nsenza a capo\n");
+    assert!(!modified(&state, tab), "di nuovo uguale al disco");
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+/// Salvataggio fallito: avviso che non scade, «Riprova» lo risolve.
+#[test]
+fn failed_save_leaves_a_retry_notice() {
+    isolate_network();
+    let env = Env::new("salva-errore");
+    let (mut state, _rt) = fresh(&env, 1603, Doc::Tex);
+    let folder = env.file("sparita");
+    fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("a.txt");
+    fs::write(&path, "a\n").unwrap();
+    let _ = update(&mut state, Msg::OpenPicked(vec![path.clone()]));
+    set_text(&mut state, "b\n");
+    let tab = state.active().unwrap();
+    fs::remove_dir_all(&folder).unwrap();
+    assert!(!state.save_tab(tab));
+    if let Some((_, shown, _)) = &mut state.toast {
+        *shown = Instant::now() - Duration::from_secs(60);
+    }
+    let _ = update(&mut state, Msg::ToastExpire);
+    assert!(state.toast.is_some(), "avviso di errore scaduto da solo");
+    fs::create_dir_all(&folder).unwrap();
+    let _ = update(&mut state, Msg::ToastAction);
+    assert_eq!(fs::read_to_string(&path).unwrap(), "b\n");
+    assert!(state.toast.is_none(), "avviso rimasto dopo il salvataggio");
+    assert!(!modified(&state, tab));
+
+    // Un avviso normale invece scade.
+    show_toast(&mut state, "avviso".into(), None);
+    if let Some((_, shown, _)) = &mut state.toast {
+        *shown = Instant::now() - Duration::from_secs(60);
+    }
+    let _ = update(&mut state, Msg::ToastExpire);
+    assert!(state.toast.is_none());
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+/// «Salva tutto ed esci» esce solo quando non resta niente da salvare.
+#[test]
+fn save_all_and_exit_stops_if_something_is_left() {
+    isolate_network();
+    let env = Env::new("salva-esci");
+    let (mut state, mut rt) = fresh(&env, 1604, Doc::Tex);
+    let tab = state.active().unwrap();
+    set_text(&mut state, "salvato uscendo\n");
+    let task = run_action(&mut state, Action::Quit);
+    drive(&mut state, task, &mut rt);
+    assert!(state.pending_quit, "dialogo di uscita assente");
+    // Conflitto con il disco: non si sovrascrive e non si esce.
+    fs::write(env.file("doc.tex"), "versione esterna più lunga\n").unwrap();
+    let task = update(&mut state, Msg::SaveAllAndClose);
+    drive(&mut state, task, &mut rt);
+    assert!(!rt.exited, "uscito con un conflitto aperto");
+    assert_eq!(
+        fs::read_to_string(env.file("doc.tex")).unwrap(),
+        "versione esterna più lunga\n"
+    );
+    assert!(modified(&state, tab));
+    // Risolto il conflitto, salva ed esce.
+    state.note_external_baseline(tab, &env.file("doc.tex"));
+    let task = run_action(&mut state, Action::Quit);
+    drive(&mut state, task, &mut rt);
+    let task = update(&mut state, Msg::SaveAllAndClose);
+    drive(&mut state, task, &mut rt);
+    assert!(rt.exited, "non è uscito: {:?}", state.status);
+    assert_eq!(
+        fs::read_to_string(env.file("doc.tex")).unwrap(),
+        "salvato uscendo\n"
+    );
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+/// L'autosalvataggio alla perdita di fuoco non sovrascrive una versione
+/// cambiata su disco che l'utente non ha ancora visto.
+#[test]
+fn focus_loss_autosave_skips_disk_conflicts() {
+    isolate_network();
+    let env = Env::new("fuoco-conflitto");
+    let (mut state, _rt) = fresh(&env, 1605, Doc::Tex);
+    set_text(&mut state, "modifica locale\n");
+    assert_eq!(save_all_documents(&mut state), 0);
+    assert_eq!(
+        fs::read_to_string(env.file("doc.tex")).unwrap(),
+        "modifica locale\n"
+    );
+    set_text(&mut state, "seconda modifica locale\n");
+    fs::write(env.file("doc.tex"), "versione esterna\n").unwrap();
+    assert_eq!(save_all_documents(&mut state), 1);
+    assert_eq!(
+        fs::read_to_string(env.file("doc.tex")).unwrap(),
+        "versione esterna\n"
+    );
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+/// Da 16 MiB un documento modificato è a pezzi: le copie di ripristino
+/// devono contenerlo comunque.
+#[test]
+fn recovery_includes_medium_piecewise_documents() {
+    isolate_network();
+    let env = Env::new("ripristino-medio");
+    let (mut state, _rt) = fresh(&env, 1606, Doc::Tex);
+    let path = env.file("medio.txt");
+    fs::write(&path, "riga di prova\n".repeat(17 * 1024 * 1024 / 14 + 1)).unwrap();
+    let _ = update(&mut state, Msg::OpenPicked(vec![path.clone()]));
+    state.edit_with(|_, _| {
+        Some(textops::Edit {
+            start: 0,
+            end: 0,
+            text: "NUOVO ".into(),
+            selection: (0, 0),
+        })
+    });
+    assert!(state.active_editor().unwrap().is_piecewise());
+    let unsaved = state.unsaved_contents(true);
+    let copy = unsaved
+        .iter()
+        .find(|buffer| buffer.path.as_deref() == Some(path.as_path()))
+        .expect("documento medio assente dal ripristino");
+    assert!(copy.content.starts_with("NUOVO riga di prova\n"));
+    assert_eq!(
+        copy.content.len(),
+        state.active_editor().unwrap().len_bytes()
+    );
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+/// Due file omonimi in cartelle diverse hanno copie `.autosave` distinte.
+#[test]
+fn autobackup_keeps_same_named_files_apart() {
+    isolate_network();
+    let env = Env::new("autosave-omonimi");
+    let (mut state, _rt) = fresh(&env, 1607, Doc::Tex);
+    let backup = env.root.join("copie");
+    state.settings.toggle_autobackup_enabled();
+    state.settings.set_autobackup_dir(&backup.to_string_lossy());
+    for name in ["uno", "due"] {
+        let folder = env.file(name);
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("main.tex"), "x\n").unwrap();
+        let _ = update(&mut state, Msg::OpenPicked(vec![folder.join("main.tex")]));
+        set_text(&mut state, &format!("testo {name}\n"));
+    }
+    state.last_autobackup = None;
+    autobackup_tick(&mut state);
+    let mut copies: Vec<String> = fs::read_dir(&backup)
+        .unwrap()
+        .flatten()
+        .filter(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            name.starts_with("main.tex.") && name.ends_with(".autosave")
+        })
+        .map(|entry| fs::read_to_string(entry.path()).unwrap())
+        .collect();
+    copies.sort();
+    assert_eq!(copies, ["testo due\n", "testo uno\n"]);
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+/// Un server LSP non può eliminare la radice del progetto né file con
+/// modifiche non salvate.
+#[test]
+fn lsp_delete_spares_project_root_and_unsaved_files() {
+    isolate_network();
+    let env = Env::new("lsp-elimina");
+    let (mut state, _rt) = fresh(&env, 1608, Doc::Tex);
+    let delete = |path: PathBuf| {
+        [oxi_lsp::ResourceOperation::Delete {
+            path,
+            recursive: true,
+            ignore_if_not_exists: false,
+        }]
+    };
+    assert_eq!(
+        apply_workspace_resources(&mut state, &delete(env.docs())),
+        0
+    );
+    assert!(env.file("doc.tex").exists(), "radice eliminata");
+    set_text(&mut state, "non salvato\n");
+    assert_eq!(
+        apply_workspace_resources(&mut state, &delete(env.file("doc.tex"))),
+        0
+    );
+    assert!(env.file("doc.tex").exists());
+    assert_eq!(text(&state), "non salvato\n");
+    // Un file pulito si elimina e la sua scheda si chiude.
+    assert_eq!(
+        apply_workspace_resources(&mut state, &delete(env.file("note.md"))),
+        1
+    );
+    assert!(!env.file("note.md").exists());
+    assert!(tab_of(&state, &env.file("note.md")).is_none());
+    let _ = fs::remove_dir_all(&env.root);
+}

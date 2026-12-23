@@ -219,7 +219,7 @@ pub fn open(state: &mut State, delivery: CliDelivery) -> Task<Msg> {
         state.expanded_dirs.clear();
     }
     if !files.is_empty() {
-        let events = state.model.apply(Command::OpenPaths(files));
+        let events = state.open_paths(files);
         state.handle_events(events);
     }
     for spec in &delivery.gotos {

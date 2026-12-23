@@ -163,7 +163,7 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
         Action::OpenSelectedFile => return open_selected_file(state),
         Action::OpenRecent(path) => {
             if path.is_file() {
-                let events = state.model.apply(Command::OpenPaths(vec![path]));
+                let events = state.open_paths(vec![path]);
                 state.handle_events(events);
             } else {
                 state.status = format!("{}: file non trovato, rimosso dai recenti", path.display());

@@ -534,7 +534,16 @@ static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// Scrittura atomica: temporaneo nella stessa directory + `fsync` + `rename`
 /// (+ `fsync` della directory su Unix). Conserva i permessi del file esistente.
+/// Un `settings.toml` che è un link simbolico (dotfiles) resta un link: si
+/// riscrive la sua destinazione. Il file dei segreti no, per non seguire
+/// un link messo da altri.
 fn write_atomic(path: &Path, data: &[u8], private: bool) -> io::Result<()> {
+    let resolved = if private {
+        None
+    } else {
+        fs::canonicalize(path).ok()
+    };
+    let path = resolved.as_deref().unwrap_or(path);
     let dir = match path.parent() {
         Some(p) if !p.as_os_str().is_empty() => p,
         _ => Path::new("."),

@@ -41,6 +41,7 @@ pub(crate) use modals::*;
 pub(crate) use panels::*;
 pub(crate) use preview::*;
 pub(crate) use settings_dialog::*;
+pub(crate) use state_documents::save_target;
 pub(crate) use status::*;
 pub(crate) use style::*;
 pub(crate) use tabs_view::*;

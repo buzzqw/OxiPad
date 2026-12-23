@@ -578,7 +578,7 @@ impl State {
         // Il file esplicito arriva dopo il ripristino e diventa la scheda
         // attiva (`OpenPaths` attiva l'ultimo percorso).
         if from_cli_paths {
-            let events = state.model.apply(Command::OpenPaths(open_paths));
+            let events = state.open_paths(open_paths);
             state.handle_events(events);
         }
         if state.documents.is_empty() && state.sheet_tabs.is_empty() && state.pdf_tabs.is_empty() {

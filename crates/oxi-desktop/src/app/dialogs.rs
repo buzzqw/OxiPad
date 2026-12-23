@@ -5,23 +5,56 @@
 use crate::*;
 use iced::widget::column;
 
-pub(crate) fn window_close_overlay(c: Chrome, dark: bool) -> Element<'static, Msg> {
-    let panel = container(
-        column![
-            text("Ci sono documenti modificati non salvati.")
-                .size(15)
+/// Uscita con modifiche in sospeso: quali documenti sono, e la scelta fra
+/// salvarli tutti, uscire comunque e restare.
+pub(crate) fn window_close_overlay(state: &State) -> Element<'static, Msg> {
+    const MAX_NAMES: usize = 8;
+    let c = chrome(state);
+    let dark = state.settings.is_dark();
+    let documents = state.modified_documents();
+    let mut names = column![].spacing(2);
+    for (_, path) in documents.iter().take(MAX_NAMES) {
+        let name = path.as_deref().map_or_else(
+            || "Senza nome".to_string(),
+            |path| {
+                path.file_name().map_or_else(
+                    || path.display().to_string(),
+                    |name| name.to_string_lossy().into_owned(),
+                )
+            },
+        );
+        names = names.push(text(format!("• {name}")).size(13).color(c.text));
+    }
+    if documents.len() > MAX_NAMES {
+        let more = documents.len() - MAX_NAMES;
+        names = names.push(text(format!("… e altri {more}")).size(13).color(c.text));
+    }
+    let mut body = column![
+        text("Ci sono documenti modificati non salvati.")
+            .size(15)
+            .color(c.text),
+        names,
+    ]
+    .spacing(12);
+    if state.session_keeps_unsaved() {
+        body = body.push(
+            text("Anche senza salvare, le modifiche tornano al prossimo avvio con la sessione.")
+                .size(12)
                 .color(c.text),
-            text("Chiudere comunque?").size(13).color(c.text),
+        );
+    }
+    let panel = container(
+        body.push(
             row![
                 Space::new().width(Length::Fill),
                 setting_button("Annulla", Msg::CancelWindowClose),
                 setting_button("Chiudi senza salvare", Msg::ConfirmWindowClose),
+                setting_button("Salva tutto ed esci", Msg::SaveAllAndClose),
             ]
             .spacing(8),
-        ]
-        .spacing(12),
+        ),
     )
-    .width(Length::Fixed(430.0))
+    .width(Length::Fixed(520.0))
     .padding(Padding::from(16))
     .style(move |_| {
         let mut style = overlay_style(c, dark);

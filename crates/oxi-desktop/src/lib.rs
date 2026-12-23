@@ -1642,6 +1642,15 @@ enum Msg {
     FloatPanelDragStart(u8, iced::Point),
     RequestClose(iced::window::Id),
     ConfirmWindowClose,
+    /// «Salva tutto ed esci» dal dialogo di uscita.
+    SaveAllAndClose,
+    /// «Riprova» dell'avviso di salvataggio fallito: scheda e, per un
+    /// Salva con nome, il percorso scelto.
+    SaveRetry(TabId, Option<PathBuf>),
+    /// Scadenza degli avvisi (attiva solo mentre se ne mostra uno).
+    ToastExpire,
+    /// Copia di ripristino periodica (attiva solo con modifiche in sospeso).
+    RecoveryTick,
     CancelWindowClose,
     Pointer(iced::Point),
     /// Come `Pointer` ma con la finestra di origine (subscription):
@@ -3916,6 +3925,20 @@ pub fn run() -> iced::Result {
                 }),
                 iced::window::resize_events().map(|(id, size)| Msg::WindowResized(id, size)),
                 iced::time::every(tick).map(|_| Msg::Tick),
+                // Timer propri: il tick generale (20-60 s) teneva gli
+                // avvisi fino a un minuto e diradava le copie di
+                // ripristino. Spenti quando non servono, per non
+                // ridisegnare a vuoto.
+                if state.toast.is_some() && !toast_is_sticky(state) {
+                    iced::time::every(Duration::from_secs(1)).map(|_| Msg::ToastExpire)
+                } else {
+                    iced::Subscription::none()
+                },
+                if state.settings.crash_recovery() && state.has_modified_documents() {
+                    iced::time::every(recovery::INTERVAL).map(|_| Msg::RecoveryTick)
+                } else {
+                    iced::Subscription::none()
+                },
                 ai_panel::subscription(state),
                 if state.panels.panel_open(14)
                     && plugin_manager::is_enabled(state, plugin_manager::CLIPBOARD_ID)
@@ -4206,6 +4229,8 @@ fn update_wrapped(state: &mut State, msg: Msg) -> Task<Msg> {
             | Msg::DockDragLeave
             | Msg::DockDragCancel
             | Msg::Tick
+            | Msg::ToastExpire
+            | Msg::RecoveryTick
             | Msg::UsageRefresh
             | Msg::HoverTop(_)
             | Msg::BarLeave(_)
@@ -4797,6 +4822,19 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 return iced::exit();
             }
         }
+        Msg::ToastExpire => expire_toast(state),
+        Msg::RecoveryTick => recovery::tick(state),
+        Msg::SaveRetry(tab, path) => match path {
+            None => {
+                state.save_tab(tab);
+            }
+            Some(path) => {
+                if state.save_tab_to(tab, &path) {
+                    state.model.apply(Command::SetPath { tab, path });
+                }
+            }
+        },
+        Msg::SaveAllAndClose => return save_all_and_close(state),
         Msg::CancelWindowClose => {
             state.pending_window_close = None;
             state.pending_quit = false;
@@ -6447,21 +6485,92 @@ const OXI_GITHUB_URL: &str = "https://github.com/buzzqw/OxiPad";
 const OXI_RELEASES_URL: &str = "https://github.com/buzzqw/OxiPad/releases/latest";
 const PAYPAL_URL: &str = "https://www.paypal.com/cgi-bin/webscr?cmd=_donations&business=azanzani@gmail.com&item_name=Support+OxiPad+Project";
 
-/// Ricarica il documento attivo quando il file cambia (follow file, tail -f),
-/// conservando il cursore dove possibile.
-/// Salva tutti i documenti modificati con percorso (autosave al focus loss).
-fn save_all_documents(state: &mut State) {
-    let tabs: Vec<TabId> = state
+/// Vero se il file della scheda è cambiato su disco dopo l'ultima lettura
+/// o scrittura di OxiPad e l'utente non ha ancora scelto cosa tenere.
+fn disk_conflict(state: &State, tab: TabId, path: &Path) -> bool {
+    if state
+        .external_change
+        .is_some_and(|(seen, _, _)| seen == tab)
+    {
+        return true;
+    }
+    let (Some(baseline), Ok(meta)) = (state.follow_mtimes.get(&tab), fs::metadata(path)) else {
+        return false;
+    };
+    *baseline
+        != (
+            meta.modified().unwrap_or(SystemTime::UNIX_EPOCH),
+            meta.len(),
+        )
+}
+
+/// Salva i documenti modificati con percorso (autosave al focus loss).
+/// Quelli cambiati anche su disco si saltano: un salvataggio che nessuno
+/// ha chiesto non deve cancellare la versione esterna. Restituisce quanti.
+fn save_all_documents(state: &mut State) -> usize {
+    let tabs: Vec<(TabId, PathBuf)> = state
         .model
         .snapshot()
         .tabs
         .iter()
-        .filter(|tab| tab.modified && tab.path.is_some())
-        .map(|tab| tab.id)
+        .filter(|tab| tab.modified)
+        .filter_map(|tab| Some((tab.id, tab.path.clone()?)))
         .collect();
-    for tab in &tabs {
-        state.save_tab(*tab);
+    let mut skipped = 0;
+    for (tab, path) in &tabs {
+        if disk_conflict(state, *tab, path) {
+            skipped += 1;
+        } else {
+            state.save_tab(*tab);
+        }
     }
+    skipped
+}
+
+/// «Salva tutto ed esci»: esce solo se non resta niente da salvare.
+/// Altrimenti l'uscita si annulla e il primo documento rimasto diventa
+/// attivo (senza nome: si apre Salva con nome).
+fn save_all_and_close(state: &mut State) -> Task<Msg> {
+    let window = state.pending_window_close.take();
+    let quit = std::mem::take(&mut state.pending_quit);
+    let mut tasks = Vec::new();
+    for (tab, path) in state.modified_documents() {
+        let Some(path) = path else { continue };
+        if state.remote_tabs.contains_key(&tab) {
+            tasks.push(ftp_panel::upload(state, tab));
+        } else if !disk_conflict(state, tab, &path) {
+            state.save_tab(tab);
+        }
+    }
+    let left = state.modified_documents();
+    let Some((first, path)) = left.first().cloned() else {
+        state.pending_window_close = window;
+        state.pending_quit = quit;
+        tasks.push(update_inner(state, Msg::ConfirmWindowClose));
+        return Task::batch(tasks);
+    };
+    tasks.push(update_inner(state, Msg::Tab(first)));
+    if path.is_none() {
+        tasks.push(save_as_task(state));
+    }
+    state.status = format!(
+        "Uscita annullata: {} documenti ancora da salvare",
+        left.len()
+    );
+    Task::batch(tasks)
+}
+
+/// Copia di sicurezza di un buffer: contenuto privato, quindi 0600.
+fn write_autosave(target: &Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write as _;
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(target)?.write_all(text.as_bytes())
 }
 
 /// Autobackup periodico (`file/autobackup_enabled`): copia i buffer
@@ -6495,6 +6604,7 @@ fn autobackup_tick(state: &mut State) {
     };
     let snapshot = state.model.snapshot();
     let mut copies = Vec::new();
+    let mut failed = None;
     for tab in snapshot.tabs.iter().filter(|tab| tab.modified) {
         let (Some(path), Some(editor)) = (&tab.path, state.documents.get(&tab.id)) else {
             continue;
@@ -6505,15 +6615,29 @@ fn autobackup_tick(state: &mut State) {
                 .file_name()
                 .map(|name| name.to_string_lossy().into_owned())
                 .unwrap_or_else(|| "documento".to_string());
-            name.push_str(".autosave");
+            // Il percorso intero nel nome: due `main.tex` di progetti
+            // diversi si sovrascrivevano.
+            name.push_str(&format!(".{}.autosave", local_history::source_id(path)));
             dir.join(name)
         } else {
             let mut autosave = path.clone().into_os_string();
             autosave.push(".autosave");
             PathBuf::from(autosave)
         };
-        let _ = fs::write(&target, editor.text());
+        // I documenti enormi non si copiano: servirebbero gigabyte.
+        if editor.is_piecewise() && editor.len_bytes() > recovery::MAX_PIECEWISE_BYTES {
+            continue;
+        }
+        if let Err(error) = write_autosave(&target, editor.text()) {
+            failed = Some(format!(
+                "Autobackup non riuscito {}: {error}",
+                target.display()
+            ));
+        }
         copies.push((tab.id, path.clone()));
+    }
+    if let Some(message) = failed {
+        state.status = message;
     }
     for (tab, path) in copies {
         if let Ok(bytes) = state.encoded(tab) {
@@ -7105,7 +7229,7 @@ fn open_selected_file(state: &mut State) -> Task<Msg> {
         return Task::none();
     }
     state.status = format!("Aperto: {}", path.display());
-    let events = state.model.apply(Command::OpenPaths(vec![path]));
+    let events = state.open_paths(vec![path]);
     state.handle_events(events);
     Task::none()
 }

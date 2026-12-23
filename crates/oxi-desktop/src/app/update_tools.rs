@@ -134,7 +134,7 @@ pub(crate) fn update_tools(state: &mut State, msg: Msg) -> Task<Msg> {
         }
         Msg::OpenPicked(paths) => {
             if !paths.is_empty() {
-                let events = state.model.apply(Command::OpenPaths(paths));
+                let events = state.open_paths(paths);
                 state.handle_events(events);
             }
         }
@@ -369,8 +369,13 @@ pub(crate) fn update_tools(state: &mut State, msg: Msg) -> Task<Msg> {
         }
         Msg::WindowUnfocused(_) => {
             if state.settings.autosave_on_focus_loss() {
-                save_all_documents(state);
-                state.status = "Autosave alla perdita di focus".to_string();
+                let skipped = save_all_documents(state);
+                if skipped > 0 {
+                    state.status =
+                        format!("Autosave: {skipped} file cambiati anche su disco non salvati");
+                } else if !toast_is_sticky(state) {
+                    state.status = "Autosave alla perdita di focus".to_string();
+                }
             }
         }
         Msg::ColorPicker(edit) => return color_picker::update(state, edit),

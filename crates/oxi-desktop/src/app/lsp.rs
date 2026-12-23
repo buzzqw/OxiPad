@@ -943,7 +943,7 @@ pub(crate) fn apply_workspace_resources(
                 if !lsp_path_allowed(state, path) {
                     continue;
                 }
-                if path.exists() && !overwrite {
+                if path.exists() && (!overwrite || !lsp_discard(state, path)) {
                     continue;
                 }
                 if let Some(parent) = path.parent() {
@@ -967,33 +967,21 @@ pub(crate) fn apply_workspace_resources(
                     }
                     continue;
                 }
-                let result = if path.is_dir() {
-                    if *recursive {
-                        fs::remove_dir_all(path)
-                    } else {
-                        fs::remove_dir(path)
-                    }
-                } else {
-                    fs::remove_file(path)
-                };
-                if result.is_ok() {
-                    if let Some(tab) = state
-                        .model
-                        .snapshot()
-                        .tabs
-                        .iter()
-                        .find(|entry| {
-                            entry
-                                .path
-                                .as_deref()
-                                .is_some_and(|open| same_file_path(open, path))
-                        })
-                        .map(|entry| entry.id)
-                    {
-                        let _ = state.model.apply(Command::CloseTab {
+                // Senza `recursive` una cartella si elimina solo se vuota.
+                if path.is_dir()
+                    && !*recursive
+                    && fs::read_dir(path).map_or(true, |mut entries| entries.next().is_some())
+                {
+                    continue;
+                }
+                let tabs = lsp_tabs_under(state, path);
+                if lsp_discard(state, path) {
+                    for (tab, _) in tabs {
+                        let events = state.model.apply(Command::CloseTab {
                             tab,
                             unsaved: UnsavedPolicy::Discard,
                         });
+                        state.handle_events(events);
                     }
                     applied += 1;
                 }
@@ -1006,7 +994,9 @@ pub(crate) fn apply_workspace_resources(
                 if !lsp_path_allowed(state, old_path) || !lsp_path_allowed(state, new_path) {
                     continue;
                 }
-                if new_path.exists() && !*overwrite {
+                if lsp_is_root(state, old_path)
+                    || (new_path.exists() && (!*overwrite || !lsp_discard(state, new_path)))
+                {
                     continue;
                 }
                 if let Some(parent) = new_path.parent() {
@@ -1038,6 +1028,68 @@ pub(crate) fn apply_workspace_resources(
         }
     }
     applied
+}
+
+/// Schede aperte sul file `path` o, se è una cartella, su un file al suo
+/// interno, con il loro stato «modificato».
+fn lsp_tabs_under(state: &State, path: &Path) -> Vec<(TabId, bool)> {
+    let Ok(target) = path.canonicalize() else {
+        return Vec::new();
+    };
+    state
+        .model
+        .snapshot()
+        .tabs
+        .iter()
+        .filter(|entry| {
+            entry
+                .path
+                .as_deref()
+                .and_then(|open| open.canonicalize().ok())
+                .is_some_and(|open| open.starts_with(&target))
+        })
+        .map(|entry| (entry.id, entry.modified))
+        .collect()
+}
+
+/// Vero se `path` è la radice del progetto o una cartella che la contiene.
+fn lsp_is_root(state: &State, path: &Path) -> bool {
+    active_path(state)
+        .and_then(|active| lsp_workspace_root(&active).canonicalize().ok())
+        .zip(path.canonicalize().ok())
+        .is_none_or(|(root, target)| root.starts_with(target))
+}
+
+/// Toglie un file o una cartella per conto del server LSP: nel cestino,
+/// mai la radice del progetto e mai ciò che ha modifiche non salvate.
+fn lsp_discard(state: &mut State, path: &Path) -> bool {
+    if lsp_is_root(state, path)
+        || lsp_tabs_under(state, path)
+            .iter()
+            .any(|(_, modified)| *modified)
+    {
+        let message = format!(
+            "LSP: eliminazione rifiutata (radice del progetto o modifiche non salvate): {}",
+            path.display()
+        );
+        show_toast(state, message, None);
+        return false;
+    }
+    // I test non devono riempire il cestino di chi li esegue.
+    #[cfg(test)]
+    let result = if path.is_dir() {
+        fs::remove_dir_all(path)
+    } else {
+        fs::remove_file(path)
+    };
+    #[cfg(not(test))]
+    let result = trash::delete(path);
+    if let Err(error) = result {
+        let message = format!("Errore eliminazione: {error}");
+        show_toast(state, message, None);
+        return false;
+    }
+    true
 }
 
 /// Confronta percorsi anche quando uno è relativo o passa da un symlink: il

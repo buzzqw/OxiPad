@@ -3715,6 +3715,17 @@ impl Editor {
         self.replace(start, end, text)
     }
 
+    /// Sostituisce `start..end` (byte) come passo undo a sé: non si fonde
+    /// con la digitazione vicina e l'annullamento riporta la selezione che
+    /// c'era prima. Per le riscritture automatiche (formattazione al
+    /// salvataggio), che non devono buttare la cronologia.
+    pub fn replace_as_step(&mut self, start: usize, end: usize, text: &str) -> bool {
+        self.buffer.break_undo_group();
+        let changed = self.replace(start, end, text);
+        self.buffer.break_undo_group();
+        changed
+    }
+
     /// Digitazione in overwrite: sostituisce il passo di carattere
     /// sotto il cursore; a fine riga/testo (o sul terminatore)
     /// inserisce normalmente.

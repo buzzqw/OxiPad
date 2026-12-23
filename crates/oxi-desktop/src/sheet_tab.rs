@@ -1728,14 +1728,16 @@ pub fn update(state: &mut State, tab: TabId, edit: Edit) -> Task<Msg> {
                     tab,
                     modified: false,
                 });
+                state.clear_save_failure(tab);
                 if let Some(path) = saved_baseline {
                     state.note_external_baseline(tab, &path);
                 }
                 return Task::none();
             }
             Err(error) => {
-                sheet.status = format!("Errore salvataggio: {error}");
-                state.status.clone_from(&sheet.status);
+                let message = format!("Errore salvataggio: {error}");
+                sheet.status.clone_from(&message);
+                state.save_failed(tab, None, message);
                 return Task::none();
             }
         },

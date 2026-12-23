@@ -145,6 +145,30 @@ pub(crate) fn show_toast(state: &mut State, text: String, action: Option<Msg>) {
     state.toast = Some((text, Instant::now(), action.map(Box::new)));
 }
 
+/// Durata di un avviso che non chiede una scelta.
+pub(crate) const TOAST_TIMEOUT: Duration = Duration::from_secs(6);
+
+/// Avvisi che non scadono da soli: un salvataggio fallito e
+/// l'esportazione in corso (che si toglie da sé quando finisce).
+pub(crate) fn toast_is_sticky(state: &State) -> bool {
+    matches!(
+        &state.toast,
+        Some((_, _, Some(action))) if matches!(**action, Msg::SaveRetry(..) | Msg::ExportCancel)
+    )
+}
+
+/// Toglie l'avviso scaduto.
+pub(crate) fn expire_toast(state: &mut State) {
+    if !toast_is_sticky(state)
+        && state
+            .toast
+            .as_ref()
+            .is_some_and(|(_, shown, _)| shown.elapsed() >= TOAST_TIMEOUT)
+    {
+        state.toast = None;
+    }
+}
+
 /// Vero se il documento attivo è Markdown (estensione o lingua).
 pub(crate) fn is_markdown_document(state: &State) -> bool {
     active_path(state).is_some_and(|path| {

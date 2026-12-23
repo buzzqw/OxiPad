@@ -1183,7 +1183,7 @@ pub(crate) fn update_search_lsp(state: &mut State, msg: Msg) -> Task<Msg> {
                         }
                     }
                 } else {
-                    let events = state.model.apply(Command::OpenPaths(vec![path]));
+                    let events = state.open_paths(vec![path]);
                     state.handle_events(events);
                     state.panels.bottom_open = true;
                     state.panels.bottom_tab = 4;

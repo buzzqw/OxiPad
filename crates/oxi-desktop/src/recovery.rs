@@ -10,8 +10,9 @@
 //!
 //! Indipendente dall'autobackup (`file/autobackup_*`, spento di serie):
 //! questo è acceso di serie (`file/crash_recovery`), copre anche i buffer
-//! senza nome e non scrive accanto ai file dell'utente. I documenti
-//! enormi aperti a pezzi non vengono copiati (gigabyte ogni 30 s).
+//! senza nome e non scrive accanto ai file dell'utente. I documenti a
+//! pezzi oltre [`MAX_PIECEWISE_BYTES`] non vengono copiati (gigabyte
+//! ogni 30 s).
 
 use std::fs;
 use std::io::Write;
@@ -25,6 +26,13 @@ use crate::{State, paths};
 
 /// Intervallo minimo tra due scritture.
 pub(crate) const INTERVAL: Duration = Duration::from_secs(30);
+
+/// Margine sul controllo dell'intervallo: il timer da [`INTERVAL`] può
+/// scattare un istante prima, e saltare quel giro raddoppierebbe l'attesa.
+const TIMER_SLACK: Duration = Duration::from_secs(2);
+
+/// Dimensione massima di un documento a pezzi incluso nelle copie.
+pub(crate) const MAX_PIECEWISE_BYTES: usize = oxi_editor::MAPPED_SNAPSHOT_MIN_BYTES;
 
 pub(crate) fn path() -> PathBuf {
     match paths::instance_suffix() {
@@ -141,14 +149,14 @@ fn write_atomic(target: &Path, json: &str) -> std::io::Result<()> {
     result
 }
 
-/// Chiamata dal tick di un secondo.
+/// Chiamata dal timer di ripristino e dal tick generale.
 pub(crate) fn tick(state: &mut State) {
     if !state.settings.crash_recovery() || state.recovery_offer.is_some() {
         return;
     }
     if state
         .last_recovery_write
-        .is_some_and(|last| last.elapsed() < INTERVAL)
+        .is_some_and(|last| last.elapsed() < INTERVAL - TIMER_SLACK)
     {
         return;
     }

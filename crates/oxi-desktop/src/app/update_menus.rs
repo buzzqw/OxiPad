@@ -183,13 +183,7 @@ pub(crate) fn update_menus(state: &mut State, msg: Msg) -> Task<Msg> {
             } else {
                 Task::none()
             };
-            if state
-                .toast
-                .as_ref()
-                .is_some_and(|(_, shown, _)| shown.elapsed() > Duration::from_secs(6))
-            {
-                state.toast = None;
-            }
+            expire_toast(state);
             state.clock = usage::clock_text(chrono::Local::now());
             let (text, sample) = usage::sample(state.cpu_sample);
             state.usage = text;
@@ -219,7 +213,7 @@ pub(crate) fn update_menus(state: &mut State, msg: Msg) -> Task<Msg> {
             } else if let Some(task) = image_drop::handle(state, &path) {
                 return task;
             } else {
-                let events = state.model.apply(Command::OpenPaths(vec![path]));
+                let events = state.open_paths(vec![path]);
                 state.handle_events(events);
             }
         }
@@ -1075,7 +1069,7 @@ pub(crate) fn update_menus(state: &mut State, msg: Msg) -> Task<Msg> {
                     };
                     let path = PathBuf::from(path);
                     if path.is_file() {
-                        let events = state.model.apply(Command::OpenPaths(vec![path.clone()]));
+                        let events = state.open_paths(vec![path.clone()]);
                         state.handle_events(events);
                         state.status = format!("Ripristinato {}", path.display());
                     } else {

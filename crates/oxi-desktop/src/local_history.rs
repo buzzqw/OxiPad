@@ -45,7 +45,7 @@ pub fn directory(state: &State) -> PathBuf {
 }
 
 /// Il percorso intero: nomi uguali in cartelle diverse restano distinti.
-fn source_id(path: &Path) -> String {
+pub(crate) fn source_id(path: &Path) -> String {
     let full = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
     let digest = sha2::Sha256::digest(full.to_string_lossy().as_bytes());
     digest.iter().take(6).map(|b| format!("{b:02x}")).collect()

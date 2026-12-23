@@ -1172,7 +1172,7 @@ pub(crate) fn update_panels(state: &mut State, msg: Msg) -> Task<Msg> {
                 state.expanded_dirs.clear();
                 state.refresh_file_browser();
             } else {
-                let events = state.model.apply(Command::OpenPaths(vec![path]));
+                let events = state.open_paths(vec![path]);
                 state.handle_events(events);
             }
         }

@@ -499,7 +499,7 @@ impl State {
             Modal::CustomizeToolbar => customize_toolbar::overlay(self),
             Modal::SpreadsheetSave => spreadsheet_save_overlay(self),
             Modal::OdtSave => odt_save_overlay(self),
-            Modal::WindowClose => window_close_overlay(chrome(self), self.settings.is_dark()),
+            Modal::WindowClose => window_close_overlay(self),
             Modal::ConfirmReplace => replace_overlay(self),
             Modal::ConfirmClose => confirm_overlay(chrome(self), self.settings.is_dark()),
             Modal::ConfirmReload => reload_overlay(chrome(self), self.settings.is_dark()),

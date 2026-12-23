@@ -344,8 +344,13 @@ pub(crate) fn view_inner(state: &State) -> Element<'_, Msg> {
         ]
         .spacing(8)
         .align_y(iced::Alignment::Center);
-        if action.is_some() {
-            row = row.push(settings_button(c, "Apri", Msg::ToastAction));
+        if let Some(action) = action {
+            let label = match **action {
+                Msg::SaveRetry(..) => "Riprova",
+                Msg::ExportCancel => "Annulla",
+                _ => "Apri",
+            };
+            row = row.push(settings_button(c, label, Msg::ToastAction));
         }
         row = row.push(settings_button(c, "✕", Msg::ToastDismiss));
         base = base.push(
