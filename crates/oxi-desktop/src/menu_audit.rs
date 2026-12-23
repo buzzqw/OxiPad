@@ -4157,19 +4157,26 @@ fn release_asset_matches_linux_and_windows_conventions() {
         serde_json::json!({"name": "oxipad-v1.0.0-windows-x86_64.exe.sha256", "browser_download_url": "https://example.test/win.exe.sha256", "size": 1}),
         serde_json::json!({"name": "oxipad-v1.0.0-macos-arm64", "browser_download_url": "https://example.test/mac", "size": 30}),
     ];
-    let linux = crate::release_asset(&assets, "x86_64").expect("asset linux");
+    let linux = crate::release_asset_for(&assets, "x86_64", "linux").expect("asset linux");
     assert_eq!(linux.0, "https://example.test/linux");
     assert_eq!(
         linux.2.as_deref(),
         Some("https://example.test/linux.sha256")
     );
-    let windows_first = crate::release_asset(&assets[2..], "x86_64").expect("asset .exe");
+    // Un .exe Windows non è mai un asset valido su Linux, nemmeno se
+    // nell'elenco viene prima del binario Linux (Wine/binfmt lo
+    // avvierebbe, quindi il filtro deve avvenire qui).
+    assert!(crate::release_asset_for(&assets[2..], "x86_64", "linux").is_none());
+    assert!(crate::release_asset_for(&assets[2..], "x86_64", "macos").is_none());
+    let windows_first =
+        crate::release_asset_for(&assets[2..], "x86_64", "windows").expect("asset .exe");
     assert_eq!(windows_first.0, "https://example.test/win.exe");
     assert_eq!(
         windows_first.2.as_deref(),
         Some("https://example.test/win.exe.sha256")
     );
-    assert!(crate::release_asset(&assets, "aarch64").is_none());
+    assert!(crate::release_asset_for(&assets, "aarch64", "linux").is_none());
+    assert!(crate::release_asset_for(&assets, "x86_64", "windows").is_some());
 }
 
 #[test]

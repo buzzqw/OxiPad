@@ -4,22 +4,59 @@
 
 use crate::*;
 
-/// Asset scaricabile dalla release più recente per questa
-/// architettura. Convenzione: nome che inizia con `oxipad` e finisce
-/// con `<arch>`, `<arch>.bin` (Linux grezzo) o `<arch>.exe` (Windows);
-/// sidecar `<nome>.sha256` opzionale. Restituisce
-/// `(url_download, dimensione, url_sha256)`.
+/// Nomi degli asset pubblicati dalle release usano il sistema operativo
+/// e l'architettura: `oxipad-<tag>-linux-x86_64`,
+/// `oxipad-<tag>-windows-x86_64.exe`. Il caricamento con Wine/binfmt di
+/// un `.exe` può farlo partire anche su Linux: qui l'asset deve quindi
+/// corrispondere al sistema operativo in esecuzione, non solo all'arch.
+fn asset_matches_os(lower: &str, os: &str) -> bool {
+    let known = ["linux", "windows", "macos", "darwin", "freebsd"];
+    let found = known.into_iter().find(|token| {
+        lower.contains(&format!("-{token}-"))
+            || lower.contains(&format!("-{token}."))
+            || lower.ends_with(&format!("-{token}"))
+    });
+    match found {
+        Some(token) => {
+            if os == "macos" {
+                token == "macos" || token == "darwin"
+            } else {
+                token == os
+            }
+        }
+        // Nomi legacy senza token di sistema: valgono, ma l'estensione
+        // `.exe` resta riservata a Windows e vietata altrove.
+        None => true,
+    }
+}
+
+/// Asset scaricabile dalla release più recente per questa architettura
+/// e sistema operativo. Restituisce `(url_download, dimensione,
+/// url_sha256)`.
 pub(crate) fn release_asset(
     assets: &[serde_json::Value],
     arch: &str,
 ) -> Option<(String, usize, Option<String>)> {
+    release_asset_for(assets, arch, std::env::consts::OS)
+}
+
+/// Come `release_asset`, con il sistema operativo esplicito per i test.
+pub(crate) fn release_asset_for(
+    assets: &[serde_json::Value],
+    arch: &str,
+    os: &str,
+) -> Option<(String, usize, Option<String>)> {
+    let is_windows = os == "windows";
     let found = assets.iter().find_map(|asset| {
         let name = asset.get("name")?.as_str()?;
         let lower = name.to_ascii_lowercase();
-        let is_binary = lower.starts_with("oxipad")
-            && (lower.ends_with(arch)
-                || lower.ends_with(&format!("{arch}.bin"))
-                || lower.ends_with(&format!("{arch}.exe")));
+        let suffix_ok = if is_windows {
+            lower.ends_with(&format!("{arch}.exe"))
+        } else {
+            !lower.ends_with(".exe")
+                && (lower.ends_with(arch) || lower.ends_with(&format!("{arch}.bin")))
+        };
+        let is_binary = lower.starts_with("oxipad") && suffix_ok && asset_matches_os(&lower, os);
         if !is_binary {
             return None;
         }
