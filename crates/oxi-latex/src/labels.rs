@@ -91,6 +91,35 @@ fn section_type(name: &str) -> &'static str {
     }
 }
 
+/// Byte offset `count` characters after `byte`, clamped to the end. Whole
+/// blocks are counted at once (character starts are the bytes that are not
+/// `10xxxxxx`), so a sweep over megabytes stays cheap.
+fn advance_chars(text: &str, mut byte: usize, mut count: usize) -> usize {
+    const BLOCK: usize = 256;
+    let bytes = text.as_bytes();
+    let starts = |block: &[u8]| block.iter().filter(|&&b| (b as i8) >= -0x40).count();
+    while count > 0 && byte + BLOCK <= bytes.len() {
+        let block = starts(&bytes[byte..byte + BLOCK]);
+        if block > count {
+            break;
+        }
+        count -= block;
+        byte += BLOCK;
+    }
+    // A block may end inside a character: move to the next start.
+    while byte < bytes.len() && (bytes[byte] as i8) < -0x40 {
+        byte += 1;
+    }
+    while count > 0 && byte < bytes.len() {
+        byte += 1;
+        while byte < bytes.len() && (bytes[byte] as i8) < -0x40 {
+            byte += 1;
+        }
+        count -= 1;
+    }
+    byte.min(bytes.len())
+}
+
 /// Sorted `(key, kind)` for the unique label definitions.
 pub fn label_contexts(
     definitions: &[LabelDefinition<'_>],
@@ -121,24 +150,12 @@ pub fn label_contexts(
         wanted.sort_unstable();
         wanted.dedup();
         let mut map: HashMap<usize, usize> = HashMap::with_capacity(wanted.len());
-        let mut next = 0usize;
-        let mut char_index = 0usize;
-        for (byte, _) in source.text.char_indices() {
-            while wanted.get(next) == Some(&char_index) {
-                map.insert(char_index, byte);
-                next += 1;
-            }
-            char_index += 1;
-        }
-        let end = source.text.len();
-        while wanted.get(next) == Some(&char_index) {
-            map.insert(char_index, end);
-            next += 1;
-        }
         // Offsets beyond the text clamp to the end, like Python slicing.
-        while next < wanted.len() {
-            map.insert(wanted[next], end);
-            next += 1;
+        let (mut byte, mut char_index) = (0usize, 0usize);
+        for &offset in wanted.iter() {
+            byte = advance_chars(source.text, byte, offset - char_index);
+            char_index = offset;
+            map.insert(offset, byte);
         }
         offsets.push(map);
     }

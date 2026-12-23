@@ -277,50 +277,58 @@ impl CwlModel {
     /// empty), deduplicated by package, name, signature and star.
     #[must_use]
     pub fn commands_for(&self, packages: &[&str]) -> Vec<CwlCommand> {
+        self.command_refs_for(packages)
+            .into_iter()
+            .cloned()
+            .collect()
+    }
+
+    /// Like [`Self::commands_for`], borrowing the entries: completion asks on
+    /// every key and cloning the whole dictionary dominated the request.
+    #[must_use]
+    pub fn command_refs_for(&self, packages: &[&str]) -> Vec<&CwlCommand> {
         let wanted: HashSet<String> = packages
             .iter()
             .map(|package| casefold(package.trim()))
             .collect();
-
-        let model_variants: Vec<CwlCommand> = if self.variants.is_empty() {
-            self.commands.clone()
-        } else {
-            self.variants
-                .iter()
-                .flat_map(|(_, group)| group.iter().cloned())
-                .collect()
-        };
-
-        let mut commands: Vec<CwlCommand> = Vec::new();
-        if wanted.is_empty() {
-            for package in &self.packages {
-                commands.extend(all_variants(package));
-            }
-            commands.extend(model_variants);
-        } else {
-            for package in &self.packages {
-                if wanted.contains(&casefold(&package.name)) {
-                    commands.extend(all_variants(package));
+        let mut commands: Vec<&CwlCommand> = Vec::new();
+        for package in &self.packages {
+            if wanted.is_empty() || wanted.contains(&casefold(&package.name)) {
+                if package.variants.is_empty() {
+                    commands.extend(&package.commands);
+                } else {
+                    commands.extend(package.variants.iter().flat_map(|(_, group)| group));
                 }
             }
-            commands.extend(
-                model_variants
-                    .into_iter()
-                    .filter(|command| wanted.contains(&casefold(&command.package))),
-            );
         }
-
-        let mut seen: HashSet<(String, String, String, bool)> = HashSet::new();
+        if self.variants.is_empty() {
+            commands.extend(&self.commands);
+        } else {
+            commands.extend(self.variants.iter().flat_map(|(_, group)| group));
+        }
+        let from_model = commands.len()
+            - if self.variants.is_empty() {
+                self.commands.len()
+            } else {
+                self.variants.iter().map(|(_, group)| group.len()).sum()
+            };
+        // Few distinct packages: fold each name once, not per command.
+        let mut folded: HashMap<&str, String> = HashMap::new();
+        for command in &commands {
+            folded
+                .entry(command.package.as_str())
+                .or_insert_with(|| casefold(&command.package));
+        }
+        let mut seen: HashSet<(&str, &str, &str, bool)> = HashSet::with_capacity(commands.len());
         commands
             .into_iter()
-            .filter(|command| {
-                seen.insert((
-                    casefold(&command.package),
-                    command.name.clone(),
-                    command.signature.clone(),
-                    command.star,
-                ))
+            .enumerate()
+            .filter(|(at, command)| {
+                let package = &folded[command.package.as_str()];
+                (*at < from_model || wanted.is_empty() || wanted.contains(package))
+                    && seen.insert((package, &command.name, &command.signature, command.star))
             })
+            .map(|(_, command)| command)
             .collect()
     }
 
@@ -368,12 +376,12 @@ impl CwlModel {
         let command_name = casefold(command);
         let mut candidates: HashSet<String> = HashSet::new();
 
-        let entries: Vec<CwlCommand> = if wanted.is_empty() {
-            self.commands.clone()
+        let entries: Vec<&CwlCommand> = if wanted.is_empty() {
+            self.commands.iter().collect()
         } else {
-            self.commands_for(packages)
+            self.command_refs_for(packages)
         };
-        for entry in &entries {
+        for entry in entries {
             if casefold(&entry.name) != command_name {
                 continue;
             }
@@ -494,18 +502,6 @@ impl CwlModel {
             }
         }
         model
-    }
-}
-
-fn all_variants(package: &CwlPackage) -> Vec<CwlCommand> {
-    if package.variants.is_empty() {
-        package.commands.clone()
-    } else {
-        package
-            .variants
-            .iter()
-            .flat_map(|(_, group)| group.iter().cloned())
-            .collect()
     }
 }
 

@@ -4759,6 +4759,9 @@ dependencies = [
 [[package]]
 name = "oxi-bibtex"
 version = "1.0.0"
+dependencies = [
+ "memchr",
+]
 
 [[package]]
 name = "oxi-build"
@@ -4845,6 +4848,7 @@ dependencies = [
  "iced_runtime",
  "iced_test",
  "image",
+ "libc",
  "memchr",
  "oxi-ai",
  "oxi-bibtex",
@@ -4934,6 +4938,7 @@ name = "oxi-latex"
 version = "1.0.0"
 dependencies = [
  "fancy-regex",
+ "memchr",
  "oxi-bibtex",
  "oxi-latex-commands",
  "regex",
@@ -5084,6 +5089,7 @@ name = "oxi-synctex"
 version = "1.0.0"
 dependencies = [
  "flate2",
+ "memchr",
  "oxi-build",
 ]
 

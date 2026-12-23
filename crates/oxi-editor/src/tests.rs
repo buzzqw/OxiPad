@@ -2661,3 +2661,14 @@ fn reloaded_editor_instances_have_distinct_render_fingerprints() {
     assert_eq!(first.revision(), second.revision());
     assert_ne!(first.render_fingerprint(), second.render_fingerprint());
 }
+
+#[test]
+fn line_ending_label_follows_edits_and_undo() {
+    let mut e = Editor::from_text("uno\ndue\n");
+    assert_eq!(e.line_ending_label(), "LF");
+    assert!(e.replace_as_step(3, 4, "\r\n"));
+    assert_eq!(e.line_ending_label(), "CRLF");
+    assert!(e.undo());
+    assert_eq!(e.line_ending_label(), "LF");
+    assert_eq!(Editor::from_text("a\rb").line_ending_label(), "CR");
+}

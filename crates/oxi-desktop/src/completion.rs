@@ -457,8 +457,8 @@ pub fn extract_word_counts(text: &str) -> HashMap<String, u32> {
 #[derive(Debug, Default)]
 pub struct WordIndex {
     revision: Option<u64>,
-    /// Hash dei blocchi del testo, in ordine.
-    chunks: Vec<u64>,
+    /// Hash e lunghezza dei blocchi del testo, in ordine.
+    chunks: Vec<(u64, usize)>,
     /// Conteggi di ogni blocco presente, per hash.
     chunk_counts: HashMap<u64, HashMap<String, u32>>,
     /// Somma dei conteggi di tutti i blocchi.
@@ -469,11 +469,14 @@ pub struct WordIndex {
     /// `WORDS_REFRESH`: la parola che si sta scrivendo non serve subito.
     words: Arc<Vec<String>>,
     words_built: Option<std::time::Instant>,
-    words_dirty: bool,
+    /// Parole comparse o sparite dall'ultima `words`.
+    words_changed: HashSet<String>,
 }
 
 const WORD_CHUNK_BYTES: usize = 32 * 1024;
 const WORDS_REFRESH: std::time::Duration = std::time::Duration::from_millis(1500);
+/// Oltre questo numero di parole cambiate l'elenco si ricostruisce.
+const MAX_WORD_PATCHES: usize = 512;
 
 /// Blocchi di ~32 KB chiusi dopo un `\n`: una parola non attraversa mai
 /// due blocchi, e dopo un inserimento i confini a valle si riallineano.
@@ -516,26 +519,51 @@ fn chunk_hash(chunk: &str) -> u64 {
 
 impl WordIndex {
     /// Porta l'indice al testo della revisione `revision`.
+    #[cfg(test)]
     pub fn update(&mut self, text: &str, revision: u64) {
+        self.update_from(text, revision, 0);
+    }
+
+    /// Revisione a cui è aggiornato l'indice.
+    #[must_use]
+    pub fn revision(&self) -> Option<u64> {
+        self.revision
+    }
+
+    /// Come [`Self::update`], sapendo che i primi `unchanged` byte sono
+    /// quelli dell'ultima revisione vista: quei blocchi non si rileggono.
+    pub fn update_from(&mut self, text: &str, revision: u64, unchanged: usize) {
         if self.revision == Some(revision) {
             return;
         }
         self.revision = Some(revision);
+        // Un blocco chiuso da un `\n` dentro la parte invariata si richiude
+        // nello stesso punto; l'ultimo può invece allungarsi.
+        let mut kept = 0usize;
+        let mut start = 0usize;
+        for (_, len) in self.chunks.iter().rev().skip(1).rev() {
+            if start + len > unchanged {
+                break;
+            }
+            start += len;
+            kept += 1;
+        }
         let mut fresh = Vec::new();
         let mut delta: HashMap<u64, i64> = HashMap::new();
-        for chunk in word_chunks(text) {
+        for chunk in word_chunks(&text[start..]) {
             let hash = chunk_hash(chunk);
             self.chunk_counts
                 .entry(hash)
                 .or_insert_with(|| extract_word_counts(chunk));
             *delta.entry(hash).or_default() += 1;
-            fresh.push(hash);
+            fresh.push((hash, chunk.len()));
         }
-        for hash in &self.chunks {
+        for (hash, _) in &self.chunks[kept..] {
             *delta.entry(*hash).or_default() -= 1;
         }
-        let counts = Arc::make_mut(&mut self.counts);
-        let lower = Arc::make_mut(&mut self.lower);
+        // Differenza per parola: fra il blocco vecchio e il nuovo cambiano
+        // una o due parole su migliaia, le altre si annullano.
+        let mut words: HashMap<&str, i64> = HashMap::new();
         for (hash, times) in delta {
             if times == 0 {
                 continue;
@@ -544,15 +572,27 @@ impl WordIndex {
                 continue;
             };
             for (word, count) in chunk {
-                let change = i64::from(*count) * times;
-                apply_count(counts, word.clone(), change);
-                apply_count(lower, word.to_lowercase(), change);
+                *words.entry(word).or_default() += i64::from(*count) * times;
             }
-            self.words_dirty = true;
         }
-        self.chunks = fresh;
+        let track = !self.words.is_empty();
+        let counts = Arc::make_mut(&mut self.counts);
+        let lower = Arc::make_mut(&mut self.lower);
+        for (word, change) in words {
+            if change == 0 {
+                continue;
+            }
+            let before = counts.len();
+            apply_count(counts, word.to_string(), change);
+            if track && counts.len() != before {
+                self.words_changed.insert(word.to_string());
+            }
+            apply_count(lower, word.to_lowercase(), change);
+        }
+        self.chunks.truncate(kept);
+        self.chunks.append(&mut fresh);
         // Solo i blocchi presenti: la memoria non cresce con le modifiche.
-        let live: HashSet<u64> = self.chunks.iter().copied().collect();
+        let live: HashSet<u64> = self.chunks.iter().map(|(hash, _)| *hash).collect();
         self.chunk_counts.retain(|hash, _| live.contains(hash));
     }
 
@@ -573,12 +613,28 @@ impl WordIndex {
         let due = self
             .words_built
             .is_none_or(|built| built.elapsed() >= WORDS_REFRESH);
-        if self.words_dirty && (due || self.words.is_empty()) {
-            let mut words: Vec<String> = self.counts.keys().cloned().collect();
-            words.sort_unstable();
-            self.words = Arc::new(words);
+        if self.words.is_empty() || self.words_changed.len() > MAX_WORD_PATCHES {
+            if self.words.is_empty() || due {
+                let mut words: Vec<String> = self.counts.keys().cloned().collect();
+                words.sort_unstable();
+                self.words = Arc::new(words);
+                self.words_built = Some(std::time::Instant::now());
+                self.words_changed.clear();
+            }
+        } else if due && !self.words_changed.is_empty() {
+            // Poche parole nuove o sparite: si ritocca l'elenco ordinato
+            // invece di ricopiare e riordinare decine di migliaia di voci.
+            let words = Arc::make_mut(&mut self.words);
+            for word in self.words_changed.drain() {
+                match (words.binary_search(&word), self.counts.contains_key(&word)) {
+                    (Ok(at), false) => {
+                        words.remove(at);
+                    }
+                    (Err(at), true) => words.insert(at, word),
+                    _ => {}
+                }
+            }
             self.words_built = Some(std::time::Instant::now());
-            self.words_dirty = false;
         }
         Arc::clone(&self.words)
     }
@@ -848,6 +904,9 @@ fn parse_api_term(term: &str) -> ParsedTerm {
 /// in `main.rs`: cache documento/indice/CWL).
 pub struct Inputs<'a> {
     pub words: &'a [String],
+    /// `words` è in ordine alfabetico (di byte): si guarda solo la parte
+    /// che può cominciare come il prefisso.
+    pub words_sorted: bool,
     pub all_words: &'a [String],
     pub api_terms: &'a [&'static str],
     pub snippets_enabled: bool,
@@ -1982,6 +2041,25 @@ fn brace_candidates(
     }
 }
 
+/// Le parti di `words` (in ordine di byte) le cui parole possono cominciare
+/// con `first` senza distinguere maiuscole, nell'ordine dell'elenco. Quelle
+/// che cominciano con un carattere non ASCII restano sempre: alcuni hanno
+/// una minuscola ASCII.
+fn words_starting_like(words: &[String], first: Option<char>) -> [&[String]; 3] {
+    let Some(first) = first.filter(char::is_ascii) else {
+        return [words, &[], &[]];
+    };
+    let range = |byte: u8| {
+        let from = words.partition_point(|word| word.as_bytes().first() < Some(&byte));
+        let to = words.partition_point(|word| word.as_bytes().first() <= Some(&byte));
+        &words[from..to]
+    };
+    let ascii = words.partition_point(|word| word.as_bytes().first() < Some(&0x80));
+    let (low, up) = (first as u8, first.to_ascii_uppercase() as u8);
+    let upper = if up == low { &[][..] } else { range(up) };
+    [upper, range(low), &words[ascii..]]
+}
+
 fn word_candidates(
     prefix: &str,
     inputs: &Inputs<'_>,
@@ -2104,7 +2182,7 @@ fn word_candidates(
             }
         }
         if let Some(model) = inputs.cwl {
-            for command in model.commands_for(inputs.packages) {
+            for command in model.command_refs_for(inputs.packages) {
                 let insert = command.completion();
                 if starts_with_ci(&insert, &prefix_key) {
                     let detail = if !command.description.is_empty() {
@@ -2136,7 +2214,28 @@ fn word_candidates(
     // scarta quasi sempre al primo carattere; i segmenti e le
     // sottosequenze servono ai comandi.
     let command_query = prefix_key.starts_with('\\');
-    for word in inputs.words.iter().chain(inputs.all_words.iter()) {
+    let candidates = if inputs.words_sorted {
+        words_starting_like(inputs.words, prefix_key.chars().next())
+    } else {
+        [inputs.words, &[], &[]]
+    };
+    // Primo comando con ciascun nome: la ricerca lineare per ogni parola
+    // costava millisecondi con `\` appena digitato.
+    let known_commands: HashMap<&str, &oxi_cwl::CwlCommand> = match inputs.cwl {
+        Some(model) if command_query => {
+            let mut known = HashMap::with_capacity(model.commands.len());
+            for command in &model.commands {
+                known.entry(command.name.as_str()).or_insert(command);
+            }
+            known
+        }
+        _ => HashMap::new(),
+    };
+    for word in candidates
+        .into_iter()
+        .flatten()
+        .chain(inputs.all_words.iter())
+    {
         if typed_once && word == prefix {
             continue;
         }
@@ -2149,10 +2248,7 @@ fn word_candidates(
             // Un comando usato nel documento ma di un pacchetto non
             // dichiarato (es. `\\hyperlink` caricato da `bookmark`): se un
             // CWL lo conosce, si inseriscono anche i suoi argomenti.
-            let known = word
-                .starts_with('\\')
-                .then(|| inputs.cwl.and_then(|model| model.command(word)))
-                .flatten();
+            let known = known_commands.get(word.as_str());
             let (label, detail, kind) = match known {
                 Some(command) => (command.completion(), command.description.clone(), "cwl"),
                 None => (word.clone(), String::new(), "word"),
@@ -2217,6 +2313,58 @@ mod tests {
         assert_eq!(*words, expected);
     }
 
+    #[test]
+    fn word_index_skips_the_unchanged_prefix() {
+        let unit = "\\section{Prima} parola città perché\nriga_due altro testo x\n";
+        let mut text = unit.repeat(4_000);
+        let mut index = WordIndex::default();
+        index.update(&text, 1);
+        let _ = index.words();
+        let edits = [
+            (text.len() / 2, "nuova"),
+            (3, "z"),
+            (text.len(), " coda"),
+            (70_000, "\n"),
+        ];
+        for (revision, (at, insert)) in edits.into_iter().enumerate() {
+            let at = (0..=at).rev().find(|&i| text.is_char_boundary(i)).unwrap();
+            text.insert_str(at, insert);
+            index.update_from(&text, revision as u64 + 2, at);
+            assert_eq!(*index.counts(), extract_word_counts(&text), "{revision}");
+            index.words_built = None;
+            let mut expected = extract_words(&text);
+            expected.sort_unstable();
+            assert_eq!(*index.words(), expected, "{revision}");
+        }
+        // Cancellare tutto toglie le parole dall'elenco.
+        index.update_from("ultima riga", 9, 0);
+        index.words_built = None;
+        assert_eq!(*index.words(), ["riga", "ultima"]);
+    }
+
+    #[test]
+    fn sorted_words_give_the_same_candidates() {
+        let mut words: Vec<String> = [
+            "Alfa", "alba", "beta", "\\alpha", "\\Alpha", "àncora", "1a", "Zeta", "all-a",
+        ]
+        .map(String::from)
+        .to_vec();
+        words.sort_unstable();
+        for prefix in ["al", "AL", "\\al", "à", "1", "z", "\\"] {
+            let detected = detect_context(prefix).unwrap();
+            let mut inp = inputs(&words, None, None, &[]);
+            let labels = |inp: &Inputs<'_>| -> Vec<String> {
+                candidates_with_scoring(&detected, inp, &Scoring::default(), 0, true)
+                    .into_iter()
+                    .map(|candidate| candidate.label)
+                    .collect()
+            };
+            let plain = labels(&inp);
+            inp.words_sorted = true;
+            assert_eq!(labels(&inp), plain, "{prefix}");
+        }
+    }
+
     fn inputs<'a>(
         words: &'a [String],
         index: Option<&'a LatexIndex>,
@@ -2225,6 +2373,7 @@ mod tests {
     ) -> Inputs<'a> {
         Inputs {
             words,
+            words_sorted: false,
             all_words: &[],
             api_terms: &[],
             snippets_enabled: true,

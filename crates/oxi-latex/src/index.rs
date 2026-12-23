@@ -23,15 +23,13 @@ fn word_re() -> &'static Regex {
 }
 
 fn line_starts(text: &str) -> (Vec<usize>, Vec<usize>) {
-    let mut char_starts = vec![0usize];
-    let mut byte_starts = vec![0usize];
-    for (char_index, (byte_index, character)) in text.char_indices().enumerate() {
-        if character == '\n' {
-            char_starts.push(char_index + 1);
-            byte_starts.push(byte_index + 1);
-        }
-    }
-    (char_starts, byte_starts)
+    let (chars, bytes) = crate::newline_offsets(text);
+    let starts = |newlines: Vec<usize>| {
+        std::iter::once(0)
+            .chain(newlines.into_iter().map(|at| at + 1))
+            .collect()
+    };
+    (starts(chars), starts(bytes))
 }
 
 /// One source in the snapshot.
@@ -199,7 +197,7 @@ pub fn command_tokens(code: &str) -> impl Iterator<Item = (usize, usize, &str)> 
     let mut at = 0usize;
     std::iter::from_fn(move || {
         loop {
-            let start = at + bytes.get(at..)?.iter().position(|b| *b == b'\\')?;
+            let start = at + memchr::memchr(b'\\', bytes.get(at..)?)?;
             let mut end = start + 1;
             while end < bytes.len() && (bytes[end].is_ascii_alphabetic() || bytes[end] == b'@') {
                 end += 1;
@@ -225,18 +223,24 @@ pub fn command_tokens(code: &str) -> impl Iterator<Item = (usize, usize, &str)> 
 /// Successions of commands closer than `MAX_GAP` bytes.
 fn command_bigrams(code: &str, bigrams: &mut HashMap<String, HashMap<String, u32>>) {
     const MAX_GAP: usize = 400;
+    // Conta sulle fette del testo: le coppie distinte sono poche migliaia,
+    // le occorrenze centinaia di migliaia.
+    let mut counts: HashMap<(&str, &str), u32> = HashMap::new();
     let mut previous: Option<(usize, &str)> = None;
     for (start, end, token) in command_tokens(code) {
         if let Some((previous_end, previous_token)) = previous
             && start.saturating_sub(previous_end) <= MAX_GAP
         {
-            *bigrams
-                .entry(previous_token.to_string())
-                .or_default()
-                .entry(token.to_string())
-                .or_insert(0) += 1;
+            *counts.entry((previous_token, token)).or_insert(0) += 1;
         }
         previous = Some((end, token));
+    }
+    for ((previous, next), count) in counts {
+        *bigrams
+            .entry(previous.to_string())
+            .or_default()
+            .entry(next.to_string())
+            .or_insert(0) += count;
     }
 }
 
@@ -273,7 +277,7 @@ fn macro_effects(body: &str) -> MacroEffects {
 fn first_arguments(code: &str, name: &str) -> Vec<(usize, usize, usize)> {
     let mut out = Vec::new();
     let bytes = code.as_bytes();
-    for (at, _) in code.match_indices(name) {
+    for at in memchr::memmem::find_iter(bytes, name) {
         let mut cursor = at + name.len();
         if bytes
             .get(cursor)

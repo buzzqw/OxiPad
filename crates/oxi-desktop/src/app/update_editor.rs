@@ -35,6 +35,7 @@ pub(crate) fn update_editor_handles(msg: &Msg) -> bool {
             | Msg::PaletteSubmit
             | Msg::PanelEditor(..)
             | Msg::PanelsRefresh(..)
+            | Msg::LatexIndexBuilt(..)
             | Msg::RefCheckGoto(..)
             | Msg::ReloadCancel
             | Msg::ReloadConfirm
@@ -51,6 +52,21 @@ pub(crate) fn update_editor_handles(msg: &Msg) -> bool {
             | Msg::TabContextRun(..)
             | Msg::TabWordWrap(..)
     )
+}
+
+/// Struttura, anteprima e diagnostica dopo una pausa di digitazione.
+fn refresh_panels(state: &mut State, generation: u64) {
+    if generation == state.panel_refresh_generation {
+        if state.outline_visible() {
+            state.refresh_outline();
+        }
+        if state.panels.right_open {
+            state.refresh_markdown();
+        }
+    }
+    state.ensure_git();
+    state.update_editor_diagnostics();
+    debug_session::sync_editor_breakpoints(state);
 }
 
 /// Gestisce un messaggio del gruppo (`update_editor_handles` vero).
@@ -530,17 +546,23 @@ pub(crate) fn update_editor(state: &mut State, msg: Msg) -> Task<Msg> {
             }
         }
         Msg::PanelsRefresh(generation) => {
-            if generation == state.panel_refresh_generation {
-                if state.outline_visible() {
-                    state.refresh_outline();
-                }
-                if state.panels.right_open {
-                    state.refresh_markdown();
-                }
+            // Documento LaTeX grande: l'indice della struttura si costruisce
+            // in sottofondo, i pannelli si aggiornano quando è pronto.
+            if generation == state.panel_refresh_generation
+                && state.outline_visible()
+                && let Some(task) = state.latex_index_task(generation)
+            {
+                return task;
             }
-            state.ensure_git();
-            state.update_editor_diagnostics();
-            debug_session::sync_editor_breakpoints(state);
+            refresh_panels(state, generation);
+        }
+        Msg::LatexIndexBuilt(tab, revision, generation, index) => {
+            if let Some(index) = index
+                && state.documents.contains_key(&tab)
+            {
+                state.completion_latex_cache = Some((tab, revision, Instant::now(), index));
+            }
+            refresh_panels(state, generation);
         }
         Msg::EscapeCaptured(event) => {
             // Solo dove Esc deve chiudere qualcosa: nell'editor un widget

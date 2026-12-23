@@ -1671,6 +1671,9 @@ enum Msg {
     BenchTick,
     /// Timer del ricalcolo differito di outline/anteprima.
     PanelsRefresh(u64),
+    /// Indice LaTeX pronto per la struttura: (scheda, revisione,
+    /// generazione di `PanelsRefresh`, indice o `None` se non riuscito).
+    LatexIndexBuilt(TabId, u64, u64, Option<Arc<LatexIndex>>),
     Nothing,
 }
 
@@ -2562,7 +2565,9 @@ struct State {
     /// Cache indice LaTeX per il completamento (tab, revisione, build).
     completion_latex_cache: Option<(TabId, u64, Instant, Arc<LatexIndex>)>,
     /// Ricostruzione dell'indice LaTeX in sottofondo (scheda, revisione).
-    latex_index_job: Option<(TabId, u64, std::sync::mpsc::Receiver<Arc<LatexIndex>>)>,
+    latex_index_job: Option<(TabId, u64, LatexIndexReceiver)>,
+    /// Durata dell'ultima ricostruzione in sottofondo dell'indice LaTeX.
+    latex_index_cost: Duration,
     /// Cache parole documento (tab, revisione).
     /// Parole di ogni scheda per l'autocompletamento, aggiornate a blocchi.
     completion_word_index: HashMap<TabId, completion::WordIndex>,
@@ -3712,7 +3717,46 @@ pub(crate) fn cli_args() -> &'static cli::CliArgs {
     CLI_ARGS.get_or_init(cli::CliArgs::default)
 }
 
+/// Indice LaTeX costruito in sottofondo e quanto è costato.
+type LatexIndexReceiver = std::sync::mpsc::Receiver<(Arc<LatexIndex>, Duration)>;
+
+/// Limita le arene di malloc di glibc. Ogni thread ne apriva una sua (fino
+/// a 8 per core) e glibc non restituisce la memoria liberata lì: gli indici
+/// ricostruiti in sottofondo portavano OxiPad da 150 a 310 MB scrivendo in
+/// un documento da 3 MB. Con due arene restano sotto i 190, a parità di
+/// latenza. Le variabili `MALLOC_*` dell'utente hanno la precedenza.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn limit_malloc_arenas() {
+    let configured = std::env::vars_os()
+        .any(|(name, _)| name.to_string_lossy().starts_with("MALLOC_") || name == "GLIBC_TUNABLES");
+    if configured {
+        return;
+    }
+    // SAFETY: `mallopt` cambia solo parametri dell'allocatore; chiamata a
+    // inizio `run`, prima di ogni altro thread.
+    unsafe {
+        libc::mallopt(libc::M_ARENA_MAX, 2);
+        // I blocchi grandi (testi, bitmap) tornano al sistema appena liberi.
+        libc::mallopt(libc::M_MMAP_THRESHOLD, 256 * 1024);
+        libc::mallopt(libc::M_TRIM_THRESHOLD, 4 * 1024 * 1024);
+    }
+}
+
+/// Restituisce al sistema la memoria appena liberata: i blocchi piccoli
+/// glibc altrimenti li tiene per sé. Costa qualche millisecondo: solo in
+/// sottofondo, dopo aver liberato molto.
+pub(crate) fn release_free_memory() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // SAFETY: `malloc_trim` non ha precondizioni e si può chiamare da
+    // qualsiasi thread.
+    unsafe {
+        libc::malloc_trim(0);
+    }
+}
+
 pub fn run() -> iced::Result {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    limit_malloc_arenas();
     let args_os: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
     let cli = cli::parse(&args_os);
     let _ = CLI_ARGS.set(cli.clone());

@@ -304,6 +304,32 @@ pub(crate) fn request_pdf_preview(state: &mut State) -> Task<Msg> {
     )
 }
 
+/// Legge in sottofondo l'indice SyncTeX di un PDF appena mostrato: il primo
+/// salto non aspetta più la lettura (mezzo secondo su un manuale da 569
+/// pagine). Una volta per PDF e data di modifica.
+pub(crate) fn prewarm_synctex(state: &State, tab: TabId, stamp: (u64, u64, u64)) {
+    let shown = state
+        .pdf_previews
+        .get(&tab)
+        .is_some_and(|preview| preview.stamp == stamp);
+    if shown || state.active() != Some(tab) {
+        return;
+    }
+    let (Some(tex), Some(pdf)) = (active_path(state), project_pdf_path(state)) else {
+        return;
+    };
+    let latex = tex.extension().and_then(OsStr::to_str).is_some_and(|ext| {
+        ["tex", "ltx", "latex"]
+            .iter()
+            .any(|known| ext.eq_ignore_ascii_case(known))
+    });
+    if latex {
+        std::thread::spawn(move || {
+            let _ = SyncTex::new(tex, pdf).index();
+        });
+    }
+}
+
 pub(crate) fn sync_tex_forward(state: &mut State) -> Task<Msg> {
     let Some(tab) = state.active() else {
         state.status = "Nessun documento attivo".to_string();

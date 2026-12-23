@@ -301,7 +301,11 @@ fn split_reference_argument(
 }
 
 fn is_citation_command(name: &str) -> bool {
-    CITATION_COMMANDS.contains(&name) || name.to_lowercase().starts_with("cite")
+    // I nomi dei comandi sono ASCII: nessuna copia in minuscolo per
+    // ciascuno (centomila su un manuale da 3 MB).
+    name.get(..4)
+        .is_some_and(|head| head.eq_ignore_ascii_case("cite"))
+        || CITATION_COMMANDS.contains(&name)
 }
 
 fn in_set(set: &[&str], name: &str) -> bool {
@@ -319,11 +323,7 @@ pub fn scan_annotations(text: &str, want_tokens: bool, want_citations: bool) -> 
 
     while index < length {
         // Next '%' or '\', like the _SCAN_RE regex.
-        let Some(special) = bytes[index..]
-            .iter()
-            .position(|&b| b == b'%' || b == b'\\')
-            .map(|p| p + index)
-        else {
+        let Some(special) = memchr::memchr2(b'%', b'\\', &bytes[index..]).map(|p| p + index) else {
             break;
         };
         index = special + 1;
@@ -520,26 +520,23 @@ fn finish(
     positions.sort_unstable();
     positions.dedup();
 
-    // One pass over the text: byte position -> character index.
+    // Byte position -> character index, counting only the gaps between the
+    // wanted positions (sorted, all on character boundaries).
     let mut mapping: HashMap<usize, usize> = HashMap::with_capacity(positions.len());
-    let mut wanted = positions.iter().peekable();
-    for (char_index, (byte, _)) in text.char_indices().enumerate() {
-        while wanted.peek() == Some(&&byte) {
-            mapping.insert(byte, char_index);
-            wanted.next();
-        }
-    }
-    if wanted.peek() == Some(&&text.len()) {
-        mapping.insert(text.len(), text.chars().count());
+    let (mut counted_byte, mut counted_chars) = (0usize, 0usize);
+    for &byte in &positions {
+        counted_chars += text[counted_byte..byte].chars().count();
+        counted_byte = byte;
+        mapping.insert(byte, counted_chars);
     }
     let to_char = |byte: usize| *mapping.get(&byte).unwrap_or(&0);
 
-    let newlines: Vec<usize> = text
-        .char_indices()
-        .enumerate()
-        .filter(|&(_, (_, c))| c == '\n')
-        .map(|(char_index, _)| char_index)
-        .collect();
+    // Only citations need line and column.
+    let newlines: Vec<usize> = if raw_citations.is_empty() {
+        Vec::new()
+    } else {
+        crate::newline_offsets(text).0
+    };
 
     let tokens = raw_tokens
         .into_iter()

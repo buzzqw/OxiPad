@@ -14,24 +14,92 @@ use std::path::{Component, Path, PathBuf};
 /// Scaled point per big point (65536 * 72.27 / 72).
 const SP_PER_BP: f64 = 65_781.76;
 
+/// Record letto dal file, con l'estensione del suo box (se ne ha una).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Point {
+struct Record {
     tag: u32,
     line: u32,
     h: i32,
     v: i32,
-    /// Stessa riga del box che lo contiene: in pdfTeX/XeTeX/LuaTeX ogni
-    /// riga visiva comincia con un record che porta la riga di *fine*
-    /// paragrafo, non quella del testo. Si usa solo se non c'è altro.
-    weak: bool,
-    /// Estensione verticale del box che lo contiene (v - altezza,
-    /// v + profondità): un clic dentro il box sceglie questa riga visiva.
+    extent: Extent,
+}
+
+/// Rettangolo di un box: verticale (v - altezza, v + profondità) e
+/// orizzontale. Un clic dentro il box sceglie quella riga visiva; nelle
+/// pagine a più colonne conta anche l'orizzontale.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Extent {
     top: i32,
     bottom: i32,
-    /// Estensione orizzontale dello stesso box: nelle pagine a più colonne
-    /// la riga visiva si sceglie anche in orizzontale.
     left: i32,
     right: i32,
+}
+
+/// Punto conservato: 20 byte, il box sta una volta sola in [`Page::boxes`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Point {
+    /// Tag del file nei 31 bit alti; bit basso: punto «debole», cioè con la
+    /// stessa riga del box che lo contiene. In pdfTeX/XeTeX/LuaTeX ogni riga
+    /// visiva comincia con un record che porta la riga di *fine* paragrafo,
+    /// non quella del testo: si usa solo se non c'è altro.
+    tag_weak: u32,
+    line: u32,
+    h: i32,
+    v: i32,
+    extent: u32,
+}
+
+impl Point {
+    fn tag(&self) -> u32 {
+        self.tag_weak >> 1
+    }
+
+    fn weak(&self) -> bool {
+        self.tag_weak & 1 == 1
+    }
+}
+
+#[derive(Debug, Default)]
+struct Page {
+    /// Punti in ordine di lettura.
+    points: Vec<Point>,
+    boxes: Vec<Extent>,
+}
+
+impl Page {
+    /// Box del punto, allargato fino a comprenderlo.
+    fn extent(&self, point: &Point) -> Extent {
+        let outer = self.boxes[point.extent as usize];
+        Extent {
+            top: outer.top.min(point.v),
+            bottom: outer.bottom.max(point.v),
+            left: outer.left.min(point.h),
+            right: outer.right.max(point.h),
+        }
+    }
+}
+
+/// Prima occorrenza di ogni riga: tag → riga → (pagina 1-based, h, v).
+#[derive(Debug, Default)]
+struct FirstSpots {
+    lines: HashMap<u32, BTreeMap<u32, (u32, i32, i32)>>,
+    /// Ultima coppia (tag, riga) vista: i record consecutivi la ripetono
+    /// quasi sempre e si risparmiano due ricerche per record.
+    last: Option<(u32, u32)>,
+}
+
+impl FirstSpots {
+    fn add(&mut self, tag: u32, line: u32, spot: (u32, i32, i32)) {
+        if self.last == Some((tag, line)) {
+            return;
+        }
+        self.last = Some((tag, line));
+        self.lines
+            .entry(tag)
+            .or_default()
+            .entry(line)
+            .or_insert(spot);
+    }
 }
 
 /// Posizione nel PDF: pagina 1-based e coordinate in punti PDF
@@ -49,15 +117,15 @@ pub struct SyncIndex {
     /// File del progetto (sotto la cartella del synctex): nei clic hanno la
     /// precedenza su quelli della distribuzione TeX (pgf, classi...).
     local: std::collections::HashSet<u32>,
-    /// Punti per pagina (indice 0 = pagina 1), in ordine di lettura.
-    pages: Vec<Vec<Point>>,
-    /// Prima occorrenza di ogni riga: tag → riga → (pagina 1-based, h, v).
-    first: HashMap<u32, BTreeMap<u32, (u32, i32, i32)>>,
+    /// Pagine (indice 0 = pagina 1).
+    pages: Vec<Page>,
+    /// Righe con del testo.
+    first: FirstSpots,
     /// Righe che compaiono solo come fine paragrafo (riga vuota, `\item`
     /// successivo): prima occorrenza, come `synctex view`.
-    weak: HashMap<u32, BTreeMap<u32, (u32, i32, i32)>>,
+    weak: FirstSpots,
     /// Come `first`, dai soli box: usata quando una riga non ha glifi.
-    first_box: HashMap<u32, BTreeMap<u32, (u32, i32, i32)>>,
+    first_box: FirstSpots,
     unit: f64,
     magnification: f64,
     x_offset: f64,
@@ -88,94 +156,114 @@ impl SyncIndex {
             ..Self::default()
         };
         let mut reader = BufReader::with_capacity(256 * 1024, reader);
-        let mut line = Vec::new();
-        let mut page: u32 = 0;
-        // Righe dei box aperti, per riconoscere i record «deboli».
-        let mut boxes: Vec<Point> = Vec::new();
-        // Riga del box esterno della pagina (dove è scattata la
-        // composizione): LuaTeX la assegna anche a crenature e glifi di
-        // paragrafi di altre righe.
-        let mut page_line: Option<(u32, u32)> = None;
-        while {
-            line.clear();
-            reader.read_until(b'\n', &mut line)? > 0
-        } {
-            let raw = line.strip_suffix(b"\n").unwrap_or(&line);
-            let raw = raw.strip_suffix(b"\r").unwrap_or(raw);
-            let Some((&kind, rest)) = raw.split_first() else {
-                continue;
-            };
-            match kind {
-                b'{' => {
-                    page = parse_int(rest).unwrap_or(0).max(0) as u32;
-                    if page as usize > index.pages.len() {
-                        index.pages.resize_with(page as usize, Vec::new);
-                    }
-                }
-                b'}' => {
-                    page = 0;
-                    boxes.clear();
-                    page_line = None;
-                }
-                b'x' | b'k' | b'g' | b'$' => {
-                    if let Some(mut point) = parse_point(rest) {
-                        if let Some(outer) = boxes.last() {
-                            point.weak = (outer.tag == point.tag && outer.line == point.line)
-                                || page_line == Some((point.tag, point.line));
-                            point.top = outer.top.min(point.v);
-                            point.bottom = outer.bottom.max(point.v);
-                            point.left = outer.left.min(point.h);
-                            point.right = outer.right.max(point.h);
-                        }
-                        index.add_point(page, point, false);
-                    }
-                }
-                b'(' | b'[' => {
-                    if let Some(point) = parse_point(rest) {
-                        if kind == b'[' && boxes.is_empty() {
-                            page_line = Some((point.tag, point.line));
-                        }
-                        boxes.push(point);
-                        index.add_point(page, point, true);
-                    }
-                }
-                b')' | b']' => {
-                    boxes.pop();
-                }
-                b'h' | b'v' => {
-                    if let Some(point) = parse_point(rest) {
-                        index.add_point(page, point, true);
-                    }
-                }
-                b'I' => {
-                    if let Some(spec) = raw.strip_prefix(b"Input:") {
-                        index.add_input(spec, base);
-                    }
-                }
-                b'U' => {
-                    if let Some(value) = raw.strip_prefix(b"Unit:") {
-                        index.unit = parse_float(value).unwrap_or(1.0);
-                    }
-                }
-                b'M' => {
-                    if let Some(value) = raw.strip_prefix(b"Magnification:") {
-                        index.magnification = parse_float(value).unwrap_or(1000.0);
-                    }
-                }
-                b'X' => {
-                    if let Some(value) = raw.strip_prefix(b"X Offset:") {
-                        index.x_offset = parse_float(value).unwrap_or(0.0);
-                    }
-                }
-                b'Y' => {
-                    if let Some(value) = raw.strip_prefix(b"Y Offset:") {
-                        index.y_offset = parse_float(value).unwrap_or(0.0);
-                    }
-                }
-                _ => {}
+        // Riga spezzata fra due letture; le altre si leggono sul posto.
+        let mut carry: Vec<u8> = Vec::new();
+        let mut parser = Parser::default();
+        loop {
+            let buffer = reader.fill_buf()?;
+            if buffer.is_empty() {
+                break;
             }
+            let read = buffer.len();
+            let mut rest = buffer;
+            while let Some(end) = memchr::memchr(b'\n', rest) {
+                if carry.is_empty() {
+                    index.read_line(&rest[..end], base, &mut parser);
+                } else {
+                    carry.extend_from_slice(&rest[..end]);
+                    index.read_line(&carry, base, &mut parser);
+                    carry.clear();
+                }
+                rest = &rest[end + 1..];
+            }
+            carry.extend_from_slice(rest);
+            reader.consume(read);
+        }
+        if !carry.is_empty() {
+            index.read_line(&carry, base, &mut parser);
+        }
+        for page in &mut index.pages {
+            page.points.shrink_to_fit();
+            page.boxes.shrink_to_fit();
         }
         Ok(index)
+    }
+
+    fn read_line(&mut self, raw: &[u8], base: &Path, parser: &mut Parser) {
+        let raw = raw.strip_suffix(b"\r").unwrap_or(raw);
+        let Some((&kind, rest)) = raw.split_first() else {
+            return;
+        };
+        match kind {
+            b'{' => {
+                parser.page = parse_int(rest).unwrap_or(0).max(0) as u32;
+                if parser.page as usize > self.pages.len() {
+                    self.pages.resize_with(parser.page as usize, Page::default);
+                }
+            }
+            b'}' => {
+                parser.page = 0;
+                parser.boxes.clear();
+                parser.page_line = None;
+            }
+            b'x' | b'k' | b'g' | b'$' => {
+                if let Some(record) = parse_record(rest) {
+                    let place = (record.tag, record.line);
+                    let outer = parser.boxes.last_mut();
+                    let weak = outer.as_ref().is_some_and(|outer| {
+                        place == (outer.record.tag, outer.record.line)
+                            || parser.page_line == Some(place)
+                    });
+                    self.add_point(parser.page, record, weak, outer);
+                }
+            }
+            b'(' | b'[' => {
+                if let Some(record) = parse_record(rest) {
+                    if kind == b'[' && parser.boxes.is_empty() {
+                        parser.page_line = Some((record.tag, record.line));
+                    }
+                    parser.boxes.push(OpenBox {
+                        record,
+                        stored: None,
+                    });
+                    self.add_box(parser.page, record);
+                }
+            }
+            b')' | b']' => {
+                parser.boxes.pop();
+            }
+            b'h' | b'v' => {
+                if let Some(record) = parse_record(rest) {
+                    self.add_box(parser.page, record);
+                }
+            }
+            b'I' => {
+                if let Some(spec) = raw.strip_prefix(b"Input:") {
+                    self.add_input(spec, base);
+                }
+            }
+            b'U' => {
+                if let Some(value) = raw.strip_prefix(b"Unit:") {
+                    self.unit = parse_float(value).unwrap_or(1.0);
+                }
+            }
+            b'M' => {
+                if let Some(value) = raw.strip_prefix(b"Magnification:") {
+                    self.magnification = parse_float(value).unwrap_or(1000.0);
+                }
+            }
+            b'X' => {
+                if let Some(value) = raw.strip_prefix(b"X Offset:") {
+                    self.x_offset = parse_float(value).unwrap_or(0.0);
+                }
+            }
+            b'Y' => {
+                if let Some(value) = raw.strip_prefix(b"Y Offset:") {
+                    self.y_offset = parse_float(value).unwrap_or(0.0);
+                }
+            }
+            _ => {}
+        }
     }
 
     fn add_input(&mut self, spec: &[u8], base: &Path) {
@@ -199,43 +287,48 @@ impl SyncIndex {
         self.inputs.insert(tag, path);
     }
 
-    fn add_point(&mut self, page: u32, point: Point, is_box: bool) {
-        if page == 0 || point.line == 0 {
-            return;
-        }
-        let spot = (page, point.h, point.v);
-        if is_box {
+    fn add_box(&mut self, page: u32, record: Record) {
+        if page != 0 && record.line != 0 {
             self.first_box
-                .entry(point.tag)
-                .or_default()
-                .entry(point.line)
-                .or_insert(spot);
+                .add(record.tag, record.line, (page, record.h, record.v));
+        }
+    }
+
+    fn add_point(&mut self, page: u32, record: Record, weak: bool, outer: Option<&mut OpenBox>) {
+        if page == 0 || record.line == 0 {
             return;
         }
-        if point.weak {
-            self.weak
-                .entry(point.tag)
-                .or_default()
-                .entry(point.line)
-                .or_insert(spot);
+        let spots = if weak {
+            &mut self.weak
         } else {
-            self.first
-                .entry(point.tag)
-                .or_default()
-                .entry(point.line)
-                .or_insert(spot);
-        }
-        let points = &mut self.pages[page as usize - 1];
+            &mut self.first
+        };
+        spots.add(record.tag, record.line, (page, record.h, record.v));
+        let page = &mut self.pages[page as usize - 1];
+        let tag_weak = record.tag << 1 | u32::from(weak);
         // Un punto per tratto: stessa riga sorgente sulla stessa riga visiva.
-        if points.last().is_some_and(|last| {
-            last.tag == point.tag
-                && last.line == point.line
-                && last.v == point.v
-                && last.weak == point.weak
+        if page.points.last().is_some_and(|last| {
+            last.tag_weak == tag_weak && last.line == record.line && last.v == record.v
         }) {
             return;
         }
-        points.push(point);
+        let mut store = |extent: Extent| {
+            page.boxes.push(extent);
+            page.boxes.len() as u32 - 1
+        };
+        let extent = match outer {
+            Some(outer) => *outer
+                .stored
+                .get_or_insert_with(|| store(outer.record.extent)),
+            None => store(record.extent),
+        };
+        page.points.push(Point {
+            tag_weak,
+            line: record.line,
+            h: record.h,
+            v: record.v,
+            extent,
+        });
     }
 
     fn sp_to_bp(&self, value: i32, offset: f64) -> f32 {
@@ -280,16 +373,19 @@ impl SyncIndex {
         let line = u32::try_from(line).ok()?;
         let maps = [&self.first, &self.weak, &self.first_box];
         // Riga esatta: testo, poi fine paragrafo, poi box.
-        let exact = maps
-            .iter()
-            .find_map(|map| map.get(&tag).and_then(|lines| lines.get(&line)).copied());
+        let exact = maps.iter().find_map(|map| {
+            map.lines
+                .get(&tag)
+                .and_then(|lines| lines.get(&line))
+                .copied()
+        });
         // Altrimenti la riga più vicina che ha qualcosa nel PDF, di
         // qualunque tipo: il contenuto di un ambiente (multicols, tabelle)
         // è spesso attribuito solo alla riga che lo chiude.
         let nearest = |following: bool| {
             maps.iter()
                 .filter_map(|map| {
-                    let lines = map.get(&tag)?;
+                    let lines = map.lines.get(&tag)?;
                     if following {
                         lines.range(line..).next()
                     } else {
@@ -320,15 +416,16 @@ impl SyncIndex {
     /// sinistra. Sceglie la riga visiva più vicina in verticale e, su di
     /// essa, l'ultimo tratto che inizia prima del punto.
     pub fn backward(&self, page: usize, x: f32, y: f32) -> Option<(PathBuf, usize)> {
-        let points = self.pages.get(page.checked_sub(1)?)?;
+        let page = self.pages.get(page.checked_sub(1)?)?;
+        let points = &page.points;
         let h = self.bp_to_sp(x, self.x_offset);
         let v = self.bp_to_sp(y, self.y_offset);
         // Prima i file del progetto, se la pagina ne ha.
-        let local = points.iter().any(|point| self.local.contains(&point.tag));
+        let local = points.iter().any(|point| self.local.contains(&point.tag()));
         let candidates = || {
             points
                 .iter()
-                .filter(move |point| !local || self.local.contains(&point.tag))
+                .filter(move |point| !local || self.local.contains(&point.tag()))
         };
         // Riga visiva (box) che contiene il punto, altrimenti la più vicina:
         // distanza dai bordi in verticale e in orizzontale (colonne).
@@ -342,27 +439,30 @@ impl SyncIndex {
             }
         };
         let chosen = candidates().min_by_key(|point| {
+            let area = page.extent(point);
             (
-                outside(point.top, point.bottom, v) + outside(point.left, point.right, h),
+                outside(area.top, area.bottom, v) + outside(area.left, area.right, h),
                 i64::from(point.v).abs_diff(i64::from(v)),
             )
         })?;
+        let row = page.extent(chosen);
         let same_box = |point: &&Point| {
-            point.v == chosen.v && point.left == chosen.left && point.right == chosen.right
+            let area = page.extent(point);
+            point.v == chosen.v && area.left == row.left && area.right == row.right
         };
         // Sulla riga visiva contano i record del testo; quelli «deboli»
         // (riga di fine paragrafo) solo se la riga non ha altro.
-        let strong = candidates().filter(same_box).any(|point| !point.weak);
+        let strong = candidates().filter(same_box).any(|point| !point.weak());
         let on_row = || {
             candidates()
                 .filter(same_box)
-                .filter(move |point| !strong || !point.weak)
+                .filter(move |point| !strong || !point.weak())
         };
         let best = on_row()
             .filter(|point| point.h <= h)
             .max_by_key(|point| point.h)
             .or_else(|| on_row().min_by_key(|point| point.h))?;
-        let file = self.inputs.get(&best.tag)?.clone();
+        let file = self.inputs.get(&best.tag())?.clone();
         Some((file, best.line as usize))
     }
 
@@ -371,8 +471,27 @@ impl SyncIndex {
     }
 
     pub fn stored_points(&self) -> usize {
-        self.pages.iter().map(Vec::len).sum()
+        self.pages.iter().map(|page| page.points.len()).sum()
     }
+}
+
+/// Stato della lettura fra una riga e l'altra.
+#[derive(Debug, Default)]
+struct Parser {
+    page: u32,
+    /// Box aperti, per riconoscere i record «deboli».
+    boxes: Vec<OpenBox>,
+    /// Riga del box esterno della pagina (dove è scattata la composizione):
+    /// LuaTeX la assegna anche a crenature e glifi di paragrafi di altre
+    /// righe.
+    page_line: Option<(u32, u32)>,
+}
+
+#[derive(Debug)]
+struct OpenBox {
+    record: Record,
+    /// Posizione in [`Page::boxes`], dal primo punto che contiene.
+    stored: Option<u32>,
 }
 
 fn normalize(path: &Path) -> PathBuf {
@@ -402,36 +521,65 @@ fn parse_float(bytes: &[u8]) -> Option<f64> {
     number.parse().ok()
 }
 
-/// `tag,line[,column]:h,v[:W,H,D]`.
-fn parse_point(rest: &[u8]) -> Option<Point> {
-    let mut parts = rest.split(|&b| b == b':');
-    let mut place = parts.next()?.split(|&b| b == b',');
-    let tag = parse_int(place.next()?)?;
-    let line = parse_int(place.next()?)?;
-    let mut position = parts.next()?.split(|&b| b == b',');
-    let h = i32::try_from(parse_int(position.next()?)?).ok()?;
-    let v = i32::try_from(parse_int(position.next()?)?).ok()?;
-    // Box: larghezza, altezza, profondità.
-    let (mut top, mut bottom, mut right) = (v, v, h);
-    if let Some(size) = parts.next() {
-        let mut size = size.split(|&b| b == b',');
-        let width = size.next().and_then(parse_int).unwrap_or(0).max(0);
-        right = h.saturating_add(i32::try_from(width).unwrap_or(0));
-        let height = size.next().and_then(parse_int).unwrap_or(0).max(0);
-        let depth = size.next().and_then(parse_int).unwrap_or(0).max(0);
-        top = v.saturating_sub(i32::try_from(height).unwrap_or(0));
-        bottom = v.saturating_add(i32::try_from(depth).unwrap_or(0));
+/// Intero a inizio `bytes` e ciò che lo segue; `None` se non ce n'è uno.
+fn take_int(bytes: &[u8]) -> Option<(i64, &[u8])> {
+    let (negative, digits) = match bytes.first()? {
+        b'-' => (true, &bytes[1..]),
+        b'+' => (false, &bytes[1..]),
+        _ => (false, bytes),
+    };
+    let mut value = 0i64;
+    let mut len = 0usize;
+    while let Some(digit) = digits.get(len).filter(|byte| byte.is_ascii_digit()) {
+        value = value
+            .checked_mul(10)?
+            .checked_add(i64::from(digit - b'0'))?;
+        len += 1;
     }
-    Some(Point {
-        tag: u32::try_from(tag).ok()?,
+    (len > 0).then(|| (if negative { -value } else { value }, &digits[len..]))
+}
+
+/// `tag,line[,column]:h,v[:W,H,D]`.
+fn parse_record(rest: &[u8]) -> Option<Record> {
+    let (tag, rest) = take_int(rest)?;
+    let (line, rest) = take_int(rest.strip_prefix(b",")?)?;
+    // Colonna facoltativa: non serve.
+    let rest = match rest.first()? {
+        b':' => &rest[1..],
+        b',' => &rest[memchr::memchr(b':', rest)? + 1..],
+        _ => return None,
+    };
+    let (h, rest) = take_int(rest)?;
+    let (v, rest) = take_int(rest.strip_prefix(b",")?)?;
+    let (h, v) = (i32::try_from(h).ok()?, i32::try_from(v).ok()?);
+    // Box: larghezza, altezza, profondità.
+    let mut size = [0i32; 3];
+    if let Some(mut rest) = rest.strip_prefix(b":") {
+        for slot in &mut size {
+            let Some((value, after)) = take_int(rest) else {
+                break;
+            };
+            *slot = i32::try_from(value.max(0)).unwrap_or(0);
+            match after.strip_prefix(b",") {
+                Some(next) => rest = next,
+                None => break,
+            }
+        }
+    }
+    Some(Record {
+        // Un bit del punto conservato serve ad altro.
+        tag: u32::try_from(tag)
+            .ok()
+            .filter(|tag| *tag <= u32::MAX >> 1)?,
         line: u32::try_from(line).ok()?,
         h,
         v,
-        weak: false,
-        top,
-        bottom,
-        left: h,
-        right,
+        extent: Extent {
+            top: v.saturating_sub(size[1]),
+            bottom: v.saturating_add(size[2]),
+            left: h,
+            right: h.saturating_add(size[0]),
+        },
     })
 }
 

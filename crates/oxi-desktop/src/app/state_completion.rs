@@ -4,6 +4,11 @@
 
 use crate::*;
 
+/// Documento enorme (mappato): niente copia integrale né tokenizzazione
+/// sincrona all'apertura — l'indice LaTeX è un aiuto, non il documento;
+/// l'outline ripiega sui preset.
+const LATEX_INDEX_MAX_BYTES: usize = 64 * 1024 * 1024;
+
 impl State {
     /// Calltip TeXstudio-like: firma del comando LaTeX sotto il cursore
     /// (da CWL o dizionario API) nella status bar, solo quando cambia.
@@ -470,7 +475,7 @@ impl State {
             && let Some(tab) = self.active()
             && let Some(editor) = self.documents.get(&tab)
         {
-            let text = editor.text().to_string();
+            let text = editor.text();
             let caret = (editor.selection().head.0 as usize).min(text.len());
             let line_start = text[..caret].rfind('\n').map_or(0, |nl| nl + 1);
             if let Some(detected) = completion::detect_context(&text[line_start..caret]) {
@@ -549,10 +554,6 @@ impl State {
         tab: TabId,
         force: bool,
     ) -> Option<Arc<LatexIndex>> {
-        // Documento enorme (mappato): niente copia integrale né
-        // tokenizzazione sincrona all'apertura — l'indice LaTeX è un
-        // aiuto, non il documento; l'outline ripiega sui preset.
-        const LATEX_INDEX_MAX_BYTES: usize = 64 * 1024 * 1024;
         if self
             .documents
             .get(&tab)
@@ -563,11 +564,19 @@ impl State {
         let revision = self.documents.get(&tab)?.revision();
         if let Some((job_tab, job_revision, receiver)) = &self.latex_index_job {
             match receiver.try_recv() {
-                Ok(index) => {
+                Ok((index, cost)) => {
                     let (job_tab, job_revision) = (*job_tab, *job_revision);
                     self.latex_index_job = None;
-                    self.completion_latex_cache =
-                        Some((job_tab, job_revision, Instant::now(), index));
+                    self.latex_index_cost = cost;
+                    // La struttura può averne già costruito uno più nuovo.
+                    let newer = matches!(
+                        &self.completion_latex_cache,
+                        Some((cached, at, ..)) if *cached == job_tab && *at > job_revision
+                    );
+                    if !newer {
+                        self.completion_latex_cache =
+                            Some((job_tab, job_revision, Instant::now(), index));
+                    }
                 }
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => self.latex_index_job = None,
                 Err(std::sync::mpsc::TryRecvError::Empty) => {}
@@ -579,20 +588,25 @@ impl State {
         {
             let index = Arc::clone(index);
             // Indice vecchio mentre si scrive: si ricostruisce in
-            // sottofondo al più ogni 400 ms. Prima la ricostruzione (testo
+            // sottofondo al più ogni 400 ms, e meno spesso se costa molto
+            // (documenti grandi, macchine lente): non oltre ~5% di un core. Prima la ricostruzione (testo
             // intero, file inclusi) fermava l'interfaccia ogni 400 ms:
             // picchi di 120 ms per tasto su OBSSv2.tex.
             if *cached_revision != revision
                 && self.latex_index_job.is_none()
-                && built_at.elapsed() >= Duration::from_millis(400)
+                && built_at.elapsed()
+                    >= (self.latex_index_cost * 20)
+                        .clamp(Duration::from_millis(400), Duration::from_secs(3))
                 && let Some((path, text)) = self.active_latex_text()
             {
                 // Anche la risoluzione dei file del progetto (letture dal
                 // disco, 12-18 ms per tasto ogni 400 ms) va in sottofondo.
                 let (sender, receiver) = std::sync::mpsc::channel();
                 std::thread::spawn(move || {
+                    let started = Instant::now();
                     let files = super::state_latex::latex_source_files(path.as_deref(), &text);
-                    let _ = sender.send(Arc::new(build_latex_index(path, text, files)));
+                    let index = Arc::new(build_latex_index(path, text, files));
+                    let _ = sender.send((index, started.elapsed()));
                 });
                 self.latex_index_job = Some((tab, revision, receiver));
             }
@@ -602,6 +616,37 @@ impl State {
         let index = Arc::new(build_latex_index(path, text, files));
         self.completion_latex_cache = Some((tab, revision, Instant::now(), index.clone()));
         Some(index)
+    }
+
+    /// Costruzione in sottofondo dell'indice LaTeX del documento attivo, se
+    /// quello in cache è vecchio e il documento è abbastanza grande da far
+    /// sentire l'attesa.
+    pub(crate) fn latex_index_task(&self, generation: u64) -> Option<Task<Msg>> {
+        const BACKGROUND_BYTES: usize = 256 * 1024;
+        let tab = self.active()?;
+        let editor = self.documents.get(&tab)?;
+        let revision = editor.revision();
+        let stale = matches!(
+            &self.completion_latex_cache,
+            Some((cached, at, ..)) if *cached == tab && *at != revision
+        );
+        if !stale
+            || editor.highlight_mode() != HighlightMode::Latex
+            || !(BACKGROUND_BYTES..=LATEX_INDEX_MAX_BYTES).contains(&editor.len_bytes())
+        {
+            return None;
+        }
+        let (path, text) = self.active_latex_text()?;
+        Some(Task::perform(
+            async move {
+                tokio::task::spawn_blocking(move || {
+                    let files = super::state_latex::latex_source_files(path.as_deref(), &text);
+                    Arc::new(build_latex_index(path, text, files))
+                })
+                .await
+            },
+            move |built| Msg::LatexIndexBuilt(tab, revision, generation, built.ok()),
+        ))
     }
 
     /// Indice delle parole della scheda, portato alla revisione attuale.
@@ -616,7 +661,11 @@ impl State {
             return None;
         }
         let index = self.completion_word_index.entry(tab).or_default();
-        index.update(editor.text(), editor.revision());
+        let unchanged = index
+            .revision()
+            .and_then(|revision| editor.unchanged_prefix_since(revision))
+            .unwrap_or(0);
+        index.update_from(editor.text(), editor.revision(), unchanged);
         Some(index)
     }
 
@@ -990,6 +1039,7 @@ impl State {
         }
         let inputs = completion::Inputs {
             words: &doc_words,
+            words_sorted: true,
             all_words: &all_words,
             api_terms,
             snippets_enabled: self.settings.autocomplete_flag("snippets"),

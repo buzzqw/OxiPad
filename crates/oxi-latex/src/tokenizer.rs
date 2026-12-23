@@ -279,7 +279,7 @@ pub fn scan_document(code: &str) -> DocumentSpans {
     // not rescan the prefix (that was O(document × commands)).
     let mut char_index = 0usize;
     while index < bytes.len() {
-        let Some(backslash) = code[index..].find('\\').map(|p| p + index) else {
+        let Some(backslash) = memchr::memchr(b'\\', &bytes[index..]).map(|p| p + index) else {
             break;
         };
         char_index += code[index..backslash].chars().count();
@@ -382,7 +382,7 @@ pub fn iter_command_calls<'a>(
     let mut index = 0usize;
     let mut char_index = 0usize;
     while index < bytes.len() {
-        let Some(backslash) = code[index..].find('\\').map(|p| p + index) else {
+        let Some(backslash) = memchr::memchr(b'\\', &bytes[index..]).map(|p| p + index) else {
             break;
         };
         char_index += code[index..backslash].chars().count();
@@ -491,7 +491,8 @@ pub fn scan_package_options(code: &str) -> Vec<(String, BTreeSet<String>)> {
 pub fn scan_bibitems(code: &str) -> BTreeSet<String> {
     let mut keys = BTreeSet::new();
     let mut rest = code;
-    while let Some(at) = rest.find("\\bibitem") {
+    let finder = memchr::memmem::Finder::new("\\bibitem");
+    while let Some(at) = finder.find(rest.as_bytes()) {
         rest = &rest[at + "\\bibitem".len()..];
         // `\\bibitemsep` e simili non sono \\bibitem.
         if rest.starts_with(|c: char| c.is_ascii_alphabetic()) {

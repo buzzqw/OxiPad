@@ -744,6 +744,8 @@ pub struct Editor {
     /// (branch sotto il salvataggio o edit raggruppato dentro la
     /// transazione salvata). Vedi [`Self::is_modified`].
     saved_depth: Option<usize>,
+    /// `(revisione, etichetta)` di [`Self::line_ending_label`].
+    line_ending_cache: std::cell::Cell<Option<(u64, &'static str)>>,
     /// Identità dell'istanza: un documento ricaricato è un editor nuovo
     /// che riparte da `revision == 0`; le cache esterne la confrontano.
     instance: u64,
@@ -940,6 +942,7 @@ impl Editor {
             word_wrap: false,
             wrap_width: Cell::new(0),
             wrap_index: RefCell::new(WrapIndex::default()),
+            line_ending_cache: std::cell::Cell::new(None),
             wrap_dirty: Cell::new(WrapDirty::All),
             wrap_line_cache: RefCell::new(WrapLineCache::default()),
             wheel_rest: 0.0,
@@ -1087,14 +1090,23 @@ impl Editor {
                 _ => "LF",
             };
         }
-        let text = self.whole();
-        if text.contains("\r\n") {
-            "CRLF"
-        } else if text.contains('\r') {
-            "CR"
-        } else {
-            "LF"
+        // La barra di stato la chiede a ogni fotogramma: prima rileggeva
+        // ogni volta tutto il documento (2 ms su 3 MB).
+        if let Some((revision, label)) = self.line_ending_cache.get()
+            && revision == self.revision
+        {
+            return label;
         }
+        let text = self.whole();
+        let label = if memchr::memchr(b'\r', text.as_bytes()).is_none() {
+            "LF"
+        } else if text.contains("\r\n") {
+            "CRLF"
+        } else {
+            "CR"
+        };
+        self.line_ending_cache.set(Some((self.revision, label)));
+        label
     }
 
     /// Testo di `[start, end)` senza cache: preso in prestito se possibile,

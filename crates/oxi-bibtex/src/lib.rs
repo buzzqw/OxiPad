@@ -78,7 +78,7 @@ fn memchr_newline(bytes: &[u8]) -> Option<usize> {
 pub fn may_contain_entries(text: &str) -> bool {
     let bytes = text.as_bytes();
     let mut from = 0usize;
-    while let Some(offset) = bytes[from..].iter().position(|&b| b == b'@') {
+    while let Some(offset) = memchr::memchr(b'@', &bytes[from..]) {
         let at = from + offset;
         from = at + 1;
         if !bytes.get(at + 1).is_some_and(u8::is_ascii_alphabetic) {

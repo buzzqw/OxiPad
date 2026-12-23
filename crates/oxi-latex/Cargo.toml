@@ -10,5 +10,6 @@ authors.workspace = true
 [dependencies]
 fancy-regex = "0.14"
 regex = "1"
+memchr = "2"
 oxi-latex-commands = { path = "../oxi-latex-commands" }
 oxi-bibtex = { path = "../oxi-bibtex" }

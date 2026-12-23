@@ -88,6 +88,8 @@ roxmltree = "0.21.3"
 # Eyedropper del selettore colore: lettura del pixel dalla root window X11.
 [target.'cfg(target_os = "linux")'.dependencies]
 x11rb = "0.13"
+# Parametri di malloc (glibc) a inizio programma.
+libc = "0.2"
 
 [dev-dependencies]
 # Ambiente dei test impostato prima dei thread di libtest (vedi

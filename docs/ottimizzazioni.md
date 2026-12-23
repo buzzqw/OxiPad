@@ -37,6 +37,47 @@ the README (LTO), so both references are kept with their profile stated.
 - LaTeX lexer (`samples/OBSSv2.tex`, 3 MB): 12.2 ms, 245 MB/s (`fast`;
   the release-profile baseline is 7.5 ms, 398 MB/s).
 
+## LaTeX pass (2026-12-23)
+
+Measured on `samples/OBSSv2.tex` (3 MB, 569-page PDF), same machine, old and
+new binary back to back, software rendering under Xvfb, 300 keys typed in
+the middle of the document (`tools/bench/bench_ui_latency.py`).
+
+| What | Before | After |
+|---|---|---|
+| Key to frame, median | 5.2–5.3 ms | 3.4–3.5 ms |
+| Key to frame, p99 | 10.8–11.6 ms | 5.5–5.6 ms |
+| Memory after typing | 299–303 MB | 187 MB |
+| Full LaTeX index | 67 ms | 32 ms |
+| SyncTeX file load (51 MB unpacked) | 490–507 ms | 160–221 ms |
+| Links of all PDF pages, once read | 83–119 ms | 3 ms |
+
+Opening does not use less memory: about 146 MB instead of 136 MB for the
+document alone, and the same 188 MB with the PDF preview open, which now
+includes the SyncTeX index. Most of the CPU left while typing is the software
+renderer, which only runs on machines without a usable GPU.
+
+What changed:
+
+- `oxi-latex`, `oxi-bibtex`: scanners jump between the bytes that matter
+  (`memchr`) instead of visiting every character.
+- Completion: the word index rereads only the text after the first edited
+  byte and patches the sorted list; only words that can start like the prefix
+  are compared; CWL commands are borrowed, not cloned.
+- The background index rebuild waits at least 20 times its own duration
+  (400 ms to 3 s). Above 256 KB the structure panel uses an index built in
+  background instead of building it on the UI thread.
+- SyncTeX: lines are parsed in place and points take 20 bytes. The index is
+  loaded in background when the PDF preview appears.
+- PDF: links and outline are extracted once, then the `lopdf` tree is freed.
+- glibc only: two malloc arenas, set at startup (`limit_malloc_arenas`).
+  Every rebuild thread used to keep its own. `MALLOC_*` or `GLIBC_TUNABLES`
+  in the environment take precedence.
+
+Repeat the kernel measurements with the examples `index_bench` (`oxi-latex`),
+`synctex_bench` (`oxi-synctex`) and `preview_bench` (`oxi-pdf`); each prints a
+fingerprint of its results, which must not change.
+
 ## P0 — verified freezes and per-keystroke costs
 
 1. **Synchronous Git gutter/blame in `update()`** — `ensure_git()` →

@@ -10241,3 +10241,35 @@ fn lsp_delete_spares_project_root_and_unsaved_files() {
     assert!(tab_of(&state, &env.file("note.md")).is_none());
     let _ = fs::remove_dir_all(&env.root);
 }
+
+/// Documento LaTeX grande: la struttura si aggiorna da un indice costruito
+/// in sottofondo, non bloccando l'interfaccia, e finisce uguale al testo.
+#[test]
+fn large_latex_outline_is_rebuilt_in_background() {
+    isolate_network();
+    let env = Env::new("struttura-sottofondo");
+    let (mut state, mut rt) = fresh(&env, 1609, Doc::Tex);
+    let body = "\\section{Capitolo}\nTesto \\textbf{x} di prova.\n".repeat(8_000);
+    set_text(&mut state, &body);
+    state.panels.right_open = true;
+    state.refresh_outline();
+    let tab = state.active().unwrap();
+    let count = |state: &State| state.outline_cache[&tab].items.len();
+    assert_eq!(count(&state), 8_000);
+    let editor = state.documents.get_mut(&tab).unwrap();
+    editor.set_selection(Selection::caret(ByteOffset(0)));
+    assert!(editor.insert("\\section{Nuovo}\n"));
+    let generation = state.panel_refresh_generation;
+    let task = update(&mut state, Msg::PanelsRefresh(generation));
+    assert_eq!(
+        count(&state),
+        8_000,
+        "ricostruita sul thread dell'interfaccia"
+    );
+    drive(&mut state, task, &mut rt);
+    assert_eq!(count(&state), 8_001);
+    // Un risultato vecchio in arrivo non sostituisce quello nuovo.
+    let revision = state.active_editor().unwrap().revision();
+    assert_eq!(state.completion_latex_cache.as_ref().unwrap().1, revision);
+    let _ = fs::remove_dir_all(&env.root);
+}

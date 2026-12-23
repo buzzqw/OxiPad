@@ -51,9 +51,46 @@ pub struct RgbaPage {
 /// Pagina renderizzata di una finestra: (indice, pixel, margini applicati).
 pub type RenderedPage = (usize, RgbaPage, CropMargins);
 
-/// Documento lopdf per i link, caricato in un thread a parte: costa più
-/// del parsing hayro e serve solo a fine finestra.
-type LinksDoc = std::sync::Arc<std::sync::OnceLock<Option<lopdf::Document>>>;
+/// Link di ogni pagina e segnalibri, estratti da lopdf in un thread a parte
+/// (costa più del parsing hayro e serve solo a fine finestra). L'albero di
+/// lopdf si libera subito.
+struct PdfExtras {
+    /// `None` per una pagina le cui annotazioni non si leggono.
+    links: Vec<Option<Vec<PdfLink>>>,
+    outline: Vec<(usize, String, usize)>,
+}
+
+impl PdfExtras {
+    fn read(bytes: &[u8]) -> Option<Self> {
+        let doc = lopdf::Document::load_mem(bytes).ok()?;
+        // `get_pages` è già ordinata per numero di pagina.
+        let page_ids: Vec<lopdf::ObjectId> = doc.get_pages().into_values().collect();
+        let links = page_ids
+            .iter()
+            .map(|&page| page_links_in_doc(&doc, &page_ids, page).ok())
+            .collect();
+        let outline = doc
+            .get_toc()
+            .map(|toc| {
+                toc.toc
+                    .into_iter()
+                    .map(|entry| (entry.level, entry.title, entry.page.saturating_sub(1)))
+                    .collect()
+            })
+            .unwrap_or_default();
+        Some(Self { links, outline })
+    }
+
+    fn page_links(&self, page_index: usize) -> Result<Vec<PdfLink>, PdfError> {
+        match self.links.get(page_index) {
+            None => Err(PdfError::Empty),
+            Some(None) => Err(PdfError::Parse("annotazioni illeggibili".into())),
+            Some(Some(links)) => Ok(links.clone()),
+        }
+    }
+}
+
+type LinksDoc = std::sync::Arc<std::sync::OnceLock<Option<PdfExtras>>>;
 
 #[derive(Debug)]
 pub enum PdfError {
@@ -141,7 +178,7 @@ impl PdfDocument {
         // mentre hayro disegna; un panic di lopdf lascia solo i link vuoti.
         std::thread::spawn(move || {
             let loaded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                lopdf::Document::load_mem(worker_bytes.as_slice()).ok()
+                PdfExtras::read(worker_bytes.as_slice())
             }))
             .ok()
             .flatten();
@@ -531,7 +568,7 @@ impl PdfDocument {
     /// lopdf non è disponibile.
     pub fn page_links(&self, page_index: usize) -> Result<Vec<PdfLink>, PdfError> {
         match self.links_doc.wait() {
-            Some(doc) => page_links_in_doc(doc, page_index),
+            Some(extras) => extras.page_links(page_index),
             None => Ok(Vec::new()),
         }
     }
@@ -541,7 +578,7 @@ impl PdfDocument {
     pub fn page_links_if_ready(&self, page_index: usize) -> Option<Vec<PdfLink>> {
         let doc = self.links_doc.get()?;
         Some(match doc {
-            Some(doc) => page_links_in_doc(doc, page_index).unwrap_or_default(),
+            Some(extras) => extras.page_links(page_index).unwrap_or_default(),
             None => Vec::new(),
         })
     }
@@ -571,16 +608,10 @@ impl PdfDocument {
 
     /// Indice (segnalibri) del documento: `(livello, titolo, pagina 0-based)`.
     pub fn outline(&self) -> Vec<(usize, String, usize)> {
-        let Some(doc) = self.links_doc.wait() else {
-            return Vec::new();
-        };
-        doc.get_toc()
-            .map(|toc| {
-                toc.toc
-                    .into_iter()
-                    .map(|entry| (entry.level, entry.title, entry.page.saturating_sub(1)))
-                    .collect()
-            })
+        self.links_doc
+            .wait()
+            .as_ref()
+            .map(|extras| extras.outline.clone())
             .unwrap_or_default()
     }
 
@@ -1519,7 +1550,8 @@ mod tests {
             &[100.0, 600.0, 200.0, f32::NEG_INFINITY],
             &[100.0, 600.0],
         ]);
-        let links = page_links_in_doc(&doc, 0).unwrap();
+        let page_ids: Vec<_> = doc.get_pages().into_values().collect();
+        let links = page_links_in_doc(&doc, &page_ids, page_ids[0]).unwrap();
         assert_eq!(links.len(), 1, "{links:?}");
         assert_eq!(links[0].rect, [100.0, 600.0, 200.0, 620.0]);
     }
@@ -1840,16 +1872,16 @@ fn name_tree_lookup<'a>(
 pub fn page_links(bytes: &[u8], page_index: usize) -> Result<Vec<PdfLink>, PdfError> {
     let doc =
         lopdf::Document::load_from(bytes).map_err(|error| PdfError::Parse(format!("{error:?}")))?;
-    page_links_in_doc(&doc, page_index)
+    let page_ids: Vec<lopdf::ObjectId> = doc.get_pages().into_values().collect();
+    let page = *page_ids.get(page_index).ok_or(PdfError::Empty)?;
+    page_links_in_doc(&doc, &page_ids, page)
 }
 
-fn page_links_in_doc(doc: &lopdf::Document, page_index: usize) -> Result<Vec<PdfLink>, PdfError> {
-    // `get_pages` è già ordinata per numero di pagina (prima: un
-    // ordinamento con ricerca lineare per elemento, quadratico).
-    let page_ids: Vec<lopdf::ObjectId> = doc.get_pages().into_values().collect();
-    let Some(&page_id) = page_ids.get(page_index) else {
-        return Err(PdfError::Empty);
-    };
+fn page_links_in_doc(
+    doc: &lopdf::Document,
+    page_ids: &[lopdf::ObjectId],
+    page_id: lopdf::ObjectId,
+) -> Result<Vec<PdfLink>, PdfError> {
     let annotations = doc
         .get_page_annotations(page_id)
         .map_err(|error| PdfError::Parse(format!("{error:?}")))?;
@@ -1903,12 +1935,12 @@ fn page_links_in_doc(doc: &lopdf::Document, page_index: usize) -> Result<Vec<Pdf
         let dest_page = if uri.is_some() {
             None
         } else if let Some(dest) = action.and_then(|action| action.get(b"D").ok()) {
-            resolve_dest(doc, &page_ids, dest)
+            resolve_dest(doc, page_ids, dest)
         } else {
             annot
                 .get(b"Dest")
                 .ok()
-                .and_then(|dest| resolve_dest(doc, &page_ids, dest))
+                .and_then(|dest| resolve_dest(doc, page_ids, dest))
         };
         links.push(PdfLink {
             rect,

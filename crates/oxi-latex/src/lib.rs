@@ -33,6 +33,21 @@ pub(crate) fn escaped_at_byte(bytes: &[u8], position: usize) -> bool {
     slashes % 2 == 1
 }
 
+/// Offsets of every `\n`, as `(character indices, byte offsets)`.
+pub(crate) fn newline_offsets(text: &str) -> (Vec<usize>, Vec<usize>) {
+    let mut chars = Vec::new();
+    let mut bytes = Vec::new();
+    let (mut start, mut counted) = (0usize, 0usize);
+    for at in memchr::memchr_iter(b'\n', text.as_bytes()) {
+        counted += text[start..at].chars().count();
+        chars.push(counted);
+        bytes.push(at);
+        counted += 1;
+        start = at + 1;
+    }
+    (chars, bytes)
+}
+
 /// Whether the character at `position` has an odd number of backslashes
 /// before it.
 pub fn is_latex_escaped(text: &str, position: usize) -> bool {
@@ -117,7 +132,7 @@ fn opaque_spans(text: &str) -> Vec<(usize, usize)> {
     let length = bytes.len();
     let mut spans: Vec<(usize, usize)> = Vec::new();
     let mut index = 0usize;
-    while let Some(backslash) = text[index..].find('\\').map(|p| p + index) {
+    while let Some(backslash) = memchr::memchr(b'\\', &bytes[index..]).map(|p| p + index) {
         let Some((mut cursor, name)) = command_name(text, backslash) else {
             index = backslash + 1;
             continue;
@@ -212,7 +227,7 @@ fn transform_comments(text: &str, replacement: Option<&str>) -> String {
     let mut index = 0usize;
     let length = text.len();
     while index < length {
-        let Some(pct) = text[index..].find('%').map(|p| p + index) else {
+        let Some(pct) = memchr::memchr(b'%', &text.as_bytes()[index..]).map(|p| p + index) else {
             output.push_str(&text[index..]);
             break;
         };

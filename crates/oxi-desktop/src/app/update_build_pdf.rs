@@ -238,17 +238,22 @@ pub(crate) fn update_build_pdf(state: &mut State, msg: Msg) -> Task<Msg> {
             state.pdf_pending.remove(&tab);
             match result {
                 Ok((rendered, stamp, page, pages, zoom, page_size, links_doc)) => {
+                    prewarm_synctex(state, tab, stamp);
                     let indices: Vec<usize> = rendered.iter().map(|page| page.0).collect();
                     let links_task = links_doc.map(|doc| {
                         Task::perform(
                             async move {
                                 tokio::task::spawn_blocking(move || {
-                                    indices
+                                    let links = indices
                                         .into_iter()
                                         .map(|index| {
                                             (index, doc.page_links(index).unwrap_or_default())
                                         })
-                                        .collect()
+                                        .collect();
+                                    // Letti i link, l'albero del PDF non
+                                    // serve più: decine di MB su un manuale.
+                                    release_free_memory();
+                                    links
                                 })
                                 .await
                                 .unwrap_or_default()
