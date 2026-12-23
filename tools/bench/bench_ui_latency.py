@@ -194,6 +194,7 @@ def inject_keys(
     wait_ms: int,
     cursor: str,
     jitter: bool,
+    on_ready=lambda: None,
 ) -> int:
     # Un clic dentro l'editor porta il cursore lì e dà il fuoco al canvas.
     geometry = window_geometry(display, window)
@@ -215,6 +216,9 @@ def inject_keys(
         time.sleep(0.5)
     interval = max(0, interval_ms) / 1000.0
     misses = 0
+    # Da qui si contano solo i tasti, non il posizionamento del cursore
+    # (`middle` da solo fa 800 PagSu).
+    on_ready()
     for index in range(warmup + keys):
         before = row_count(csv_path)
         if jitter:
@@ -341,11 +345,12 @@ def run_scenario(
         time.sleep(5.0)
         _, cpu_after = proc_stats(app.pid)
         idle_cpu = (cpu_after - cpu_before) / 5.0 * 100.0
-        typing_start = time.monotonic()
-        _, cpu_typing_before = proc_stats(app.pid)
+        started = []
         misses = inject_keys(
-            display, window, keys, interval_ms, warmup, csv_path, wait_ms, cursor, jitter
+            display, window, keys, interval_ms, warmup, csv_path, wait_ms, cursor, jitter,
+            on_ready=lambda: started.extend((time.monotonic(), proc_stats(app.pid)[1])),
         )
+        typing_start, cpu_typing_before = started
         # Attende l'ultimo frame strumentato.
         time.sleep(0.3)
         rss_typed, cpu_typing_after = proc_stats(app.pid)
@@ -380,6 +385,7 @@ def run_scenario(
             "rss_typed_mb": rss_typed / 1024,
             "idle_cpu_pct": idle_cpu,
             "typing_cpu_pct": typing_cpu,
+            "cpu_ms_per_key": (cpu_typing_after - cpu_typing_before) * 1000.0 / (warmup + keys),
             "log": str(log_path),
         }
         return result
@@ -435,7 +441,8 @@ def print_result(result: dict) -> None:
     print(
         f"  documento {result['document']} ({result['document_bytes'] // 1024} KB): "
         f"RSS {result['rss_open_mb']:.0f} MB aperto, {result['rss_typed_mb']:.0f} MB dopo la digitazione; "
-        f"CPU a riposo {result['idle_cpu_pct']:.2f}%, durante la digitazione {result['typing_cpu_pct']:.1f}%"
+        f"CPU a riposo {result['idle_cpu_pct']:.2f}%, durante la digitazione {result['typing_cpu_pct']:.1f}%, "
+        f"{result['cpu_ms_per_key']:.1f} ms per tasto"
     )
     counters = result["counters"]
     print(

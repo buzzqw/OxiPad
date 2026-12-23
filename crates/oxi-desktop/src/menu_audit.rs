@@ -10273,3 +10273,31 @@ fn large_latex_outline_is_rebuilt_in_background() {
     assert_eq!(state.completion_latex_cache.as_ref().unwrap().1, revision);
     let _ = fs::remove_dir_all(&env.root);
 }
+
+/// Scorrendo l'anteprima si caricano altre pagine: la vista non deve
+/// tornare in cima alla pagina corrente (perdeva parte della rotella).
+#[test]
+fn pdf_pages_loaded_while_scrolling_keep_the_view() {
+    isolate_network();
+    let env = Env::new("pdf-scorrimento");
+    let (mut state, _rt) = fresh(&env, 1610, Doc::Tex);
+    let tab = state.active().unwrap();
+    state.settings.set_preview_continuous(true);
+    let render = |page: usize, zoom: f32| {
+        let handle = image::Handle::from_rgba(1, 1, vec![255; 4]);
+        let rendered = vec![(page, handle, (0.0, 0.0, 0.0, 0.0), Vec::new())];
+        let size = (595.0, 842.0);
+        Msg::PdfRendered(tab, Ok((rendered, (1, 2, 3), page, 40, zoom, size, None)))
+    };
+    let _ = update(&mut state, render(0, 1.0));
+    assert_eq!(state.pdf_anchor_pending, Some((tab, 0)), "primo disegno");
+    state.pdf_anchor_pending = None;
+    state.pdf_views.insert(tab, (7, 1.0));
+    let _ = update(&mut state, render(7, 1.0));
+    assert_eq!(state.pdf_anchor_pending, None, "vista spostata");
+    assert!(state.pdf_previews[&tab].handles[7].is_some());
+    // Cambiato lo zoom, la pagina corrente va ritrovata.
+    let _ = update(&mut state, render(7, 2.0));
+    assert_eq!(state.pdf_anchor_pending, Some((tab, 7)), "dopo lo zoom");
+    let _ = fs::remove_dir_all(&env.root);
+}

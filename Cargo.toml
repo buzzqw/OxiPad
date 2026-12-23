@@ -36,7 +36,7 @@ members = [
 # Spike non cablati nell'app, fuori dal workspace (ogni build `--workspace`
 # li compilava; `syntect` portava un secondo `fancy-regex`). I sorgenti
 # restano per riferimento: per riprenderli, rimetterli in `members`.
-exclude = ["crates/oxi-editor-view", "crates/oxi-syntect"]
+exclude = ["crates/oxi-editor-view", "crates/oxi-syntect", "vendor"]
 # oxi-desktop (iced) resta fuori dalla build di default:
 # la CI dei kernel e la build normale non pagano iced. Si compilano con
 # `-p oxi-desktop` / `-p oxi-editor-view`.
@@ -98,3 +98,8 @@ inherits = "release"
 lto = "off"
 codegen-units = 16
 incremental = true
+
+# Renderer software di iced con tre correzioni di velocità, a parità di
+# pixel: vedi vendor/iced_tiny_skia/OXIPAD.md.
+[patch.crates-io]
+iced_tiny_skia = { path = "vendor/iced_tiny_skia" }

@@ -11,4 +11,5 @@ authors.workspace = true
 proptest = "1"
 
 [dependencies]
+memchr = "2"
 oxi-latex-commands = { path = "../oxi-latex-commands" }

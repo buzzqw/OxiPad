@@ -1179,24 +1179,33 @@ struct BracketScan {
 impl BracketScan {
     /// Avanza ignorando escape e commenti `%` (approssimazione dichiarata).
     fn feed(&mut self, bytes: &[u8]) {
-        for &b in bytes {
+        let mut at = 0;
+        while at < bytes.len() {
             if self.in_comment {
-                if b == b'\n' {
-                    self.in_comment = false;
-                }
+                let Some(newline) = memchr::memchr(b'\n', &bytes[at..]) else {
+                    return;
+                };
+                self.in_comment = false;
+                at += newline + 1;
                 continue;
             }
             if self.escaped {
                 self.escaped = false;
+                at += 1;
                 continue;
             }
-            match b {
+            let Some(skipped) = bytes[at..]
+                .iter()
+                .position(|&b| BRACKET_STOPS[usize::from(b)])
+            else {
+                return;
+            };
+            at += skipped + 1;
+            match bytes[at - 1] {
                 b'\\' => self.escaped = true,
                 b'%' => self.in_comment = true,
-                b'{' | b'(' | b'[' => self.stack.push(b),
-                b'}' | b')' | b']'
-                    if self.stack.last().is_some_and(|top| matching_pair(*top, b)) =>
-                {
+                b @ (b'{' | b'(' | b'[') => self.stack.push(b),
+                b if self.stack.last().is_some_and(|top| matching_pair(*top, b)) => {
                     self.stack.pop();
                 }
                 _ => {}
@@ -1204,6 +1213,18 @@ impl BracketScan {
         }
     }
 }
+
+/// Byte che contano per [`BracketScan`].
+static BRACKET_STOPS: [bool; 256] = {
+    let mut table = [false; 256];
+    let stops = b"\\%{}()[]";
+    let mut index = 0;
+    while index < stops.len() {
+        table[stops[index] as usize] = true;
+        index += 1;
+    }
+    table
+};
 
 /// Distanza fra due punti di ripresa della scansione delle parentesi.
 const BRACKET_CHECKPOINT_BYTES: usize = 64 * 1024;
@@ -1269,36 +1290,18 @@ fn recolor_brackets(
     window: &Window,
 ) {
     let bytes = text.as_bytes();
-    let mut stack = window.bracket_stack.clone();
+    let mut scan = BracketScan {
+        stack: window.bracket_stack.clone(),
+        ..BracketScan::default()
+    };
     // Avanza lo stack da inizio finestra alla prima riga richiesta.
     let first_start = line_starts
         .get(first)
         .copied()
         .unwrap_or(window.start)
         .min(bytes.len());
-    let mut escaped = false;
-    let mut in_comment = false;
-    for &b in &bytes[window.start.min(bytes.len())..first_start] {
-        if in_comment {
-            if b == b'\n' {
-                in_comment = false;
-            }
-            continue;
-        }
-        if escaped {
-            escaped = false;
-            continue;
-        }
-        match b {
-            b'\\' => escaped = true,
-            b'%' => in_comment = true,
-            b'{' | b'(' | b'[' => stack.push(b),
-            b'}' | b')' | b']' if stack.last().is_some_and(|top| matching_pair(*top, b)) => {
-                stack.pop();
-            }
-            _ => {}
-        }
-    }
+    scan.feed(&bytes[window.start.min(bytes.len())..first_start]);
+    let mut stack = scan.stack;
     recolor_bracket_spans(text, line_starts, first, lines, &mut stack);
 }
 

@@ -23,3 +23,8 @@ Dipendenze con licenza diversa da Apache-2.0/MIT
 smartstring (https://github.com/bodil/smartstring), licenza MPL-2.0,
 dipendenza obbligatoria dell'interprete Rhai usato dagli script delle
 macro. Usata senza modifiche; il sorgente è su https://crates.io/crates/smartstring.
+
+iced_tiny_skia (https://github.com/iced-rs/iced), licenza MIT,
+Copyright 2019 Héctor Ramón, Iced contributors. Copia modificata in
+vendor/iced_tiny_skia: le modifiche sono descritte in OXIPAD.md, la licenza
+è nel file LICENSE della stessa cartella.

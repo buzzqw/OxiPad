@@ -3,6 +3,51 @@
 //! Spostato da `main.rs` senza riscritture (ADR 0018).
 
 use crate::*;
+use std::hash::{Hash, Hasher};
+
+/// Disegno di un canvas tenuto finché non cambia ciò che mostra. Senza,
+/// ogni fotogramma ne creava uno nuovo e il renderer ridisegnava quell'area
+/// anche se identica.
+#[derive(Default)]
+pub(crate) struct KeptDrawing {
+    cache: canvas::Cache,
+    key: std::cell::Cell<Option<u64>>,
+}
+
+impl KeptDrawing {
+    /// Il disegno per `key`, che deve comprendere tutto ciò che `draw` usa
+    /// tranne la dimensione.
+    pub(crate) fn draw(
+        &self,
+        renderer: &Renderer,
+        size: Size,
+        key: impl Hash,
+        draw: impl FnOnce(&mut Frame),
+    ) -> Geometry {
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        key.hash(&mut hasher);
+        let key = Some(hasher.finish());
+        if self.key.replace(key) != key {
+            self.cache.clear();
+        }
+        self.cache.draw(renderer, size, draw)
+    }
+}
+
+fn color_key(color: Color) -> [u32; 4] {
+    [color.r, color.g, color.b, color.a].map(f32::to_bits)
+}
+
+#[derive(Default)]
+pub(crate) struct ScrollbarState {
+    /// (Distanza puntatore-bordo cursore, ultima prima riga pubblicata).
+    /// L'ultimo target pubblicato sta nello stato così gli eventi
+    /// CursorMoved ravvicinati (mouse veloci, più eventi per frame)
+    /// non ripubblicano lo stesso delta calcolato sul `top` fermo
+    /// del widget: era la causa dei salti durante il trascinamento.
+    grab: Option<(f32, f32)>,
+    drawing: KeptDrawing,
+}
 
 /// Barra di scorrimento verticale dell'editor: clic sulla traccia per
 /// saltare, trascinamento del cursore, rotella. Scorre con
@@ -52,22 +97,18 @@ impl ScrollbarProgram {
 }
 
 impl canvas::Program<Msg> for ScrollbarProgram {
-    /// (Distanza puntatore-bordo cursore, ultima prima riga pubblicata).
-    /// L'ultimo target pubblicato sta nello stato così gli eventi
-    /// CursorMoved ravvicinati (mouse veloci, più eventi per frame)
-    /// non ripubblicano lo stesso delta calcolato sul `top` fermo
-    /// del widget: era la causa dei salti durante il trascinamento.
-    type State = Option<(f32, f32)>;
+    type State = ScrollbarState;
 
     fn update(
         &self,
-        grab: &mut Self::State,
+        state: &mut Self::State,
         event: &iced::Event,
         bounds: Rectangle,
         cursor: iced::mouse::Cursor,
     ) -> Option<canvas::Action<Msg>> {
         use iced::mouse::{Button, Event as Mouse, ScrollDelta};
         let height = bounds.height;
+        let grab = &mut state.grab;
         match event {
             iced::Event::Mouse(Mouse::ButtonPressed(Button::Left)) => {
                 let position = cursor.position_in(bounds)?;
@@ -112,41 +153,48 @@ impl canvas::Program<Msg> for ScrollbarProgram {
 
     fn draw(
         &self,
-        grab: &Self::State,
+        state: &Self::State,
         renderer: &Renderer,
         _theme: &Theme,
         bounds: Rectangle,
         cursor: iced::mouse::Cursor,
     ) -> Vec<Geometry> {
-        let mut frame = Frame::new(renderer, bounds.size());
-        frame.fill_rectangle(Point::ORIGIN, bounds.size(), self.track);
-        if self.total > self.visible {
+        let thumb = (self.total > self.visible).then(|| {
             let (y, size) = self.thumb(bounds.height);
             let hovered = cursor
                 .position_in(bounds)
                 .is_some_and(|p| p.y >= y && p.y <= y + size);
-            let color = if grab.is_some() || hovered {
+            let color = if state.grab.is_some() || hovered {
                 self.thumb_active
             } else {
                 self.thumb
             };
-            let path = canvas::Path::rounded_rectangle(
-                Point::new(2.0, y + 1.0),
-                Size::new(bounds.width - 4.0, (size - 2.0).max(4.0)),
-                3.0.into(),
-            );
-            frame.fill(&path, color);
-        }
-        vec![frame.into_geometry()]
+            (y, size, color)
+        });
+        let key = (
+            color_key(self.track),
+            thumb.map(|(y, size, color)| (y.to_bits(), size.to_bits(), color_key(color))),
+        );
+        vec![state.drawing.draw(renderer, bounds.size(), key, |frame| {
+            frame.fill_rectangle(Point::ORIGIN, bounds.size(), self.track);
+            if let Some((y, size, color)) = thumb {
+                let path = canvas::Path::rounded_rectangle(
+                    Point::new(2.0, y + 1.0),
+                    Size::new(bounds.width - 4.0, (size - 2.0).max(4.0)),
+                    3.0.into(),
+                );
+                frame.fill(&path, color);
+            }
+        })]
     }
 
     fn mouse_interaction(
         &self,
-        grab: &Self::State,
+        state: &Self::State,
         bounds: Rectangle,
         cursor: iced::mouse::Cursor,
     ) -> iced::mouse::Interaction {
-        if grab.is_some() {
+        if state.grab.is_some() {
             return iced::mouse::Interaction::Grabbing;
         }
         let (y, size) = self.thumb(bounds.height);
@@ -236,7 +284,7 @@ pub(crate) struct PdfClickProgram {
 }
 
 impl canvas::Program<Msg> for PdfClickProgram {
-    type State = ();
+    type State = KeptDrawing;
 
     fn update(
         &self,
@@ -277,7 +325,7 @@ impl canvas::Program<Msg> for PdfClickProgram {
 
     fn draw(
         &self,
-        _state: &Self::State,
+        state: &Self::State,
         renderer: &Renderer,
         _theme: &Theme,
         bounds: Rectangle,
@@ -290,7 +338,25 @@ impl canvas::Program<Msg> for PdfClickProgram {
         if !draw_links && self.marker.is_none() {
             return Vec::new();
         }
-        let mut frame = Frame::new(renderer, bounds.size());
+        let marker = self.marker.map(|(x, y)| (x.to_bits(), y.to_bits()));
+        let links: Vec<[u32; 4]> = if draw_links {
+            self.links
+                .iter()
+                .map(|hit| [hit.x0, hit.y0, hit.x1, hit.y1].map(f32::to_bits))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        vec![
+            state.draw(renderer, bounds.size(), (marker, links), |frame| {
+                self.draw_overlay(frame, bounds, draw_links);
+            }),
+        ]
+    }
+}
+
+impl PdfClickProgram {
+    fn draw_overlay(&self, frame: &mut Frame, bounds: Rectangle, draw_links: bool) {
         if draw_links {
             // Un solo path per tutti i rettangoli: prima un fill+stroke
             // per link (centinaia per pagina-indice) costava ~0.7s/frame.
@@ -328,7 +394,6 @@ impl canvas::Program<Msg> for PdfClickProgram {
                 Color::from_rgba8(255, 60, 60, 0.85),
             );
         }
-        vec![frame.into_geometry()]
     }
 }
 
@@ -340,8 +405,9 @@ pub(crate) struct MinimapProgram<'a> {
 }
 
 /// Posizione del mouse sulla minimappa, per l'anteprima della riga.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub(crate) struct MinimapState {
+    drawing: KeptDrawing,
     pub(crate) hover: Option<Point>,
     /// Trascinamento in corso (salto continuo mentre si tiene premuto).
     pub(crate) dragging: bool,
@@ -427,8 +493,27 @@ impl canvas::Program<Msg> for MinimapProgram<'_> {
         bounds: Rectangle,
         _cursor: iced::mouse::Cursor,
     ) -> Vec<Geometry> {
-        let bench = oxi_editor::bench::minimap_begin();
-        let mut frame = Frame::new(renderer, bounds.size());
+        let hover = state
+            .hover
+            .filter(|_| self.hover)
+            .map(|at| (at.x.to_bits(), at.y.to_bits()));
+        let key = (
+            self.editor.instance_id(),
+            self.editor.revision(),
+            color_key(self.background),
+            color_key(self.line),
+            hover,
+        );
+        vec![state.drawing.draw(renderer, bounds.size(), key, |frame| {
+            let bench = oxi_editor::bench::minimap_begin();
+            self.draw_lines(frame, state, bounds);
+            oxi_editor::bench::minimap_done(bench);
+        })]
+    }
+}
+
+impl MinimapProgram<'_> {
+    fn draw_lines(&self, frame: &mut Frame, state: &MinimapState, bounds: Rectangle) {
         frame.fill_rectangle(Point::ORIGIN, bounds.size(), self.background);
 
         let line_count = self.editor.line_count().max(1);
@@ -477,8 +562,6 @@ impl canvas::Program<Msg> for MinimapProgram<'_> {
                 ..Default::default()
             });
         }
-        oxi_editor::bench::minimap_done(bench);
-        vec![frame.into_geometry()]
     }
 }
 

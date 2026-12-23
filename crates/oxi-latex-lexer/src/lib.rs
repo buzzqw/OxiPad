@@ -9,8 +9,7 @@
 //! - [`style`] returns `(safe, styles, checkpoints)` for one bounded chunk;
 //! - [`scan_state`] returns the `(mode, environments)` state at an offset.
 //!
-//! All internal positions are byte offsets in UTF-8. No `unsafe`, no
-//! dependencies.
+//! All internal positions are byte offsets in UTF-8. No `unsafe`.
 
 use oxi_latex_commands::CommandTables;
 
@@ -130,10 +129,7 @@ fn find_byte(text: &[u8], from: usize, to: usize, needle: u8) -> Option<usize> {
     if from >= to {
         return None;
     }
-    text[from..to]
-        .iter()
-        .position(|&b| b == needle)
-        .map(|p| p + from)
+    memchr::memchr(needle, &text[from..to]).map(|p| p + from)
 }
 
 const fn stop_table() -> [bool; 256] {
@@ -292,12 +288,36 @@ pub fn scan_state(
     mode: Mode,
     envs: &[String],
 ) -> (Mode, Vec<String>) {
+    scan_state_with::<true>(text, checkpoint, offset, mode, envs)
+}
+
+/// [`scan_state`]; without `SKIP` it visits every byte (test reference).
+fn scan_state_with<const SKIP: bool>(
+    text: &[u8],
+    checkpoint: usize,
+    offset: usize,
+    mode: Mode,
+    envs: &[String],
+) -> (Mode, Vec<String>) {
     let offset = offset.min(text.len());
     let mut envs: Vec<String> = envs.to_vec();
     let mut mode = mode;
     let mut i = checkpoint.min(offset);
 
     while i < offset {
+        if SKIP {
+            // Every other byte only advances by one.
+            let rest = &text[i..offset];
+            let next = if mode == Mode::Verbatim {
+                memchr::memchr(B_BACKSLASH, rest)
+            } else {
+                memchr::memchr3(B_PERCENT, B_DOLLAR, B_BACKSLASH, rest)
+            };
+            match next {
+                Some(skipped) => i += skipped,
+                None => break,
+            }
+        }
         let b = text[i];
         if b == B_NEWLINE {
             i += 1;
@@ -705,13 +725,8 @@ pub fn style(text: &[u8], start: usize, end: usize, mode: Mode, envs: &[String])
         }
 
         if mode == Mode::Verbatim {
-            let newline = find_byte(text, pos, hard_end, B_NEWLINE);
-            let backslash = find_byte(text, pos, hard_end, B_BACKSLASH);
-            let stop = [newline, backslash]
-                .into_iter()
-                .flatten()
-                .min()
-                .unwrap_or(hard_end);
+            let stop = memchr::memchr2(B_NEWLINE, B_BACKSLASH, &text[pos..hard_end])
+                .map_or(hard_end, |skipped| pos + skipped);
             if stop > pos {
                 painter.paint(pos, stop, S_VERBATIM);
                 pos = stop;
@@ -809,6 +824,29 @@ mod tests {
             Some((14, false, "verbatim".to_string()))
         );
         assert_eq!(math_environment_token(b"\\begin{verbatim}", 0, None), None);
+    }
+
+    proptest::proptest! {
+        #![proptest_config(proptest::prelude::ProptestConfig::with_cases(4096))]
+        #[test]
+        fn skipping_scan_matches_every_byte(
+            pieces in proptest::collection::vec(0usize..18, 0..40),
+            from in 0usize..60,
+            until in 0usize..400,
+        ) {
+            const PIECES: [&str; 18] = [
+                "a", " è", "\n", "\\", "%", "$", "$$", "\\(", "\\)", "\\[", "\\]",
+                "\\begin{equation}", "\\end{equation}", "\\begin{verbatim}",
+                "\\end{verbatim}", "\\verb|", "|", "\\textbf{x}",
+            ];
+            let text: String = pieces.iter().map(|&piece| PIECES[piece]).collect();
+            for mode in [Mode::Default, Mode::Dollar, Mode::Double, Mode::Paren, Mode::Bracket] {
+                proptest::prop_assert_eq!(
+                    scan_state_with::<true>(text.as_bytes(), from, until, mode, &[]),
+                    scan_state_with::<false>(text.as_bytes(), from, until, mode, &[])
+                );
+            }
+        }
     }
 
     #[test]

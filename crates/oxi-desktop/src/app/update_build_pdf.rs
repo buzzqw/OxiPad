@@ -267,6 +267,9 @@ pub(crate) fn update_build_pdf(state: &mut State, msg: Msg) -> Task<Msg> {
                         (0.0, 0.0, 0.0, 0.0)
                     };
                     let continuous = state.settings.preview_continuous();
+                    // Pagine in più dello stesso PDF, viste scorrendo: le
+                    // altezze restano quelle, la vista non va spostata.
+                    let mut same_layout = false;
                     let mut preview = match state.pdf_previews.get(&tab) {
                         Some(p)
                             if p.stamp == stamp
@@ -275,6 +278,7 @@ pub(crate) fn update_build_pdf(state: &mut State, msg: Msg) -> Task<Msg> {
                                 && p.continuous == continuous
                                 && p.pages == pages =>
                         {
+                            same_layout = p.page_size == page_size;
                             state.pdf_previews.remove(&tab).expect("preview presente")
                         }
                         _ => PdfPreview {
@@ -343,6 +347,9 @@ pub(crate) fn update_build_pdf(state: &mut State, msg: Msg) -> Task<Msg> {
                                 .map(|slot| if slot.is_some() { "x" } else { "·" }.to_string())
                                 .collect::<Vec<_>>())
                         );
+                    }
+                    if same_layout {
+                        return links_task.unwrap_or_else(Task::none);
                     }
                     state.pdf_anchor_pending = Some((tab, anchored));
                     let anchor = Task::perform(

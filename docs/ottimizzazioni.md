@@ -54,8 +54,8 @@ the middle of the document (`tools/bench/bench_ui_latency.py`).
 
 Opening does not use less memory: about 146 MB instead of 136 MB for the
 document alone, and the same 188 MB with the PDF preview open, which now
-includes the SyncTeX index. Most of the CPU left while typing is the software
-renderer, which only runs on machines without a usable GPU.
+includes the SyncTeX index. The CPU left while typing after this pass was mostly
+drawing: see the next section.
 
 What changed:
 
@@ -77,6 +77,35 @@ What changed:
 Repeat the kernel measurements with the examples `index_bench` (`oxi-latex`),
 `synctex_bench` (`oxi-synctex`) and `preview_bench` (`oxi-pdf`); each prints a
 fingerprint of its results, which must not change.
+
+## Drawing and colouring pass (2026-12-23)
+
+Same document and method as above, software rendering. CPU per key counts
+only the typing (`bench_ui_latency.py` used to include the 800 Page Up keys
+that place the cursor). "Before" is the version preceding both passes.
+
+| What | Before | After |
+|---|---|---|
+| CPU per key | 42 ms | 12 ms |
+| CPU per key, minimap on | 137 ms | 15 ms |
+| CPU per key, preview panel open | 46 ms | 18 ms |
+| CPU while typing (preview closed) | about 100% of a core | 30% |
+| Memory after typing | 285 MB | 173 MB |
+| First jump to a far line, colouring | 6.2–6.5 ms | 2.4–2.8 ms |
+
+- Scrollbar, minimap and PDF link overlay keep their drawing until what they
+  show changes (`KeptDrawing`). The scrollbar alone caused two more redraws
+  per key; the minimap reread the document on every frame. This also helps
+  with a GPU, but only software rendering was measured.
+- `oxi-latex-lexer`: the state scan jumps to the next `%`, `$` or `\`; a
+  property test compares it with the byte-by-byte scan. Bracket depth skips
+  text the same way. Colouring while typing was already incremental.
+- PDF preview: pages loaded while scrolling no longer move the view back to
+  the top of the current page, which swallowed part of slow wheel scrolling.
+- **Decision:** `vendor/iced_tiny_skia` is a patched copy of the software
+  renderer, because these fixes cannot be made from outside the crate. The
+  reasons, the pixel test and how to update or drop it are in
+  `vendor/iced_tiny_skia/OXIPAD.md`.
 
 ## P0 — verified freezes and per-keystroke costs
 
