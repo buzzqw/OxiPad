@@ -333,6 +333,25 @@ impl Painter<'_> {
         }
     }
 
+    /// Sprite colorato: stessa immagine con una tinta diversa, per
+    /// distinguere mostri che condividono lo stesso foglio.
+    pub fn sprite_tinted(
+        &mut self,
+        sheet: &'static str,
+        index: usize,
+        at: (f32, f32),
+        unit: f32,
+        opacity: f32,
+        tint: u32,
+    ) {
+        let assets = self.assets;
+        if let Some((s, scale)) = assets.tinted_frame(sheet, index, tint) {
+            let k = unit / scale;
+            let r = rect(at.0 + s.ox * k, at.1 + s.oy * k, s.w * k, s.h * k);
+            self.image(&s, r, opacity);
+        }
+    }
+
     pub fn glow(&mut self, kind: Glow, at: (f32, f32), rx: f32, ry: f32, opacity: f32) {
         let assets = self.assets;
         let r = rect(at.0 - rx, at.1 - ry, rx * 2.0, ry * 2.0);

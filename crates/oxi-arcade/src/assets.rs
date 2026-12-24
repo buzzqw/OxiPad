@@ -3,6 +3,7 @@
 
 use crate::terrain::{self, Ground};
 use iced::widget::image::Handle;
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::mpsc;
 
@@ -124,6 +125,7 @@ pub struct Assets {
     asked: Vec<u64>,
     send: mpsc::Sender<Ready>,
     incoming: mpsc::Receiver<Ready>,
+    tinted: RefCell<HashMap<(&'static str, usize, u32), Sprite>>,
 }
 
 fn glow(hex: u32, core: f32, soft: bool) -> Sprite {
@@ -195,6 +197,22 @@ fn decode(name: &str, bytes: &[u8]) -> Sheet {
     Sheet { scale, frames }
 }
 
+fn tint_pixels(pixels: &mut [u8], tint: u32) {
+    let tr = ((tint >> 16) & 255) as f32 / 255.0;
+    let tg = ((tint >> 8) & 255) as f32 / 255.0;
+    let tb = (tint & 255) as f32 / 255.0;
+    for px in pixels.chunks_exact_mut(4) {
+        let r = px[0] as f32 / 255.0;
+        let g = px[1] as f32 / 255.0;
+        let b = px[2] as f32 / 255.0;
+        let lum = (0.30 * r + 0.59 * g + 0.11 * b).clamp(0.0, 1.0);
+        let c = 0.82 * 1.28 * lum;
+        px[0] = ((r * 0.18 + c * tr).clamp(0.0, 1.0) * 255.0) as u8;
+        px[1] = ((g * 0.18 + c * tg).clamp(0.0, 1.0) * 255.0) as u8;
+        px[2] = ((b * 0.18 + c * tb).clamp(0.0, 1.0) * 255.0) as u8;
+    }
+}
+
 impl Default for Assets {
     fn default() -> Self {
         Self::load()
@@ -222,6 +240,7 @@ impl Assets {
             asked: Vec::new(),
             send,
             incoming,
+            tinted: RefCell::new(HashMap::new()),
         }
     }
 
@@ -235,6 +254,7 @@ impl Assets {
             asked: Vec::new(),
             send,
             incoming,
+            tinted: RefCell::new(HashMap::new()),
         }
     }
 
@@ -273,6 +293,41 @@ impl Assets {
     pub fn frame(&self, sheet: &str, index: usize) -> Option<(&Sprite, f32)> {
         let sheet = self.sheets.get(sheet)?;
         Some((sheet.frames.get(index)?, sheet.scale))
+    }
+
+    /// Copia colorata di un fotogramma, calcolata una volta e riusata:
+    /// serve a distinguere mostri diversi che condividono lo stesso sprite.
+    pub fn tinted_frame(
+        &self,
+        sheet: &'static str,
+        index: usize,
+        tint: u32,
+    ) -> Option<(Sprite, f32)> {
+        let (base, scale) = self.frame(sheet, index)?;
+        let key = (sheet, index, tint);
+        if let Some(sprite) = self.tinted.borrow().get(&key) {
+            return Some((sprite.clone(), scale));
+        }
+        let Handle::Rgba {
+            width,
+            height,
+            pixels,
+            ..
+        } = &base.handle
+        else {
+            return None;
+        };
+        let mut data = pixels.as_ref().to_vec();
+        tint_pixels(&mut data, tint);
+        let sprite = Sprite {
+            handle: Handle::from_rgba(*width, *height, data),
+            w: base.w,
+            h: base.h,
+            ox: base.ox,
+            oy: base.oy,
+        };
+        self.tinted.borrow_mut().insert(key, sprite.clone());
+        Some((sprite, scale))
     }
 
     pub fn glow(&self, glow: Glow) -> &Sprite {
@@ -339,5 +394,20 @@ mod tests {
             assert_eq!(sheet.frames.len(), want, "{name}");
             assert!(sheet.scale > 0.0, "{name}");
         }
+    }
+
+    #[test]
+    fn tint_pixels_changes_colour_and_keeps_alpha() {
+        let original = vec![200, 200, 200, 255, 40, 40, 40, 128];
+        let mut red = original.clone();
+        let mut blue = original.clone();
+        tint_pixels(&mut red, 0xFF_40_40);
+        tint_pixels(&mut blue, 0x40_40_FF);
+        assert_ne!(red, original);
+        assert_ne!(red, blue);
+        assert_eq!(red[3], 255);
+        assert_eq!(red[7], 128);
+        assert_eq!(blue[3], 255);
+        assert_eq!(blue[7], 128);
     }
 }

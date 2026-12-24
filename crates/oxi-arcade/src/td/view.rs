@@ -88,6 +88,28 @@ fn enemy_sheet(kind: EnemyKind) -> (&'static str, f32) {
     }
 }
 
+/// Colore distintivo per i nemici che riusano lo sprite di un altro tipo.
+fn enemy_tint(kind: EnemyKind) -> Option<u32> {
+    match kind {
+        EnemyKind::Guardian => Some(0x5C_A8_FF),
+        EnemyKind::Troll => Some(0x6C_D8_72),
+        EnemyKind::Golem => Some(0xD8_A0_50),
+        EnemyKind::Hound => Some(0x7C_D4_FF),
+        EnemyKind::Berserker => Some(0xFF_5C_50),
+        EnemyKind::Herald => Some(0xFF_D0_50),
+        EnemyKind::Necromancer => Some(0xB0_6C_FF),
+        EnemyKind::Harpy => Some(0xFF_7C_B4),
+        EnemyKind::Slimelet => Some(0xB8_F0_60),
+        EnemyKind::Cluster => Some(0xC0_88_FF),
+        EnemyKind::Shard => Some(0x70_E8_F0),
+        EnemyKind::Wraith => Some(0x9C_A8_FF),
+        EnemyKind::Dreadnought => Some(0xFF_7C_40),
+        EnemyKind::Leviathan => Some(0x50_D8_B0),
+        EnemyKind::Necrocolossus => Some(0x9C_7C_FF),
+        _ => None,
+    }
+}
+
 /// Altezza della barra della vita sopra i piedi, in celle.
 fn bar_height(kind: EnemyKind) -> f32 {
     match kind {
@@ -1901,14 +1923,14 @@ impl Tower {
             0.0
         };
         let c = self.at(pos.0, pos.1, z);
-        // Chi muore si schiaccia e svanisce.
-        p.sprite(
-            sheet,
-            frame,
-            c,
-            CELL * scale * (1.0 - 0.35 * fade),
-            (1.0 - fade) * alpha,
-        );
+        let unit = CELL * scale * (1.0 - 0.35 * fade);
+        let opacity = (1.0 - fade) * alpha;
+        // Chi muore si schiaccia e svanisce; i tipi che riusano uno
+        // sprite ricevono una tinta diversa.
+        match enemy_tint(kind) {
+            Some(tint) => p.sprite_tinted(sheet, frame, c, unit, opacity, tint),
+            None => p.sprite(sheet, frame, c, unit, opacity),
+        }
     }
 
     fn draw_sprites(&self, p: &mut Painter, mouse: (f32, f32)) {
@@ -2287,7 +2309,10 @@ impl Tower {
             let (sheet, _) = enemy_sheet(*kind);
             let unit = if kind.boss() { 22.0 } else { 42.0 };
             let lift = if kind.stats().flies { 14.0 } else { 0.0 };
-            p.sprite(sheet, 16, (x, 728.0 - lift), unit, 1.0);
+            match enemy_tint(*kind) {
+                Some(tint) => p.sprite_tinted(sheet, 16, (x, 728.0 - lift), unit, 1.0, tint),
+                None => p.sprite(sheet, 16, (x, 728.0 - lift), unit, 1.0),
+            }
             p.text(
                 (x + 16.0, 727.0),
                 13.0,
@@ -2956,7 +2981,10 @@ impl Tower {
         let (sheet, scale) = enemy_sheet(kind);
         let unit = (140.0 * scale).min(190.0);
         let lift = if kind.stats().flies { -18.0 } else { 0.0 };
-        p.sprite(sheet, 16, (410.0, 350.0 + lift), unit, 1.0);
+        match enemy_tint(kind) {
+            Some(tint) => p.sprite_tinted(sheet, 16, (410.0, 350.0 + lift), unit, 1.0, tint),
+            None => p.sprite(sheet, 16, (410.0, 350.0 + lift), unit, 1.0),
+        }
         let inherent = kind.inherent_traits();
         if inherent.any() {
             draw_trait_pips(p, 410.0, 404.0, inherent);
