@@ -3,7 +3,7 @@
 use super::map::{COLS, Cell, Map, PathLength, ROWS, Theme, Tile};
 use super::sim::{
     Difficulty, Enemy, EnemyKind, FREEZE_COOLDOWN, Fx, METEOR_COOLDOWN, METEOR_RADIUS, Outcome,
-    STEP, Sim, TowerKind, WAVES, wave_enemies,
+    STEP, Sim, Stats, TowerKind, WAVES, wave_enemies,
 };
 use crate::Translate;
 use crate::assets::{Assets, Glow};
@@ -92,6 +92,25 @@ fn bar_height(kind: EnemyKind) -> f32 {
 }
 
 const FLIGHT: f32 = 0.75;
+
+fn aura_line(tr: Translate, s: &Stats) -> String {
+    let mut parts = Vec::new();
+    if s.aura_damage > 0.0 {
+        parts.push(trf(
+            tr,
+            "Aura: +{}% danno",
+            &[&((s.aura_damage * 100.0).round() as u32)],
+        ));
+    }
+    if s.aura_rate > 0.0 {
+        parts.push(trf(
+            tr,
+            "Aura: -{}% ricarica",
+            &[&((s.aura_rate * 100.0).round() as u32)],
+        ));
+    }
+    parts.join(" · ")
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Act {
@@ -289,7 +308,7 @@ impl Tower {
             ORIGIN.1 + cell.1 as f32 * CELL * SQUASH,
         );
         let left = if x > 860.0 { x - 300.0 } else { x + 50.0 };
-        Some(rect(left, (y - 80.0).clamp(70.0, 430.0), 250.0, 240.0))
+        Some(rect(left, (y - 80.0).clamp(70.0, 360.0), 250.0, 270.0))
     }
 
     fn buttons(&self, tr: Translate) -> Vec<Button<Act>> {
@@ -379,61 +398,39 @@ impl Tower {
         let mut out = Vec::new();
         if let (Some(r), Some(i)) = (self.popup(), self.selected.and_then(|c| sim.tower_at(c))) {
             let tower = &sim.towers[i];
-            if tower.level == 1 {
-                for branch in 0..2u8 {
-                    let (name, _) = tower.kind.branches()[branch as usize];
-                    let cost = tower.upgrade_cost_for(branch).unwrap_or(0);
-                    let label = format!("{} · {}", tr(name), cost);
-                    out.push(
-                        Button::new(
-                            Act::Upgrade(branch),
-                            rect(
-                                r.x + 12.0,
-                                r.y + 96.0 + 34.0 * f32::from(branch),
-                                r.w - 24.0,
-                                30.0,
-                            ),
-                            label,
-                        )
-                        .enabled(sim.gold >= cost)
-                        .primary(),
-                    );
-                }
-                out.push(Button::new(
-                    Act::Aim,
-                    rect(r.x + 12.0, r.y + 166.0, r.w - 24.0, 28.0),
-                    tr(tower.aim.name()),
-                ));
-                out.push(Button::new(
-                    Act::Sell,
-                    rect(r.x + 12.0, r.y + 198.0, r.w - 24.0, 28.0),
-                    trf(tr, "Vendi: +{}", &[&tower.sell_value()]),
-                ));
-            } else {
-                let (label, can) = match tower.upgrade_cost() {
-                    Some(cost) => (trf(tr, "Potenzia: {}", &[&cost]), sim.gold >= cost),
-                    None => (tr("Livello massimo"), false),
+            for path in 0..3usize {
+                let def = tower.kind.paths()[path];
+                let rank = tower.paths[path] as usize;
+                let cost = tower.upgrade_cost_for(path);
+                let label = match cost {
+                    Some(cost) => format!("{} {}/2 · {}", tr(def.name), rank + 1, cost),
+                    None => format!("{} {}/2", tr(def.name), rank),
                 };
+                let can = cost.is_some_and(|cost| sim.gold >= cost);
                 out.push(
                     Button::new(
-                        Act::Upgrade(0),
-                        rect(r.x + 12.0, r.y + 102.0, r.w - 24.0, 30.0),
+                        Act::Upgrade(path as u8),
+                        rect(
+                            r.x + 12.0,
+                            r.y + 74.0 + 32.0 * path as f32,
+                            r.w - 24.0,
+                            28.0,
+                        ),
                         label,
                     )
-                    .enabled(can)
-                    .primary(),
+                    .enabled(can),
                 );
-                out.push(Button::new(
-                    Act::Aim,
-                    rect(r.x + 12.0, r.y + 138.0, r.w - 24.0, 30.0),
-                    tr(tower.aim.name()),
-                ));
-                out.push(Button::new(
-                    Act::Sell,
-                    rect(r.x + 12.0, r.y + 174.0, r.w - 24.0, 30.0),
-                    trf(tr, "Vendi: +{}", &[&tower.sell_value()]),
-                ));
             }
+            out.push(Button::new(
+                Act::Aim,
+                rect(r.x + 12.0, r.y + 196.0, r.w - 24.0, 28.0),
+                tr(tower.aim.name()),
+            ));
+            out.push(Button::new(
+                Act::Sell,
+                rect(r.x + 12.0, r.y + 228.0, r.w - 24.0, 28.0),
+                trf(tr, "Vendi: +{}", &[&tower.sell_value()]),
+            ));
         }
         out.push(Button::new(
             Act::Speed,
@@ -447,7 +444,7 @@ impl Tower {
         ));
         for (i, kind) in TowerKind::ALL.into_iter().enumerate() {
             let b = Button::new(Act::Kind(kind), tower_card(i), "");
-            out.push(b.enabled(sim.gold >= kind.stats(1).cost));
+            out.push(b.enabled(sim.gold >= kind.base_cost()));
         }
         out.push(
             Button::new(Act::Meteor, rect(24.0, 698.0, 84.0, 84.0), "")
@@ -558,8 +555,8 @@ impl Tower {
                     return;
                 };
                 match act {
-                    Act::Upgrade(branch) => {
-                        sim.upgrade_branch(i, Some(branch));
+                    Act::Upgrade(path) => {
+                        sim.upgrade_path(i, path as usize);
                     }
                     Act::Sell => {
                         sim.sell(i);
@@ -1086,7 +1083,7 @@ impl Game for Tower {
                     }
                 } else if let Some(kind) = self.placing {
                     // Resta in mano finché c'è oro: si costruisce in serie.
-                    if sim.build(kind, cell) && sim.gold < kind.stats(1).cost {
+                    if sim.build(kind, cell) && sim.gold < kind.base_cost() {
                         self.placing = None;
                     } else if tower.is_some() {
                         self.placing = None;
@@ -1285,7 +1282,7 @@ impl Tower {
             }
             if on_field && sim.map.tile(cell).is_some() {
                 let good = sim.can_build(cell);
-                self.draw_range(p, cell, kind.stats(1).range, good);
+                self.draw_range(p, cell, kind.base_stats().range, good);
                 let a = self.at(cell.0 as f32, cell.1 as f32, 0.0);
                 let tile = rect(a.0 + 2.0, a.1 + 2.0, CELL - 4.0, CELL * SQUASH - 4.0);
                 p.round(
@@ -1415,19 +1412,28 @@ impl Tower {
                     };
                     // Appena costruita rimbalza.
                     let pop = 1.0 - 0.45 * (1.0 - t.age * 5.0).max(0.0).powi(2);
+                    let mastered = (0..3)
+                        .find(|path| t.paths[*path] >= 2)
+                        .map_or(0, |path| path as u8);
                     if custom_tower(t.kind) {
                         draw_custom_tower(
                             p,
                             t.kind,
-                            t.level,
-                            t.branch,
+                            t.display_level(),
+                            mastered,
                             c,
                             CELL * pop,
                             self.clock,
                             1.0,
                         );
                     } else {
-                        p.sprite(sheet_of(t.kind, t.level), frame, c, CELL * pop, 1.0);
+                        p.sprite(
+                            sheet_of(t.kind, t.display_level()),
+                            frame,
+                            c,
+                            CELL * pop,
+                            1.0,
+                        );
                     }
                     // I cristalli si accendono quando scaricano.
                     let light = match t.kind {
@@ -1437,7 +1443,7 @@ impl Tower {
                         _ => None,
                     };
                     if let Some(light) = light {
-                        let top = self.at(pos.0, pos.1, muzzle(t.kind, t.level));
+                        let top = self.at(pos.0, pos.1, muzzle(t.kind, t.display_level()));
                         let r = 20.0 + 18.0 * t.kick;
                         p.glow(light, top, r, r, 0.25 + 0.6 * t.kick);
                     }
@@ -1737,43 +1743,35 @@ impl Tower {
             let s = tower.stats();
             p.panel(r, 12.0);
             p.text(
-                (r.x + 14.0, r.y + 22.0),
+                (r.x + 14.0, r.y + 20.0),
                 17.0,
                 hex(GOLD),
                 Align::Left,
                 true,
                 tr(tower.kind.name()),
             );
-            for k in 0..3u8 {
-                let icon = if k < tower.level { "star" } else { "star_off" };
+            for k in 0..4u8 {
+                let icon = if k < tower.total_ranks() {
+                    "star"
+                } else {
+                    "star_off"
+                };
                 p.sprite(
                     icon,
                     0,
-                    (r.x + r.w - 58.0 + 19.0 * f32::from(k), r.y + 44.0),
-                    19.0,
+                    (r.x + r.w - 78.0 + 19.0 * f32::from(k), r.y + 42.0),
+                    18.0,
                     1.0,
                 );
             }
             let dps = s.damage / s.period
                 + if tower.kind == TowerKind::Alchemist {
-                    s.extra
+                    s.poison
                 } else {
                     0.0
                 };
             let line = if tower.kind.is_support() {
-                if tower.level >= 2 && tower.branch == 1 {
-                    trf(
-                        tr,
-                        "Aura: -{}% ricarica",
-                        &[&((s.extra * 100.0).round() as u32)],
-                    )
-                } else {
-                    trf(
-                        tr,
-                        "Aura: +{}% danno",
-                        &[&((s.extra * 100.0).round() as u32)],
-                    )
-                }
+                aura_line(tr, &s)
             } else {
                 trf(
                     tr,
@@ -1782,7 +1780,7 @@ impl Tower {
                 )
             };
             p.text(
-                (r.x + 14.0, r.y + 44.0),
+                (r.x + 14.0, r.y + 42.0),
                 12.0,
                 hex(INK),
                 Align::Left,
@@ -1790,24 +1788,21 @@ impl Tower {
                 line,
             );
             p.text(
-                (r.x + 14.0, r.y + 62.0),
+                (r.x + 14.0, r.y + 60.0),
                 12.0,
                 hex(DIM),
                 Align::Left,
                 false,
                 trf(tr, "Nemici sconfitti: {}", &[&tower.kills]),
             );
-            if tower.level >= 2 {
-                let text = format!("{} — {}", tr(tower.branch_name()), tr(tower.branch_about()));
-                p.text(
-                    (r.x + 14.0, r.y + 80.0),
-                    10.5,
-                    hex(LEAF),
-                    Align::Left,
-                    false,
-                    text,
-                );
-            }
+            p.text(
+                (r.x + r.w / 2.0, r.y + 181.0),
+                10.0,
+                hex(DIM),
+                Align::Center,
+                false,
+                tr("Una sola via può arrivare a 2/2"),
+            );
             for b in &buttons {
                 if matches!(b.id, Act::Upgrade(_) | Act::Sell | Act::Aim) {
                     b.draw(p, mouse);
@@ -1825,23 +1820,11 @@ impl Tower {
             let tower = &sim.towers[i];
             let s = tower.stats();
             let line = if tower.kind.is_support() {
-                if tower.level >= 2 && tower.branch == 1 {
-                    trf(
-                        tr,
-                        "Aura: -{}% ricarica",
-                        &[&((s.extra * 100.0).round() as u32)],
-                    )
-                } else {
-                    trf(
-                        tr,
-                        "Aura: +{}% danno",
-                        &[&((s.extra * 100.0).round() as u32)],
-                    )
-                }
+                aura_line(tr, &s)
             } else {
                 let dps = s.damage / s.period
                     + if tower.kind == TowerKind::Alchemist {
-                        s.extra
+                        s.poison
                     } else {
                         0.0
                     };
@@ -1860,7 +1843,7 @@ impl Tower {
             );
             p.panel(r, 12.0);
             p.text(
-                (r.x + 14.0, r.y + 20.0),
+                (r.x + 14.0, r.y + 18.0),
                 17.0,
                 hex(GOLD),
                 Align::Left,
@@ -1868,22 +1851,27 @@ impl Tower {
                 tr(tower.kind.name()),
             );
             p.text(
-                (r.x + 14.0, r.y + 42.0),
+                (r.x + 14.0, r.y + 38.0),
                 12.0,
                 hex(INK),
                 Align::Left,
                 false,
                 tr(tower.kind.about()),
             );
-            if tower.level >= 2 {
-                let branch = format!("{} — {}", tr(tower.branch_name()), tr(tower.branch_about()));
+            let active: Vec<String> = (0..3)
+                .filter_map(|path| {
+                    let rank = tower.paths[path];
+                    (rank > 0).then(|| format!("{} {}/2", tr(tower.kind.paths()[path].name), rank))
+                })
+                .collect();
+            if !active.is_empty() {
                 p.text(
-                    (r.x + 14.0, r.y + 62.0),
-                    10.5,
+                    (r.x + 14.0, r.y + 60.0),
+                    9.5,
                     hex(LEAF),
                     Align::Left,
                     false,
-                    branch,
+                    active.join(" · "),
                 );
             }
             p.text(
@@ -1900,14 +1888,16 @@ impl Tower {
         if let Some(b) = buttons.iter().find(|b| self.playing() && b.r.has(mouse)) {
             let (title, about, extra) = match b.id {
                 Act::Kind(kind) => {
-                    let s = kind.stats(1);
-                    let dps = (s.damage / s.period).round() as u32;
+                    let s = kind.base_stats();
+                    let dps = (s.damage / s.period
+                        + if kind == TowerKind::Alchemist {
+                            s.poison
+                        } else {
+                            0.0
+                        })
+                    .round() as u32;
                     let extra = if kind.is_support() {
-                        trf(
-                            tr,
-                            "Aura: +{}% danno",
-                            &[&((s.extra * 100.0).round() as u32)],
-                        )
+                        aura_line(tr, &s)
                     } else {
                         trf(
                             tr,
@@ -1916,6 +1906,22 @@ impl Tower {
                         )
                     };
                     (tr(kind.name()), tr(kind.about()), extra)
+                }
+                Act::Upgrade(path) => {
+                    let Some(tower) = self
+                        .selected
+                        .and_then(|c| sim.tower_at(c))
+                        .and_then(|i| sim.towers.get(i))
+                    else {
+                        return;
+                    };
+                    let path = path as usize;
+                    let def = tower.kind.paths()[path];
+                    (
+                        tr(def.name),
+                        tr(def.about),
+                        format!("{}/2", tower.paths[path]),
+                    )
                 }
                 Act::Meteor => (
                     tr("Meteora (M)"),
@@ -1995,7 +2001,7 @@ impl Tower {
                 shade,
             );
         }
-        let cost = kind.stats(1).cost;
+        let cost = kind.base_cost();
         let color = if sim.gold >= cost { GOLD } else { RED };
         p.sprite("coin", 0, (b.r.x + 64.0, b.r.y + 23.0), 16.0, shade);
         p.text(

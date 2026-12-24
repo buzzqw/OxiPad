@@ -20,25 +20,44 @@ pub enum TowerKind {
     Alchemist,
 }
 
-/// Valori di una torre a un dato livello.
+/// Statistiche effettive di una torre, combinate da tutte le sue vie.
 #[derive(Debug, Clone, Copy)]
 pub struct Stats {
-    /// Prezzo per arrivare a questo livello.
-    pub cost: u32,
     pub damage: f32,
     pub period: f32,
     pub range: f32,
-    /// Raggio dell'esplosione, forza del gelo o numero di salti.
-    pub extra: f32,
+    pub splash: f32,
+    pub pierce: f32,
+    pub burn: f32,
+    pub burn_time: f32,
+    pub poison: f32,
+    pub poison_time: f32,
+    pub jumps: u8,
+    pub stun: f32,
+    pub cone: f32,
+    pub slow: f32,
+    pub aura_damage: f32,
+    pub aura_rate: f32,
+    pub hits_air: bool,
 }
 
-const fn st(cost: u32, damage: f32, period: f32, range: f32, extra: f32) -> Stats {
-    Stats {
-        cost,
-        damage,
-        period,
-        range,
-        extra,
+/// Una delle tre vie di potenziamento di una torre (due gradi l'una).
+#[derive(Debug, Clone, Copy)]
+pub struct PathDef {
+    pub name: &'static str,
+    pub about: &'static str,
+    /// Costo del primo e del secondo grado.
+    pub costs: [u32; 2],
+}
+
+pub const PATHS: usize = 3;
+pub const PATH_RANKS: u8 = 2;
+
+const fn path(name: &'static str, about: &'static str, first: u32, second: u32) -> PathDef {
+    PathDef {
+        name,
+        about,
+        costs: [first, second],
     }
 }
 
@@ -67,44 +86,6 @@ impl TowerKind {
         }
     }
 
-    /// Nome e descrizione delle due specializzazioni scelte al livello 2.
-    pub fn branches(self) -> [(&'static str, &'static str); 2] {
-        match self {
-            TowerKind::Ballista => [
-                ("A ripetizione", "Cadenza di tiro altissima"),
-                ("Perforante", "Dardi lunghi che ignorano la corazza"),
-            ],
-            TowerKind::Cannon => [
-                ("Bombardamento", "Esplosioni molto più ampie"),
-                ("Incendiaria", "Le esplosioni incendiano i nemici"),
-            ],
-            TowerKind::Frost => [
-                ("Bufera", "Rallentamento più forte e ampio"),
-                ("Prigione", "Gela i nemici fermandoli per un attimo"),
-            ],
-            TowerKind::Storm => [
-                ("Catena", "Salti più numerosi tra i nemici"),
-                ("Fulmine pesante", "Danno alto e stordimento"),
-            ],
-            TowerKind::Arcane => [
-                ("Obelisco", "Danno singolo e gittata enormi"),
-                ("Nova", "Esplosione arcana ad area"),
-            ],
-            TowerKind::Dragon => [
-                ("Fiamma lunga", "Cono di fuoco più lungo e ampio"),
-                ("Incendio", "Bruciatura più forte e lunga"),
-            ],
-            TowerKind::Support => [
-                ("Baluardo", "Aura di danno più potente"),
-                ("Celerità", "Aura che accelera la ricarica"),
-            ],
-            TowerKind::Alchemist => [
-                ("Tossina", "Veleno concentrato su un bersaglio"),
-                ("Nube", "Veleno ad area su più nemici"),
-            ],
-        }
-    }
-
     pub fn about(self) -> &'static str {
         match self {
             TowerKind::Ballista => "Dardi rapidi, colpisce anche chi vola",
@@ -122,122 +103,232 @@ impl TowerKind {
         matches!(self, TowerKind::Support)
     }
 
-    /// Valori ai livelli 1, 2 e 3, ramo 0 (o entrambi per il livello 1).
-    pub fn stats(self, level: u8) -> Stats {
-        self.stats_branch(level, 0)
+    pub fn base_cost(self) -> u32 {
+        match self {
+            TowerKind::Ballista => 70,
+            TowerKind::Cannon => 110,
+            TowerKind::Frost => 90,
+            TowerKind::Storm => 140,
+            TowerKind::Arcane => 160,
+            TowerKind::Dragon => 130,
+            TowerKind::Support => 110,
+            TowerKind::Alchemist => 120,
+        }
     }
 
-    /// Valori di una torre a un dato livello e ramo di specializzazione.
-    /// `extra` vale: raggio per cannone/nova, salti per tempesta, gelo per
-    /// cristallo, bruciatura per drago, corazza ignorata per balista
-    /// perforante, aura per stendardo, veleno/s per alchimista.
-    pub fn stats_branch(self, level: u8, branch: u8) -> Stats {
-        let i = level.clamp(1, 3) as usize - 1;
-        let branch = branch.min(1) as usize;
-        let (first, second): ([Stats; 3], [Stats; 3]) = match self {
-            TowerKind::Ballista => (
-                [
-                    st(70, 15.0, 0.55, 2.8, 0.0),
-                    st(75, 22.0, 0.38, 3.0, 0.0),
-                    st(140, 38.0, 0.25, 3.3, 0.0),
-                ],
-                [
-                    st(70, 15.0, 0.55, 2.8, 0.0),
-                    st(80, 42.0, 0.58, 3.3, 0.5),
-                    st(150, 90.0, 0.50, 3.8, 1.0),
-                ],
-            ),
-            TowerKind::Cannon => (
-                [
-                    st(110, 30.0, 1.50, 2.6, 0.95),
-                    st(110, 58.0, 1.45, 2.8, 1.25),
-                    st(200, 110.0, 1.35, 3.1, 1.60),
-                ],
-                [
-                    st(110, 30.0, 1.50, 2.6, 0.95),
-                    st(105, 50.0, 1.45, 2.8, 0.85),
-                    st(190, 95.0, 1.30, 3.0, 1.05),
-                ],
-            ),
-            TowerKind::Frost => (
-                [
-                    st(90, 6.0, 1.0, 1.9, 0.35),
-                    st(90, 14.0, 1.0, 2.2, 0.48),
-                    st(160, 30.0, 0.9, 2.6, 0.60),
-                ],
-                [
-                    st(90, 6.0, 1.0, 1.9, 0.35),
-                    st(100, 10.0, 1.1, 2.0, 0.42),
-                    st(170, 22.0, 1.0, 2.3, 0.52),
-                ],
-            ),
-            TowerKind::Storm => (
-                [
-                    st(140, 24.0, 1.10, 2.3, 3.0),
-                    st(130, 40.0, 1.00, 2.5, 5.0),
-                    st(230, 68.0, 0.90, 2.8, 8.0),
-                ],
-                [
-                    st(140, 24.0, 1.10, 2.3, 3.0),
-                    st(140, 60.0, 1.10, 2.6, 1.0),
-                    st(240, 130.0, 1.00, 2.9, 2.0),
-                ],
-            ),
-            TowerKind::Arcane => (
-                [
-                    st(160, 80.0, 2.20, 4.2, 0.0),
-                    st(150, 190.0, 1.90, 4.9, 0.0),
-                    st(280, 420.0, 1.70, 5.6, 0.0),
-                ],
-                [
-                    st(160, 80.0, 2.20, 4.2, 0.0),
-                    st(170, 100.0, 2.10, 4.3, 1.25),
-                    st(300, 220.0, 1.90, 4.8, 1.75),
-                ],
-            ),
-            // Danno per lingua di fuoco: otto al secondo.
-            TowerKind::Dragon => (
-                [
-                    st(130, 5.0, 0.125, 1.9, 8.0),
-                    st(135, 9.0, 0.125, 2.5, 14.0),
-                    st(240, 17.0, 0.125, 3.1, 28.0),
-                ],
-                [
-                    st(130, 5.0, 0.125, 1.9, 8.0),
-                    st(125, 8.0, 0.125, 1.9, 20.0),
-                    st(220, 15.0, 0.125, 2.1, 45.0),
-                ],
-            ),
-            TowerKind::Support => (
-                [
-                    st(110, 0.0, 1.0, 2.6, 0.15),
-                    st(100, 0.0, 1.0, 3.0, 0.28),
-                    st(180, 0.0, 1.0, 3.4, 0.45),
-                ],
-                [
-                    st(110, 0.0, 1.0, 2.6, 0.15),
-                    st(100, 0.0, 1.0, 2.9, 0.20),
-                    st(180, 0.0, 1.0, 3.2, 0.35),
-                ],
-            ),
-            TowerKind::Alchemist => (
-                [
-                    st(120, 8.0, 0.90, 3.0, 12.0),
-                    st(115, 12.0, 0.85, 3.2, 24.0),
-                    st(200, 20.0, 0.75, 3.5, 45.0),
-                ],
-                [
-                    st(120, 8.0, 0.90, 3.0, 12.0),
-                    st(120, 8.0, 0.95, 3.1, 16.0),
-                    st(210, 12.0, 0.85, 3.4, 28.0),
-                ],
-            ),
+    /// Le tre vie di miglioramento, ispirate a Bloons TD 6: si possono
+    /// combinare fra loro, ma una sola via può arrivare al grado 2.
+    pub fn paths(self) -> [PathDef; PATHS] {
+        match self {
+            TowerKind::Ballista => [
+                path("A ripetizione", "Cadenza di tiro altissima", 55, 95),
+                path(
+                    "Perforante",
+                    "Dardi lunghi che ignorano la corazza",
+                    60,
+                    110,
+                ),
+                path("Balestra lunga", "Più gittata e danno pesante", 55, 100),
+            ],
+            TowerKind::Cannon => [
+                path("Bombardamento", "Esplosioni molto più ampie", 85, 150),
+                path("Incendiaria", "Le esplosioni incendiano i nemici", 80, 140),
+                path(
+                    "Flak",
+                    "Colpisce anche i volanti e aumenta il danno",
+                    90,
+                    160,
+                ),
+            ],
+            TowerKind::Frost => [
+                path("Bufera", "Rallentamento più forte e ampio", 70, 120),
+                path(
+                    "Prigione",
+                    "Gela i nemici fermandoli per un attimo",
+                    80,
+                    130,
+                ),
+                path("Lama glaciale", "Più danno e raggio d'azione", 65, 110),
+            ],
+            TowerKind::Storm => [
+                path("Catena", "Salti più numerosi tra i nemici", 95, 170),
+                path("Fulmine pesante", "Danno alto e stordimento", 100, 180),
+                path(
+                    "Sovraccarico",
+                    "Ricarica più rapida e ignora la corazza",
+                    90,
+                    160,
+                ),
+            ],
+            TowerKind::Arcane => [
+                path("Obelisco", "Danno singolo e gittata enormi", 110, 210),
+                path("Nova", "Esplosione arcana ad area", 120, 220),
+                path("Flusso arcano", "Ricarica molto più rapida", 105, 190),
+            ],
+            TowerKind::Dragon => [
+                path("Fiamma lunga", "Cono di fuoco più lungo e ampio", 100, 180),
+                path("Incendio", "Bruciatura più forte e lunga", 95, 170),
+                path("Fiamma azzurra", "Più danno per lingua di fuoco", 90, 160),
+            ],
+            TowerKind::Support => [
+                path("Baluardo", "Aura di danno più potente", 75, 130),
+                path("Celerità", "Aura che accelera la ricarica", 75, 130),
+                path(
+                    "Risonanza",
+                    "Aura più ampia e leggermente più forte",
+                    70,
+                    120,
+                ),
+            ],
+            TowerKind::Alchemist => [
+                path("Tossina", "Veleno concentrato su un bersaglio", 85, 150),
+                path("Nube", "Veleno ad area su più nemici", 85, 150),
+                path(
+                    "Acido",
+                    "Danno diretto maggiore e ignora la corazza",
+                    90,
+                    160,
+                ),
+            ],
+        }
+    }
+
+    pub fn base_stats(self) -> Stats {
+        let s = |damage,
+                 period,
+                 range,
+                 splash,
+                 pierce,
+                 burn,
+                 burn_time,
+                 poison,
+                 poison_time,
+                 jumps,
+                 stun,
+                 cone,
+                 slow,
+                 aura_damage,
+                 aura_rate,
+                 hits_air| Stats {
+            damage,
+            period,
+            range,
+            splash,
+            pierce,
+            burn,
+            burn_time,
+            poison,
+            poison_time,
+            jumps,
+            stun,
+            cone,
+            slow,
+            aura_damage,
+            aura_rate,
+            hits_air,
         };
-        if branch == 0 { first[i] } else { second[i] }
+        match self {
+            TowerKind::Ballista => s(
+                15.0, 0.55, 2.8, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0, 0.0, 0.0, 0.0, 0.0, 0.0, true,
+            ),
+            TowerKind::Cannon => s(
+                30.0, 1.50, 2.6, 0.95, 0.0, 0.0, 0.0, 0.0, 0.0, 0, 0.0, 0.0, 0.0, 0.0, 0.0, false,
+            ),
+            TowerKind::Frost => s(
+                6.0, 1.0, 1.9, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0, 0.0, 0.0, 0.35, 0.0, 0.0, true,
+            ),
+            TowerKind::Storm => s(
+                24.0, 1.10, 2.3, 0.0, 0.5, 0.0, 0.0, 0.0, 0.0, 4, 0.0, 0.0, 0.0, 0.0, 0.0, true,
+            ),
+            TowerKind::Arcane => s(
+                80.0, 2.20, 4.2, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0, 0.0, 0.0, 0.0, 0.0, 0.0, true,
+            ),
+            TowerKind::Dragon => s(
+                5.0, 0.125, 1.9, 0.0, 0.6, 8.0, 2.0, 0.0, 0.0, 0, 0.0, 0.5, 0.0, 0.0, 0.0, true,
+            ),
+            TowerKind::Support => s(
+                0.0, 1.0, 2.6, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0, 0.0, 0.0, 0.0, 0.15, 0.0, true,
+            ),
+            TowerKind::Alchemist => s(
+                8.0, 0.90, 3.0, 0.0, 1.0, 0.0, 0.0, 12.0, 4.0, 0, 0.0, 0.0, 0.0, 0.0, 0.0, true,
+            ),
+        }
     }
 
-    pub fn hits_air(self) -> bool {
-        self != TowerKind::Cannon
+    /// Statistiche combinate dei gradi acquistati nelle tre vie.
+    pub fn stats(self, paths: [u8; PATHS]) -> Stats {
+        let r = paths.map(|v| v.min(PATH_RANKS) as usize);
+        let mut s = self.base_stats();
+        match self {
+            TowerKind::Ballista => {
+                s.period *= [1.0, 0.65, 0.38][r[0]];
+                s.damage *= [1.0, 1.25, 1.55][r[1]];
+                s.pierce += [0.0, 0.5, 1.0][r[1]];
+                s.range += [0.0, 0.3, 0.6][r[1]];
+                s.damage *= [1.0, 1.20, 1.45][r[2]];
+                s.range += [0.0, 0.4, 0.8][r[2]];
+            }
+            TowerKind::Cannon => {
+                s.splash += [0.0, 0.30, 0.65][r[0]];
+                s.damage *= [1.0, 1.45, 2.05][r[0]];
+                s.burn = [0.0, 24.0, 42.0][r[1]];
+                s.burn_time = [0.0, 2.0, 2.8][r[1]];
+                s.hits_air |= r[2] >= 1;
+                s.damage *= [1.0, 1.25, 1.65][r[2]];
+                s.splash += [0.0, 0.0, 0.15][r[2]];
+            }
+            TowerKind::Frost => {
+                s.slow += [0.0, 0.10, 0.22][r[0]];
+                s.range += [0.0, 0.2, 0.5][r[0]];
+                s.damage *= [1.0, 1.20, 1.45][r[0]];
+                s.stun = [0.0, 0.45, 0.80][r[1]];
+                s.damage *= [1.0, 1.15, 1.35][r[1]];
+                s.damage *= [1.0, 1.80, 3.0][r[2]];
+                s.range += [0.0, 0.4, 0.8][r[2]];
+            }
+            TowerKind::Storm => {
+                s.jumps += [0, 2, 4][r[0]];
+                s.damage *= [1.0, 1.10, 1.20][r[0]];
+                s.damage *= [1.0, 1.50, 2.20][r[1]];
+                s.stun = [0.0, 0.40, 0.70][r[1]];
+                s.range += [0.0, 0.2, 0.4][r[1]];
+                s.period *= [1.0, 0.80, 0.62][r[2]];
+                s.pierce = [0.5, 0.75, 1.0][r[2]];
+                s.range += [0.0, 0.2, 0.4][r[2]];
+            }
+            TowerKind::Arcane => {
+                s.damage *= [1.0, 1.70, 2.60][r[0]];
+                s.range += [0.0, 0.5, 1.2][r[0]];
+                s.splash = [0.0, 1.25, 1.80][r[1]];
+                s.damage *= [1.0, 1.0, 1.05][r[1]];
+                s.period *= [1.0, 0.75, 0.55][r[2]];
+            }
+            TowerKind::Dragon => {
+                s.cone = [0.5, 0.75, 1.0][r[0]];
+                s.range += [0.0, 0.5, 1.0][r[0]];
+                s.damage *= [1.0, 1.05, 1.10][r[0]];
+                s.burn += [0.0, 10.0, 22.0][r[1]];
+                s.burn_time += [0.0, 1.0, 2.0][r[1]];
+                s.damage *= [1.0, 1.50, 2.20][r[2]];
+                s.period *= [1.0, 0.95, 0.90][r[2]];
+            }
+            TowerKind::Support => {
+                s.aura_damage += [0.0, 0.12, 0.28][r[0]];
+                s.aura_rate = [0.0, 0.18, 0.35][r[1]];
+                s.range += [0.0, 0.5, 1.1][r[2]];
+                s.aura_damage += [0.0, 0.04, 0.08][r[2]];
+            }
+            TowerKind::Alchemist => {
+                s.poison += [0.0, 12.0, 26.0][r[0]];
+                s.poison_time += [0.0, 0.5, 1.0][r[0]];
+                s.splash = [0.0, 1.0, 1.45][r[1]];
+                s.poison += [0.0, 4.0, 8.0][r[1]];
+                s.damage *= [1.0, 1.50, 2.30][r[2]];
+                s.period *= [1.0, 0.90, 0.78][r[2]];
+                s.range += [0.0, 0.2, 0.4][r[2]];
+            }
+        }
+        s
     }
 }
 
@@ -272,9 +363,8 @@ impl Aim {
 pub struct Tower {
     pub kind: TowerKind,
     pub cell: Cell,
-    pub level: u8,
-    /// Ramo di specializzazione scelto al livello 2 (0 o 1).
-    pub branch: u8,
+    /// Gradi acquistati nelle tre vie, ciascuno da 0 a 2.
+    pub paths: [u8; PATHS],
     pub aim: Aim,
     /// Direzione della testa, in radianti sul piano.
     pub angle: f32,
@@ -291,28 +381,39 @@ impl Tower {
         (self.cell.0 as f32 + 0.5, self.cell.1 as f32 + 0.5)
     }
     pub fn stats(&self) -> Stats {
-        self.kind.stats_branch(self.level, self.branch)
+        self.kind.stats(self.paths)
     }
-    pub fn branch_name(&self) -> &'static str {
-        self.kind.branches()[self.branch.min(1) as usize].0
+    pub fn total_ranks(&self) -> u8 {
+        self.paths.iter().sum()
     }
-    pub fn branch_about(&self) -> &'static str {
-        self.kind.branches()[self.branch.min(1) as usize].1
+    /// Livello visivo (sprite): 1, 2 o 3 in base ai potenziamenti.
+    pub fn display_level(&self) -> u8 {
+        (1 + self.total_ranks().div_ceil(2)).min(3)
     }
     pub fn sell_value(&self) -> u32 {
         self.spent * 7 / 10
     }
-    pub fn upgrade_cost(&self) -> Option<u32> {
-        self.upgrade_cost_for(self.branch)
+    /// Costo del prossimo grado di `path`, o `None` se bloccato/massimo.
+    /// Come in Bloons TD 6, una sola via può superare il grado 1.
+    pub fn upgrade_cost_for(&self, path: usize) -> Option<u32> {
+        let path = path.min(PATHS - 1);
+        let rank = self.paths[path];
+        if rank >= PATH_RANKS {
+            return None;
+        }
+        if rank == 1 && (0..PATHS).any(|other| other != path && self.paths[other] >= PATH_RANKS) {
+            return None;
+        }
+        Some(self.kind.paths()[path].costs[rank as usize])
     }
-    pub fn upgrade_cost_for(&self, branch: u8) -> Option<u32> {
-        (self.level < 3).then(|| {
-            let branch = if self.level == 1 { branch } else { self.branch };
-            self.kind.stats_branch(self.level + 1, branch).cost
-        })
+    /// Costo del potenziamento più economico, per l'autoplay dei test.
+    #[cfg(test)]
+    pub fn upgrade_cost(&self) -> Option<u32> {
+        (0..PATHS)
+            .filter_map(|path| self.upgrade_cost_for(path))
+            .min()
     }
 }
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum EnemyKind {
     Skeleton,
@@ -415,7 +516,10 @@ pub struct Shot {
     /// Quota di corazza ignorata e effetti applicati al colpo.
     pub pierce: f32,
     pub burn: f32,
+    pub burn_time: f32,
     pub poison: f32,
+    pub poison_time: f32,
+    pub hits_air: bool,
     /// Frazione di volo compiuta, per la parabola dei cannoni.
     pub t: f32,
     pub speed: f32,
@@ -650,7 +754,7 @@ impl Sim {
     }
 
     pub fn build(&mut self, kind: TowerKind, cell: Cell) -> bool {
-        let cost = kind.stats(1).cost;
+        let cost = kind.base_cost();
         if self.outcome != Outcome::Playing || !self.can_build(cell) || self.gold < cost {
             return false;
         }
@@ -658,8 +762,7 @@ impl Sim {
         let tower = Tower {
             kind,
             cell,
-            level: 1,
-            branch: 0,
+            paths: [0; PATHS],
             aim: Aim::First,
             angle: std::f32::consts::FRAC_PI_2,
             cooldown: 0.25,
@@ -673,34 +776,38 @@ impl Sim {
         true
     }
 
-    /// Potenzia scegliendo il primo ramo (comodità per i test).
+    /// Potenzia la via più economica, comodità per l'autoplay dei test.
     #[cfg(test)]
     pub fn upgrade(&mut self, index: usize) -> bool {
-        self.upgrade_branch(index, None)
-    }
-
-    /// Potenzia una torre; al primo passaggio (livello 1) sceglie il ramo.
-    pub fn upgrade_branch(&mut self, index: usize, branch: Option<u8>) -> bool {
         let Some(tower) = self.towers.get(index) else {
             return false;
         };
-        if tower.level >= 3 {
+        let Some(path) = (0..PATHS)
+            .filter_map(|path| tower.upgrade_cost_for(path).map(|cost| (cost, path)))
+            .min_by_key(|(cost, path)| (*cost, *path))
+            .map(|(_, path)| path)
+        else {
             return false;
-        }
-        let (kind, level, current) = (tower.kind, tower.level, tower.branch);
-        let branch = if level == 1 {
-            branch.map_or(0, |b| b.min(1))
-        } else {
-            current
         };
-        let cost = kind.stats_branch(level + 1, branch).cost;
+        self.upgrade_path(index, path)
+    }
+
+    /// Acquista il prossimo grado di `path` (0..3). Le vie sono combinabili,
+    /// ma una sola può arrivare al grado 2.
+    pub fn upgrade_path(&mut self, index: usize, path: usize) -> bool {
+        let Some(tower) = self.towers.get(index) else {
+            return false;
+        };
+        let path = path.min(PATHS - 1);
+        let Some(cost) = tower.upgrade_cost_for(path) else {
+            return false;
+        };
         if self.gold < cost {
             return false;
         }
         self.gold -= cost;
         let tower = &mut self.towers[index];
-        tower.level += 1;
-        tower.branch = branch;
+        tower.paths[path] += 1;
         tower.spent += cost;
         tower.age = 0.0;
         self.fx.push(Fx::Built(tower.pos()));
@@ -960,10 +1067,11 @@ impl Sim {
             if dist(pos, support.pos()) > stats.range {
                 continue;
             }
-            if support.level >= 2 && support.branch == 1 {
-                rate *= (1.0 - stats.extra).max(0.5);
-            } else {
-                damage *= 1.0 + stats.extra;
+            if stats.aura_damage > 0.0 {
+                damage *= 1.0 + stats.aura_damage;
+            }
+            if stats.aura_rate > 0.0 {
+                rate *= (1.0 - stats.aura_rate).max(0.5);
             }
         }
         (damage.min(3.0), rate.max(0.35))
@@ -986,10 +1094,9 @@ impl Sim {
             let mut stats = tower.stats();
             stats.damage *= damage_mult;
             stats.period = (stats.period * rate_mult).max(0.04);
-            let (kind, level, branch, pos, aim, cell) = (
+            let (kind, level, pos, aim, cell) = (
                 tower.kind,
-                tower.level,
-                tower.branch,
+                tower.display_level(),
                 tower.pos(),
                 tower.aim,
                 tower.cell,
@@ -997,7 +1104,7 @@ impl Sim {
             let in_range = |e: &Enemy| {
                 e.hp > 0.0
                     && dist(e.pos, pos) <= stats.range + e.kind.stats().size * 0.5
-                    && (kind.hits_air() || !e.kind.stats().flies)
+                    && (stats.hits_air || !e.kind.stats().flies)
             };
             let rank = |e: &Enemy| match aim {
                 Aim::First => e.s,
@@ -1033,36 +1140,10 @@ impl Sim {
             let angle = tower.angle;
             match kind {
                 TowerKind::Ballista | TowerKind::Cannon | TowerKind::Alchemist => {
-                    let (splash, burn, poison, pierce, speed) = match kind {
-                        TowerKind::Ballista => (
-                            0.0,
-                            0.0,
-                            0.0,
-                            if branch == 1 { stats.extra } else { 0.0 },
-                            13.0,
-                        ),
-                        TowerKind::Cannon => (
-                            stats.extra,
-                            if branch == 1 {
-                                12.0 + 6.0 * f32::from(level)
-                            } else {
-                                0.0
-                            },
-                            0.0,
-                            0.0,
-                            6.5,
-                        ),
-                        _ => (
-                            if branch == 1 {
-                                if level >= 3 { 1.4 } else { 1.0 }
-                            } else {
-                                0.0
-                            },
-                            0.0,
-                            stats.extra,
-                            1.0,
-                            9.0,
-                        ),
+                    let speed = match kind {
+                        TowerKind::Ballista => 13.0,
+                        TowerKind::Cannon => 6.5,
+                        _ => 9.0,
                     };
                     self.shots.push(Shot {
                         kind,
@@ -1072,10 +1153,13 @@ impl Sim {
                         target: id,
                         aim_at: at,
                         damage: stats.damage,
-                        splash,
-                        pierce,
-                        burn,
-                        poison,
+                        splash: stats.splash,
+                        pierce: stats.pierce,
+                        burn: stats.burn,
+                        burn_time: stats.burn_time,
+                        poison: stats.poison,
+                        poison_time: stats.poison_time,
+                        hits_air: stats.hits_air,
                         t: 0.0,
                         speed,
                         tower: cell,
@@ -1083,20 +1167,15 @@ impl Sim {
                     self.fx.push(Fx::Fired(kind, pos, angle));
                 }
                 TowerKind::Frost => {
-                    let stun = if branch == 1 && level >= 2 {
-                        if level >= 3 { 0.75 } else { 0.45 }
-                    } else {
-                        0.0
-                    };
                     for e in self.enemies.iter_mut().filter(|e| in_range(e)) {
                         hurt(e, stats.damage, 0.0);
-                        e.slow = e.slow.max(stats.extra);
+                        e.slow = e.slow.max(stats.slow);
                         if e.slow_time <= 0.0 {
-                            e.slow = stats.extra;
+                            e.slow = stats.slow;
                         }
                         e.slow_time = 1.7;
-                        if stun > 0.0 {
-                            e.stun = e.stun.max(stun);
+                        if stats.stun > 0.0 {
+                            e.stun = e.stun.max(stats.stun);
                         }
                     }
                     self.fx.push(Fx::Pulse(pos, stats.range));
@@ -1106,21 +1185,15 @@ impl Sim {
                     let mut struck = Vec::new();
                     let mut at_index = Some(target);
                     let mut damage = stats.damage;
-                    let pierce = if branch == 1 { 0.75 } else { 0.5 };
-                    let stun = if branch == 1 && level >= 2 {
-                        if level >= 3 { 0.6 } else { 0.4 }
-                    } else {
-                        0.0
-                    };
                     while let Some(index) = at_index {
                         struck.push(index);
                         points.push(self.enemies[index].pos);
-                        hurt(&mut self.enemies[index], damage, pierce);
-                        if stun > 0.0 {
-                            self.enemies[index].stun = self.enemies[index].stun.max(stun);
+                        hurt(&mut self.enemies[index], damage, stats.pierce);
+                        if stats.stun > 0.0 {
+                            self.enemies[index].stun = self.enemies[index].stun.max(stats.stun);
                         }
                         damage *= 0.82;
-                        if struck.len() > stats.extra as usize {
+                        if struck.len() >= usize::from(stats.jumps) {
                             break;
                         }
                         let here = self.enemies[index].pos;
@@ -1134,8 +1207,8 @@ impl Sim {
                     self.fx.push(Fx::Bolt(points));
                 }
                 TowerKind::Arcane => {
-                    if branch == 1 && level >= 2 {
-                        let radius = stats.extra;
+                    if stats.splash > 0.0 {
+                        let radius = stats.splash;
                         let target_id = self.enemies[target].id;
                         for e in &mut self.enemies {
                             if e.hp > 0.0 && dist(e.pos, at) <= radius {
@@ -1144,25 +1217,23 @@ impl Sim {
                                 } else {
                                     stats.damage * 0.6
                                 };
-                                hurt(e, damage, 1.0);
+                                hurt(e, damage, stats.pierce);
                             }
                         }
                         self.fx.push(Fx::Beam(pos, at));
                         self.fx.push(Fx::Nova(at, radius));
                     } else {
-                        hurt(&mut self.enemies[target], stats.damage, 1.0);
+                        hurt(&mut self.enemies[target], stats.damage, stats.pierce);
                         self.fx.push(Fx::Beam(pos, at));
                     }
                 }
                 TowerKind::Dragon => {
-                    let half = if branch == 0 && level >= 2 { 0.8 } else { 0.5 };
-                    let burn_time = if branch == 1 && level >= 2 { 3.5 } else { 2.0 };
                     for e in self.enemies.iter_mut().filter(|e| in_range(e)) {
                         let to = (e.pos.1 - pos.1).atan2(e.pos.0 - pos.0);
-                        if wrap(to - angle).abs() < half {
-                            hurt(e, stats.damage, 0.6);
-                            e.burn = stats.extra;
-                            e.burn_time = burn_time;
+                        if wrap(to - angle).abs() < stats.cone {
+                            hurt(e, stats.damage, stats.pierce);
+                            e.burn = stats.burn;
+                            e.burn_time = stats.burn_time;
                         }
                     }
                     self.fx.push(Fx::Flame(pos, angle, stats.range));
@@ -1209,7 +1280,8 @@ impl Sim {
                 let splash = shot.splash > 0.0
                     && match kind {
                         TowerKind::Cannon => {
-                            !e.kind.stats().flies && dist(e.pos, aim_at) <= shot.splash
+                            (shot.hits_air || !e.kind.stats().flies)
+                                && dist(e.pos, aim_at) <= shot.splash
                         }
                         TowerKind::Alchemist => dist(e.pos, aim_at) <= shot.splash,
                         _ => false,
@@ -1225,11 +1297,11 @@ impl Sim {
                 hurt(e, damage, shot.pierce);
                 if shot.burn > 0.0 && kind == TowerKind::Cannon {
                     e.burn = e.burn.max(shot.burn);
-                    e.burn_time = e.burn_time.max(2.0);
+                    e.burn_time = e.burn_time.max(shot.burn_time);
                 }
                 if shot.poison > 0.0 && kind == TowerKind::Alchemist {
                     e.poison = e.poison.max(shot.poison);
-                    e.poison_time = e.poison_time.max(4.0);
+                    e.poison_time = e.poison_time.max(shot.poison_time);
                 }
                 kills += u32::from(e.hp <= 0.0);
             }
@@ -1471,17 +1543,26 @@ mod tests {
     }
 
     #[test]
-    fn branches_choose_specializations_and_support_auras_work() {
+    fn three_paths_combine_and_only_one_can_master() {
         let mut sim = Sim::new(3, Theme::Meadow, Difficulty::Normal);
         sim.gold = 10_000;
         let spots = free_spots(&sim);
         assert!(sim.build(TowerKind::Ballista, spots[0]));
-        assert!(sim.upgrade_branch(0, Some(1)));
-        assert_eq!((sim.towers[0].level, sim.towers[0].branch), (2, 1));
-        assert!(sim.towers[0].stats().extra > 0.4, "perforazione");
-        assert!(sim.upgrade(0), "il secondo potenziamento tiene il ramo");
-        assert_eq!((sim.towers[0].level, sim.towers[0].branch), (3, 1));
-        assert!(!sim.upgrade(0), "oltre il livello 3 non si sale");
+        assert!(sim.upgrade_path(0, 1));
+        assert_eq!(sim.towers[0].paths, [0, 1, 0]);
+        assert!(sim.towers[0].stats().pierce >= 0.4, "perforazione");
+        assert!(sim.upgrade_path(0, 1), "la via scelta può arrivare a 2/2");
+        assert_eq!(sim.towers[0].paths, [0, 2, 0]);
+        assert!(!sim.upgrade_path(0, 1), "oltre 2/2 non si sale");
+        assert!(sim.upgrade_path(0, 0), "le altre vie si combinano a 1/2");
+        assert!(sim.upgrade_path(0, 2));
+        assert_eq!(sim.towers[0].paths, [1, 2, 1]);
+        assert_eq!(sim.towers[0].total_ranks(), 4);
+        assert_eq!(sim.towers[0].display_level(), 3);
+        assert!(!sim.upgrade_path(0, 0), "una sola via può arrivare a 2/2");
+        assert!(!sim.upgrade_path(0, 2));
+        let stats = sim.towers[0].stats();
+        assert!(stats.period < 0.55 && stats.pierce >= 0.4 && stats.range > 3.0);
 
         let mut sim = Sim::new(3, Theme::Meadow, Difficulty::Normal);
         sim.gold = 10_000;
@@ -1500,13 +1581,16 @@ mod tests {
         assert!(sim.build(TowerKind::Ballista, tower));
         assert!(sim.build(TowerKind::Support, support));
         assert!(sim.support_bonus(0).0 > 1.05, "aura di danno");
-        assert!(sim.upgrade_branch(1, Some(1)));
+        assert!(sim.upgrade_path(1, 0), "Baluardo");
+        assert!(sim.support_bonus(0).0 > 1.20, "aura di danno potenziata");
+        assert!(sim.upgrade_path(1, 1), "Celerità combinata con Baluardo");
         assert!(sim.support_bonus(0).1 < 0.95, "aura di ricarica");
-        assert_eq!(sim.towers[1].branch_name(), "Celerità");
+        assert!(sim.support_bonus(0).0 > 1.20, "le due aure si sommano");
+        assert_eq!(sim.towers[1].paths, [1, 1, 0]);
     }
 
     #[test]
-    fn alchemist_poisons_and_branches_differ() {
+    fn alchemist_poisons_and_path_stats_differ() {
         let mut sim = Sim::new(1, Theme::Meadow, Difficulty::Normal);
         sim.gold = 10_000;
         sim.wave = 1;
@@ -1534,14 +1618,22 @@ mod tests {
             .iter()
             .any(|e| e.poison_time > 0.0 && e.poison > 0.0);
         assert!(poisoned, "nessun nemico avvelenato");
-        assert!(
-            TowerKind::Alchemist.stats_branch(3, 0).extra
-                > TowerKind::Alchemist.stats_branch(3, 1).extra
-        );
-        assert!(
-            TowerKind::Support.stats_branch(3, 0).extra
-                > TowerKind::Support.stats_branch(3, 1).extra
-        );
+
+        let base = TowerKind::Alchemist.stats([0; 3]);
+        let toxin = TowerKind::Alchemist.stats([2, 0, 0]);
+        let cloud = TowerKind::Alchemist.stats([0, 2, 0]);
+        assert!(toxin.poison > cloud.poison);
+        assert!(cloud.splash > 0.0);
+        assert_eq!(base.poison, 12.0);
+        let acid = TowerKind::Alchemist.stats([0, 0, 2]);
+        assert!(acid.damage > base.damage);
+        let support = TowerKind::Support.stats([0; 3]);
+        let bulwark = TowerKind::Support.stats([1, 0, 0]);
+        let haste = TowerKind::Support.stats([0, 1, 0]);
+        assert!(bulwark.aura_damage > support.aura_damage);
+        assert!(haste.aura_rate > 0.0);
+        assert!(!TowerKind::Cannon.base_stats().hits_air);
+        assert!(TowerKind::Cannon.stats([0, 0, 1]).hits_air);
     }
 
     #[test]
