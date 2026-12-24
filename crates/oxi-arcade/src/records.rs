@@ -17,6 +17,9 @@ pub struct Records {
     pub snake_best: u32,
     pub blocks_best: u32,
     pub blocks_lines: u32,
+    /// Ultimo livello iniziale scelto e livello del primato corrente.
+    pub blocks_start_level: u32,
+    pub blocks_best_level: u32,
     pub g2048_best: u32,
     pub g2048_tile: u32,
 }
@@ -29,6 +32,21 @@ impl Records {
             .unwrap_or_default();
         records.path = Some(path);
         records
+    }
+
+    /// Ricorda il livello iniziale scelto per i blocchi.
+    pub fn set_blocks_level(&mut self, level: u32) {
+        if self.blocks_start_level != level {
+            self.blocks_start_level = level;
+            self.changed = true;
+        }
+    }
+
+    pub fn note_blocks_record_level(&mut self, level: u32) {
+        if self.blocks_best_level != level {
+            self.blocks_best_level = level;
+            self.changed = true;
+        }
     }
 
     /// Alza un primato; vero se è nuovo.

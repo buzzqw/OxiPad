@@ -7,7 +7,8 @@ use crate::game::{
     Ctx, Game, Input, Key, Next, Stop, best_line, draw_stop, grouped, stat, stop_buttons, trf,
 };
 use crate::paint::{
-    Align, DIM, Floaters, GOLD, H, INK, LEAF, Layer, Painter, RED, Sparks, W, hex, hexa, rect,
+    Align, Button, DIM, Floaters, GOLD, H, INK, LEAF, Layer, Painter, RED, Rect, Sparks, W, hex,
+    hexa, rect,
 };
 use crate::records::Records;
 use crate::rng::Rng;
@@ -20,6 +21,8 @@ const HIDDEN: usize = 3;
 const ALL: usize = ROWS + HIDDEN;
 const CELL: f32 = 34.0;
 const BOARD: (f32, f32) = (470.0, 64.0);
+/// Livello massimo selezionabile prima di iniziare.
+const MAX_START_LEVEL: u32 = 10;
 
 /// Celle di ogni pezzo nelle quattro rotazioni, da una maschera 4×4.
 /// Ordine: I O T S Z J L.
@@ -102,6 +105,7 @@ enum Event {
 
 struct Rules {
     grid: Grid,
+    start_level: u32,
     piece: Piece,
     bag: Vec<usize>,
     next: VecDeque<usize>,
@@ -121,9 +125,15 @@ struct Rules {
 }
 
 impl Rules {
+    #[cfg(test)]
     fn new(seed: u64) -> Self {
+        Self::with_level(seed, 1)
+    }
+
+    fn with_level(seed: u64, start_level: u32) -> Self {
         let mut rules = Self {
             grid: [[None; COLS]; ALL],
+            start_level: start_level.clamp(1, MAX_START_LEVEL),
             piece: Piece::new(0),
             bag: Vec::new(),
             next: VecDeque::new(),
@@ -158,13 +168,13 @@ impl Rules {
     }
 
     fn level(&self) -> u32 {
-        self.lines / 10 + 1
+        self.start_level + self.lines / 10
     }
 
     /// Secondi per riga.
     fn pace(&self) -> f32 {
         let n = (self.level().min(20) - 1) as f32;
-        (0.8 - n * 0.007).powf(n)
+        (0.8 - n * 0.007).powf(n).max(0.02)
     }
 
     fn fits(&self, piece: Piece) -> bool {
@@ -369,6 +379,8 @@ const REPEAT: f32 = 0.035;
 
 pub struct Blocks {
     rules: Rules,
+    setup: bool,
+    start_level: u32,
     paused: bool,
     clock: f32,
     shake: f32,
@@ -397,10 +409,28 @@ const COLORS: [Glow; 7] = [
     Glow::Fire,
 ];
 
+fn level_rect(level: u32) -> Rect {
+    let i = level.saturating_sub(1);
+    let (col, row) = ((i % 5) as f32, (i / 5) as f32);
+    rect(392.0 + col * 102.0, 258.0 + row * 68.0, 88.0, 54.0)
+}
+
+fn start_rect() -> Rect {
+    rect(520.0, 432.0, 240.0, 52.0)
+}
+
 impl Blocks {
-    pub fn new() -> Self {
+    pub fn new(records: &Records) -> Self {
+        let level = records.blocks_start_level.clamp(1, MAX_START_LEVEL);
+        Self::new_state(level, true)
+    }
+
+    fn new_state(start_level: u32, setup: bool) -> Self {
+        let seed = Rng::seed_now();
         Self {
-            rules: Rules::new(Rng::seed_now()),
+            rules: Rules::with_level(seed, start_level),
+            setup,
+            start_level,
             paused: false,
             clock: 0.0,
             shake: 0.0,
@@ -412,7 +442,64 @@ impl Blocks {
             sparks: Sparks::default(),
             floaters: Floaters::default(),
             new_record: false,
-            rng: Rng::new(Rng::seed_now() ^ 3),
+            rng: Rng::new(seed ^ 3),
+        }
+    }
+
+    fn begin(&mut self, records: &mut Records) {
+        records.set_blocks_level(self.start_level);
+        *self = Self::new_state(self.start_level, false);
+    }
+
+    fn draw_setup(&self, p: &mut Painter, tr: Translate, mouse: (f32, f32), records: &Records) {
+        p.flood_gradient(hex(0x14_12_30), hex(0x3A_1E_48));
+        for i in 0..9 {
+            let f = i as f32;
+            let x = W * (0.5 + 0.62 * (f * 1.9 + self.clock * 0.05).sin());
+            let y = H * (0.5 + 0.5 * (f * 2.7 + self.clock * 0.04).cos());
+            let glow = [Glow::Violet, Glow::Azure][i % 2];
+            p.glow(glow, (x, y), 340.0, 290.0, 0.30);
+        }
+        p.panel(rect(320.0, 130.0, 640.0, 500.0), 20.0);
+        p.text(
+            (640.0, 180.0),
+            36.0,
+            hex(GOLD),
+            Align::Center,
+            true,
+            tr("Il pozzo di gemme"),
+        );
+        p.text(
+            (640.0, 224.0),
+            16.0,
+            hex(DIM),
+            Align::Center,
+            false,
+            tr("Scegli il livello di partenza"),
+        );
+        for level in 1..=MAX_START_LEVEL {
+            let b = Button::new((), level_rect(level), level.to_string());
+            let b = if level == self.start_level {
+                b.primary()
+            } else {
+                b
+            };
+            b.draw(p, mouse);
+        }
+        p.text(
+            (640.0, 408.0),
+            13.0,
+            hex(DIM),
+            Align::Center,
+            false,
+            tr("← → scegli · Invio inizia"),
+        );
+        Button::new((), start_rect(), tr("Inizia"))
+            .primary()
+            .draw(p, mouse);
+        if records.blocks_best > 0 {
+            let line = trf(tr, "Primato: {}", &[&grouped(records.blocks_best)]);
+            p.text((640.0, 516.0), 14.0, hex(GOLD), Align::Center, true, line);
         }
     }
 
@@ -482,6 +569,9 @@ impl Blocks {
                 Event::Over => {
                     let (score, lines) = (self.rules.score, self.rules.lines);
                     self.new_record = ctx.records.raise(|r| &mut r.blocks_best, score);
+                    if self.new_record {
+                        ctx.records.note_blocks_record_level(self.start_level);
+                    }
                     ctx.records.raise(|r| &mut r.blocks_lines, lines);
                     ctx.records.save();
                     self.shake = 1.0;
@@ -493,7 +583,7 @@ impl Blocks {
     fn stop(&mut self, act: Stop, ctx: &mut Ctx) {
         match act {
             Stop::Resume => self.paused = false,
-            Stop::Again => *self = Self::new(),
+            Stop::Again => *self = Self::new_state(self.start_level, false),
             Stop::Menu => ctx.next = Next::Menu,
             Stop::Close => ctx.next = Next::Close,
         }
@@ -509,7 +599,7 @@ impl Blocks {
 impl Game for Blocks {
     fn tick(&mut self, dt: f32, ctx: &mut Ctx) {
         self.clock += dt;
-        if self.paused {
+        if self.setup || self.paused {
             return;
         }
         self.sparks.tick(dt);
@@ -538,6 +628,30 @@ impl Game for Blocks {
     }
 
     fn input(&mut self, input: &Input, ctx: &mut Ctx) {
+        if self.setup {
+            match input {
+                Input::Click => {
+                    let mouse = ctx.mouse;
+                    if let Some(level) = (1..=MAX_START_LEVEL).find(|l| level_rect(*l).has(mouse)) {
+                        self.start_level = level;
+                    } else if start_rect().has(mouse) {
+                        self.begin(ctx.records);
+                    }
+                }
+                Input::Key(Key::Left | Key::A) => {
+                    self.start_level = self.start_level.saturating_sub(1).max(1);
+                }
+                Input::Key(Key::Right | Key::D) => {
+                    self.start_level = (self.start_level + 1).min(MAX_START_LEVEL);
+                }
+                Input::Key(Key::Enter | Key::Space) => self.begin(ctx.records),
+                Input::Key(Key::Char(c @ '1'..='9')) => {
+                    self.start_level = (*c as u32 - '0' as u32).clamp(1, MAX_START_LEVEL);
+                }
+                _ => {}
+            }
+            return;
+        }
         let live = !self.paused && !self.rules.over;
         match input {
             Input::Blur if live => self.pause(),
@@ -599,6 +713,9 @@ impl Game for Blocks {
     }
 
     fn escape(&mut self) -> bool {
+        if self.setup {
+            return false;
+        }
         let live = !self.paused && !self.rules.over;
         if live {
             self.pause();
@@ -607,10 +724,17 @@ impl Game for Blocks {
     }
 
     fn moving(&self) -> bool {
+        if self.setup {
+            return false;
+        }
         !self.paused && (!self.rules.over || !self.sparks.is_empty() || self.shake > 0.0)
     }
 
     fn pointing(&self, mouse: (f32, f32), tr: Translate) -> bool {
+        if self.setup {
+            return (1..=MAX_START_LEVEL).any(|l| level_rect(l).has(mouse))
+                || start_rect().has(mouse);
+        }
         (self.paused || self.rules.over)
             && stop_buttons(tr, self.paused).iter().any(|b| b.r.has(mouse))
     }
@@ -627,6 +751,12 @@ impl Game for Blocks {
         mouse: (f32, f32),
         records: &Records,
     ) {
+        if self.setup {
+            if layer == Layer::Panels {
+                self.draw_setup(p, tr, mouse, records);
+            }
+            return;
+        }
         let rules = &self.rules;
         let well = rect(BOARD.0, BOARD.1, COLS as f32 * CELL, ROWS as f32 * CELL);
         match layer {
@@ -898,5 +1028,20 @@ mod tests {
         rules.slam();
         rules.swap();
         assert_eq!(rules.piece.kind, first);
+    }
+
+    #[test]
+    fn starting_level_applies_to_level_score_and_pace() {
+        let one = Rules::with_level(1, 1);
+        let five = Rules::with_level(1, 5);
+        assert_eq!((one.level(), five.level()), (1, 5));
+        assert!(
+            five.pace() < one.pace(),
+            "il livello 5 deve cadere più in fretta"
+        );
+        let mut rules = Rules::with_level(2, 5);
+        rules.lines = 10;
+        assert_eq!(rules.level(), 6);
+        assert!(Rules::with_level(2, 99).level() <= MAX_START_LEVEL);
     }
 }

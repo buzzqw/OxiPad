@@ -94,7 +94,7 @@ pub fn start(id: Id, records: &Records) -> Box<dyn Game> {
     match id {
         Id::Tower => Box::new(crate::td::view::Tower::new()),
         Id::Snake => Box::new(crate::snake::Snake::new()),
-        Id::Blocks => Box::new(crate::blocks::Blocks::new()),
+        Id::Blocks => Box::new(crate::blocks::Blocks::new(records)),
         Id::G2048 => Box::new(crate::g2048::G2048::new(records.g2048_best)),
     }
 }

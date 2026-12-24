@@ -38,7 +38,9 @@ impl Ground {
 }
 
 pub fn battle_key(map: &Map) -> u64 {
-    map.seed.wrapping_mul(8).wrapping_add(2 + map.theme as u64)
+    map.seed
+        .wrapping_mul(32)
+        .wrapping_add(2 + map.theme as u64 * 4 + map.length as u64)
 }
 
 struct Look {

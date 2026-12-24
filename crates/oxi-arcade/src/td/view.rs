@@ -1,6 +1,6 @@
 //! Scena e comandi del Tower Defense.
 
-use super::map::{COLS, Cell, Map, ROWS, Theme, Tile};
+use super::map::{COLS, Cell, Map, PathLength, ROWS, Theme, Tile};
 use super::sim::{
     Difficulty, Enemy, EnemyKind, FREEZE_COOLDOWN, Fx, METEOR_COOLDOWN, METEOR_RADIUS, Outcome,
     STEP, Sim, TowerKind, WAVES, wave_enemies,
@@ -31,6 +31,7 @@ fn sheet_of(kind: TowerKind, level: u8) -> &'static str {
         TowerKind::Storm => ["storm1", "storm2", "storm3"],
         TowerKind::Arcane => ["arcane1", "arcane2", "arcane3"],
         TowerKind::Dragon => ["dragon1", "dragon2", "dragon3"],
+        TowerKind::Support | TowerKind::Alchemist => ["", "", ""],
     };
     names[level.clamp(1, 3) as usize - 1]
 }
@@ -51,6 +52,8 @@ fn muzzle(kind: TowerKind, level: u8) -> f32 {
         TowerKind::Storm => 1.25,
         TowerKind::Arcane => 1.1,
         TowerKind::Dragon => 0.98,
+        TowerKind::Support => 1.0,
+        TowerKind::Alchemist => 0.9,
     };
     base + 0.12 * f32::from(level)
 }
@@ -90,6 +93,7 @@ const FLIGHT: f32 = 0.75;
 enum Act {
     PickMap(usize),
     PickLevel(usize),
+    PickLength(PathLength),
     NewMaps,
     Start,
     Kind(TowerKind),
@@ -102,7 +106,7 @@ enum Act {
     Again,
     Menu,
     Close,
-    Upgrade,
+    Upgrade(u8),
     Sell,
     Aim,
     Endless,
@@ -127,6 +131,7 @@ pub struct Tower {
     choices: Vec<Map>,
     pick: usize,
     difficulty: Difficulty,
+    length: PathLength,
     sim: Option<Sim>,
     speed: u32,
     paused: bool,
@@ -149,12 +154,12 @@ pub struct Tower {
     rng: Rng,
 }
 
-fn new_choices(rng: &mut Rng) -> Vec<Map> {
+fn new_choices(rng: &mut Rng, length: PathLength) -> Vec<Map> {
     let mut themes = Theme::ALL;
     rng.shuffle(&mut themes);
     themes[..3]
         .iter()
-        .map(|theme| Map::generate(rng.next(), *theme))
+        .map(|theme| Map::generate_with(rng.next(), *theme, length))
         .collect()
 }
 
@@ -187,12 +192,14 @@ fn plant(map: &Map) -> Vec<(f32, f32, usize, f32)> {
 impl Tower {
     pub fn new() -> Self {
         let mut rng = Rng::new(Rng::seed_now());
-        let choices = new_choices(&mut rng);
+        let length = PathLength::Medium;
+        let choices = new_choices(&mut rng, length);
         let woods = plant(&choices[0]);
         Self {
             choices,
             pick: 0,
             difficulty: Difficulty::Normal,
+            length,
             sim: None,
             speed: 1,
             paused: false,
@@ -278,7 +285,7 @@ impl Tower {
             ORIGIN.1 + cell.1 as f32 * CELL * SQUASH,
         );
         let left = if x > 860.0 { x - 300.0 } else { x + 50.0 };
-        Some(rect(left, (y - 80.0).clamp(70.0, 480.0), 250.0, 196.0))
+        Some(rect(left, (y - 80.0).clamp(70.0, 430.0), 250.0, 240.0))
     }
 
     fn buttons(&self, tr: Translate) -> Vec<Button<Act>> {
@@ -287,8 +294,13 @@ impl Tower {
             for i in 0..3 {
                 out.push(Button::new(Act::PickMap(i), card(i), ""));
             }
+            for (i, l) in PathLength::ALL.iter().enumerate() {
+                let r = rect(385.0 + 175.0 * i as f32, 484.0, 160.0, 38.0);
+                let b = Button::new(Act::PickLength(*l), r, tr(l.name()));
+                out.push(if *l == self.length { b.primary() } else { b });
+            }
             for (i, d) in Difficulty::ALL.iter().enumerate() {
-                let r = rect(385.0 + 175.0 * i as f32, 558.0, 160.0, 44.0);
+                let r = rect(385.0 + 175.0 * i as f32, 548.0, 160.0, 40.0);
                 let b = Button::new(Act::PickLevel(i), r, tr(d.name()));
                 out.push(if *d == self.difficulty {
                     b.primary()
@@ -298,18 +310,18 @@ impl Tower {
             }
             out.push(Button::new(
                 Act::Menu,
-                rect(255.0, 650.0, 200.0, 54.0),
+                rect(255.0, 642.0, 200.0, 50.0),
                 tr("Altri giochi"),
             ));
             out.push(Button::new(
                 Act::NewMaps,
-                rect(480.0, 650.0, 220.0, 54.0),
+                rect(480.0, 642.0, 220.0, 50.0),
                 tr("Nuove mappe"),
             ));
             out.push(
                 Button::new(
                     Act::Start,
-                    rect(725.0, 650.0, 300.0, 54.0),
+                    rect(725.0, 642.0, 300.0, 50.0),
                     tr("Alla battaglia!"),
                 )
                 .primary(),
@@ -325,6 +337,11 @@ impl Tower {
                 );
                 out.push(Button::new(Act::Again, stacked(1.0), tr("Nuova partita")));
                 out.push(Button::new(Act::Menu, stacked(2.0), tr("Altri giochi")));
+                out.push(Button::new(
+                    Act::Close,
+                    stacked(3.0),
+                    tr("Torna all'editor"),
+                ));
                 return out;
             }
             Outcome::Lost => {
@@ -358,29 +375,61 @@ impl Tower {
         let mut out = Vec::new();
         if let (Some(r), Some(i)) = (self.popup(), self.selected.and_then(|c| sim.tower_at(c))) {
             let tower = &sim.towers[i];
-            let (label, can) = match tower.upgrade_cost() {
-                Some(cost) => (trf(tr, "Potenzia: {}", &[&cost]), sim.gold >= cost),
-                None => (tr("Livello massimo"), false),
-            };
-            out.push(
-                Button::new(
-                    Act::Upgrade,
-                    rect(r.x + 12.0, r.y + 82.0, r.w - 24.0, 32.0),
-                    label,
-                )
-                .enabled(can)
-                .primary(),
-            );
-            out.push(Button::new(
-                Act::Aim,
-                rect(r.x + 12.0, r.y + 119.0, r.w - 24.0, 30.0),
-                tr(tower.aim.name()),
-            ));
-            out.push(Button::new(
-                Act::Sell,
-                rect(r.x + 12.0, r.y + 154.0, r.w - 24.0, 30.0),
-                trf(tr, "Vendi: +{}", &[&tower.sell_value()]),
-            ));
+            if tower.level == 1 {
+                for branch in 0..2u8 {
+                    let (name, _) = tower.kind.branches()[branch as usize];
+                    let cost = tower.upgrade_cost_for(branch).unwrap_or(0);
+                    let label = format!("{} · {}", tr(name), cost);
+                    out.push(
+                        Button::new(
+                            Act::Upgrade(branch),
+                            rect(
+                                r.x + 12.0,
+                                r.y + 96.0 + 34.0 * f32::from(branch),
+                                r.w - 24.0,
+                                30.0,
+                            ),
+                            label,
+                        )
+                        .enabled(sim.gold >= cost)
+                        .primary(),
+                    );
+                }
+                out.push(Button::new(
+                    Act::Aim,
+                    rect(r.x + 12.0, r.y + 166.0, r.w - 24.0, 28.0),
+                    tr(tower.aim.name()),
+                ));
+                out.push(Button::new(
+                    Act::Sell,
+                    rect(r.x + 12.0, r.y + 198.0, r.w - 24.0, 28.0),
+                    trf(tr, "Vendi: +{}", &[&tower.sell_value()]),
+                ));
+            } else {
+                let (label, can) = match tower.upgrade_cost() {
+                    Some(cost) => (trf(tr, "Potenzia: {}", &[&cost]), sim.gold >= cost),
+                    None => (tr("Livello massimo"), false),
+                };
+                out.push(
+                    Button::new(
+                        Act::Upgrade(0),
+                        rect(r.x + 12.0, r.y + 102.0, r.w - 24.0, 30.0),
+                        label,
+                    )
+                    .enabled(can)
+                    .primary(),
+                );
+                out.push(Button::new(
+                    Act::Aim,
+                    rect(r.x + 12.0, r.y + 138.0, r.w - 24.0, 30.0),
+                    tr(tower.aim.name()),
+                ));
+                out.push(Button::new(
+                    Act::Sell,
+                    rect(r.x + 12.0, r.y + 174.0, r.w - 24.0, 30.0),
+                    trf(tr, "Vendi: +{}", &[&tower.sell_value()]),
+                ));
+            }
         }
         out.push(Button::new(
             Act::Speed,
@@ -426,14 +475,25 @@ impl Tower {
                 self.woods = plant(&self.choices[i]);
             }
             Act::PickLevel(i) => self.difficulty = Difficulty::ALL[i],
+            Act::PickLength(length) => {
+                self.length = length;
+                self.choices = new_choices(&mut self.rng, length);
+                self.pick = 0;
+                self.woods = plant(&self.choices[0]);
+            }
             Act::NewMaps => {
-                self.choices = new_choices(&mut self.rng);
+                self.choices = new_choices(&mut self.rng, self.length);
                 self.pick = 0;
                 self.woods = plant(&self.choices[0]);
             }
             Act::Start => {
                 let map = &self.choices[self.pick];
-                self.sim = Some(Sim::new(map.seed, map.theme, self.difficulty));
+                self.sim = Some(Sim::with_length(
+                    map.seed,
+                    map.theme,
+                    map.length,
+                    self.difficulty,
+                ));
                 self.speed = 1;
                 self.paused = false;
                 self.recorded = false;
@@ -488,14 +548,14 @@ impl Tower {
                 self.record(ctx.records);
                 ctx.next = Next::Close;
             }
-            Act::Upgrade | Act::Sell | Act::Aim => {
+            Act::Upgrade(_) | Act::Sell | Act::Aim => {
                 let Some(sim) = &mut self.sim else { return };
                 let Some(i) = self.selected.and_then(|cell| sim.tower_at(cell)) else {
                     return;
                 };
                 match act {
-                    Act::Upgrade => {
-                        sim.upgrade(i);
+                    Act::Upgrade(branch) => {
+                        sim.upgrade_branch(i, Some(branch));
                     }
                     Act::Sell => {
                         sim.sell(i);
@@ -684,6 +744,20 @@ impl Tower {
                     .add(at(pos, 0.9), format!("+{gold}"), GOLD, 20.0);
             }
             Fx::Meteor(pos) => self.flashes.push((Flash::Meteor(pos), 0.0)),
+            Fx::Nova(pos, radius) => {
+                self.flashes
+                    .push((Flash::Ring(pos, radius, 0xC8_70_FF), 0.0));
+                let center = at(pos, 0.3);
+                self.sparks
+                    .burst(rng, Glow::Arcane, center, 16, 170.0, 13.0);
+                self.shake = self.shake.max(0.22);
+            }
+            Fx::Poison(pos, radius) => {
+                self.flashes
+                    .push((Flash::Ring(pos, radius, 0x60_F0_70), 0.0));
+                let center = at(pos, 0.3);
+                self.sparks.burst(rng, Glow::Green, center, 8, 90.0, 10.0);
+            }
             Fx::Frozen => {
                 for _ in 0..60 {
                     let p = (rng.range(0.0, COLS as f32), rng.range(0.0, ROWS as f32));
@@ -720,11 +794,98 @@ impl Tower {
 }
 
 fn card(i: usize) -> Rect {
-    rect(155.0 + 330.0 * i as f32, 190.0, 310.0, 300.0)
+    rect(155.0 + 330.0 * i as f32, 170.0, 310.0, 286.0)
+}
+
+fn custom_tower(kind: TowerKind) -> bool {
+    matches!(kind, TowerKind::Support | TowerKind::Alchemist)
 }
 
 fn tower_card(i: usize) -> Rect {
-    rect(226.0 + 130.0 * i as f32, 694.0, 124.0, 94.0)
+    let (col, row) = ((i % 4) as f32, (i / 4) as f32);
+    rect(222.0 + col * 196.0, 690.0 + row * 51.0, 188.0, 46.0)
+}
+
+/// Disegno procedurale delle torri senza sprite dedicati (stendardo e
+/// alchimista), con lo stesso punto d'appoggio degli sprite.
+#[allow(clippy::too_many_arguments)]
+fn draw_custom_tower(
+    p: &mut Painter,
+    kind: TowerKind,
+    level: u8,
+    branch: u8,
+    at: (f32, f32),
+    unit: f32,
+    clock: f32,
+    opacity: f32,
+) {
+    let s = unit / 64.0;
+    let a = opacity;
+    match kind {
+        TowerKind::Support => {
+            let (accent, glow) = if branch == 1 && level >= 2 {
+                (0x70_D0_FF, Glow::Bolt)
+            } else {
+                (0xFF_CE_58, Glow::Gold)
+            };
+            p.oval(at.0, at.1 + 4.0 * s, 21.0 * s, 9.0 * s, hexa(0, 0.35 * a));
+            p.round(
+                rect(at.0 - 18.0 * s, at.1 - 5.0 * s, 36.0 * s, 12.0 * s),
+                4.0 * s,
+                hexa(0x4C_3A_28, a),
+            );
+            p.outline(
+                rect(at.0 - 18.0 * s, at.1 - 5.0 * s, 36.0 * s, 12.0 * s),
+                4.0 * s,
+                1.5 * s,
+                hexa(accent, 0.55 * a),
+            );
+            let top = at.1 - (40.0 + 5.0 * f32::from(level)) * s;
+            p.polyline(&[(at.0, at.1), (at.0, top)], 5.0 * s, hexa(0x8A_5C_30, a));
+            let flag = rect(at.0 + 2.0 * s, top + 4.0 * s, 25.0 * s, 16.0 * s);
+            p.round_gradient(flag, 3.0 * s, hexa(accent, a), hexa(0x8A_5C_20, a));
+            p.outline(flag, 3.0 * s, 1.4 * s, hexa(0xFF_FF_FF, 0.35 * a));
+            p.glow(glow, (at.0, top + 10.0 * s), 30.0 * s, 30.0 * s, 0.35 * a);
+            for i in 0..level {
+                let x = at.0 + (f32::from(i) - f32::from(level - 1) / 2.0) * 9.0 * s;
+                p.disc(x, at.1 + 2.0 * s, 2.4 * s, hexa(accent, a));
+            }
+        }
+        TowerKind::Alchemist => {
+            let (accent, glow) = if branch == 1 && level >= 2 {
+                (0xC8_F0_50, Glow::Amber)
+            } else {
+                (0x50_F0_70, Glow::Green)
+            };
+            let r = (16.0 + 2.0 * f32::from(level)) * s;
+            p.oval(at.0, at.1 + 4.0 * s, r * 1.1, 8.0 * s, hexa(0, 0.35 * a));
+            p.round(
+                rect(at.0 - r, at.1 - 9.0 * s, 2.0 * r, 16.0 * s),
+                6.0 * s,
+                hexa(0x2A_32_30, a),
+            );
+            p.oval(at.0, at.1 - 10.0 * s, r, 9.0 * s, hexa(0x1A_24_22, a));
+            p.oval(
+                at.0,
+                at.1 - 12.0 * s,
+                r * 0.78,
+                5.5 * s,
+                hexa(accent, 0.85 * a),
+            );
+            p.glow(glow, (at.0, at.1 - 18.0 * s), 30.0 * s, 30.0 * s, 0.45 * a);
+            for i in 0..3 {
+                let phase = (clock * (1.4 + i as f32 * 0.4) + i as f32 * 2.1).sin();
+                let bx = at.0 + (i as f32 - 1.0) * 7.0 * s;
+                let by = at.1 - (20.0 + 8.0 * (phase * 0.5 + 0.5)) * s;
+                p.disc(bx, by, (2.0 + i as f32 * 0.4) * s, hexa(accent, 0.7 * a));
+            }
+            for i in 0..level {
+                let x = at.0 + (f32::from(i) - f32::from(level - 1) / 2.0) * 9.0 * s;
+                p.disc(x, at.1 + 2.0 * s, 2.3 * s, hexa(accent, a));
+            }
+        }
+        _ => {}
+    }
 }
 
 fn frame_of(enemy: &Enemy) -> usize {
@@ -810,26 +971,48 @@ impl Game for Tower {
         {
             self.selected = None;
         }
-        // Braci e brina sui nemici colpiti.
-        let burning: Vec<((f32, f32), bool, bool)> = sim
+        // Braci, veleno e brina sui nemici colpiti.
+        struct Burning {
+            pos: (f32, f32),
+            burn: bool,
+            poison: bool,
+            slow: bool,
+            flies: bool,
+        }
+        let burning: Vec<Burning> = sim
             .enemies
             .iter()
-            .filter(|e| e.burn_time > 0.0 || e.slow_time > 0.0)
-            .map(|e| (e.pos, e.burn_time > 0.0, e.kind.stats().flies))
+            .filter(|e| e.burn_time > 0.0 || e.poison_time > 0.0 || e.slow_time > 0.0)
+            .map(|e| Burning {
+                pos: e.pos,
+                burn: e.burn_time > 0.0,
+                poison: e.poison_time > 0.0,
+                slow: e.slow_time > 0.0,
+                flies: e.kind.stats().flies,
+            })
             .collect();
         let over = sim.outcome != Outcome::Playing;
         let done = fx.iter().any(|f| matches!(f, Fx::WaveDone(_)));
-        for (pos, fire, flies) in burning {
+        for e in burning {
             if self.rng.unit() < dt * 9.0 {
-                let z = if flies { FLIGHT } else { 0.0 } + self.rng.range(0.1, 0.7);
-                let x = pos.0 + self.rng.range(-0.2, 0.2);
-                let spot = self.at(x, pos.1, z);
+                let z = if e.flies { FLIGHT } else { 0.0 } + self.rng.range(0.1, 0.7);
+                let x = e.pos.0 + self.rng.range(-0.2, 0.2);
+                let spot = self.at(x, e.pos.1, z);
+                let (glow, rise, size) = if e.burn {
+                    (Glow::Fire, -38.0, 8.0)
+                } else if e.poison {
+                    (Glow::Green, -22.0, 7.0)
+                } else if e.slow {
+                    (Glow::Ice, 14.0, 5.0)
+                } else {
+                    continue;
+                };
                 self.sparks.add(Spark {
-                    glow: if fire { Glow::Fire } else { Glow::Ice },
+                    glow,
                     at: spot,
-                    speed: (0.0, if fire { -38.0 } else { 14.0 }),
+                    speed: (0.0, rise),
                     fall: 0.0,
-                    size: if fire { 8.0 } else { 5.0 },
+                    size,
                     grow: -0.5,
                     life: 0.5,
                     age: 0.0,
@@ -907,13 +1090,14 @@ impl Game for Tower {
             }
             Input::Key(key) => {
                 let act = match key {
-                    Key::Char(c @ '1'..='6') if self.playing() => {
-                        Some(Act::Kind(TowerKind::ALL[*c as usize - '1' as usize]))
-                    }
+                    Key::Char(c @ '1'..='8') if self.playing() => TowerKind::ALL
+                        .get(*c as usize - '1' as usize)
+                        .copied()
+                        .map(Act::Kind),
                     Key::Char('m') if self.playing() => Some(Act::Meteor),
                     Key::Char('g') if self.playing() => Some(Act::Freeze),
                     Key::Char('f') if self.playing() => Some(Act::Speed),
-                    Key::Char('u') if self.playing() => Some(Act::Upgrade),
+                    Key::Char('u') if self.playing() => Some(Act::Upgrade(0)),
                     Key::Char('v') if self.playing() => Some(Act::Sell),
                     Key::Char('p') if self.paused => Some(Act::Resume),
                     Key::Char('p') if self.playing() => Some(Act::Pause),
@@ -923,7 +1107,7 @@ impl Game for Tower {
                     _ => None,
                 };
                 let ready = act.is_some_and(|act| {
-                    matches!(act, Act::Upgrade | Act::Sell)
+                    matches!(act, Act::Upgrade(_) | Act::Sell)
                         || self
                             .buttons(ctx.tr)
                             .iter()
@@ -1008,7 +1192,7 @@ impl Game for Tower {
                         let r = card(i);
                         let first = map.theme as usize * 6;
                         for (k, x) in [(0, 32.0), (4, 60.0), (1, r.w - 32.0)] {
-                            p.sprite("props", first + k, (r.x + x, r.y + 268.0), 26.0, 1.0);
+                            p.sprite("props", first + k, (r.x + x, r.y + 258.0), 26.0, 1.0);
                         }
                     }
                 }
@@ -1103,6 +1287,12 @@ impl Tower {
                 );
             }
         } else if let Some(i) = self.selected.and_then(|cell| sim.tower_at(cell)) {
+            let tower = &sim.towers[i];
+            self.draw_range(p, tower.cell, tower.stats().range, true);
+        } else if on_field
+            && let Some(cell) = self.tower_under(mouse)
+            && let Some(i) = sim.tower_at(cell)
+        {
             let tower = &sim.towers[i];
             self.draw_range(p, tower.cell, tower.stats().range, true);
         }
@@ -1217,7 +1407,20 @@ impl Tower {
                     };
                     // Appena costruita rimbalza.
                     let pop = 1.0 - 0.45 * (1.0 - t.age * 5.0).max(0.0).powi(2);
-                    p.sprite(sheet_of(t.kind, t.level), frame, c, CELL * pop, 1.0);
+                    if custom_tower(t.kind) {
+                        draw_custom_tower(
+                            p,
+                            t.kind,
+                            t.level,
+                            t.branch,
+                            c,
+                            CELL * pop,
+                            self.clock,
+                            1.0,
+                        );
+                    } else {
+                        p.sprite(sheet_of(t.kind, t.level), frame, c, CELL * pop, 1.0);
+                    }
                     // I cristalli si accendono quando scaricano.
                     let light = match t.kind {
                         TowerKind::Frost => Some(Glow::Ice),
@@ -1255,8 +1458,12 @@ impl Tower {
             let cell = Self::cell_under(mouse);
             if sim.can_build(cell) {
                 let c = self.at(cell.0 as f32 + 0.5, cell.1 as f32 + 0.5, 0.0);
-                let frame = if turret(kind) { 4 } else { 0 };
-                p.sprite(sheet_of(kind, 1), frame, c, CELL, 0.7);
+                if custom_tower(kind) {
+                    draw_custom_tower(p, kind, 1, 0, c, CELL, self.clock, 0.7);
+                } else {
+                    let frame = if turret(kind) { 4 } else { 0 };
+                    p.sprite(sheet_of(kind, 1), frame, c, CELL, 0.7);
+                }
             }
         }
     }
@@ -1275,6 +1482,12 @@ impl Tower {
                 let c = self.at(shot.pos.0, shot.pos.1, z);
                 p.sprite("ball", 0, c, 15.0 + 2.0 * f32::from(shot.level), 1.0);
                 p.glow(Glow::Fire, c, 13.0, 13.0, 0.35);
+            } else if shot.kind == TowerKind::Alchemist {
+                let z = from + (to - from) * shot.t;
+                let c = self.at(shot.pos.0, shot.pos.1, z);
+                let r = 7.0 + 1.5 * f32::from(shot.level);
+                p.disc(c.0, c.1, r, hex(0x50_F0_70));
+                p.glow(Glow::Green, c, r * 2.4, r * 2.4, 0.55);
             } else {
                 let z = from + (to - from) * shot.t;
                 let c = self.at(shot.pos.0, shot.pos.1, z);
@@ -1364,6 +1577,14 @@ impl Tower {
             };
             let h = if boss { 7.0 } else { 4.5 };
             p.bar(rect(c.0 - w / 2.0, c.1 - 12.0, w, h), part, hex(color));
+            if e.poison_time > 0.0 {
+                let c = self.at(e.pos.0, e.pos.1, 0.3);
+                p.glow(Glow::Green, c, 24.0, 24.0, 0.45);
+            }
+            if e.stun > 0.0 {
+                let c = self.at(e.pos.0, e.pos.1, 0.5);
+                p.glow(Glow::Ice, c, 22.0, 22.0, 0.5);
+            }
         }
         self.sparks.draw(p);
         self.floaters.draw(p);
@@ -1511,12 +1732,33 @@ impl Tower {
                     1.0,
                 );
             }
-            let dps = s.damage / s.period;
-            let line = trf(
-                tr,
-                "Danno/s {}   Gittata {}",
-                &[&(dps.round() as u32), &format!("{:.1}", s.range)],
-            );
+            let dps = s.damage / s.period
+                + if tower.kind == TowerKind::Alchemist {
+                    s.extra
+                } else {
+                    0.0
+                };
+            let line = if tower.kind.is_support() {
+                if tower.level >= 2 && tower.branch == 1 {
+                    trf(
+                        tr,
+                        "Aura: -{}% ricarica",
+                        &[&((s.extra * 100.0).round() as u32)],
+                    )
+                } else {
+                    trf(
+                        tr,
+                        "Aura: +{}% danno",
+                        &[&((s.extra * 100.0).round() as u32)],
+                    )
+                }
+            } else {
+                trf(
+                    tr,
+                    "Danno/s {}   Gittata {}",
+                    &[&(dps.round() as u32), &format!("{:.1}", s.range)],
+                )
+            };
             p.text(
                 (r.x + 14.0, r.y + 44.0),
                 12.0,
@@ -1526,18 +1768,110 @@ impl Tower {
                 line,
             );
             p.text(
-                (r.x + 14.0, r.y + 64.0),
+                (r.x + 14.0, r.y + 62.0),
                 12.0,
                 hex(DIM),
                 Align::Left,
                 false,
                 trf(tr, "Nemici sconfitti: {}", &[&tower.kills]),
             );
+            if tower.level >= 2 {
+                let text = format!("{} — {}", tr(tower.branch_name()), tr(tower.branch_about()));
+                p.text(
+                    (r.x + 14.0, r.y + 80.0),
+                    10.5,
+                    hex(LEAF),
+                    Align::Left,
+                    false,
+                    text,
+                );
+            }
             for b in &buttons {
-                if matches!(b.id, Act::Upgrade | Act::Sell | Act::Aim) {
+                if matches!(b.id, Act::Upgrade(_) | Act::Sell | Act::Aim) {
                     b.draw(p, mouse);
                 }
             }
+        }
+
+        // Statistiche della torre sotto il puntatore, come nel popup ma
+        // senza doverla selezionare.
+        if self.playing()
+            && self.selected.and_then(|c| sim.tower_at(c)).is_none()
+            && let Some(cell) = self.tower_under(mouse)
+            && let Some(i) = sim.tower_at(cell)
+        {
+            let tower = &sim.towers[i];
+            let s = tower.stats();
+            let line = if tower.kind.is_support() {
+                if tower.level >= 2 && tower.branch == 1 {
+                    trf(
+                        tr,
+                        "Aura: -{}% ricarica",
+                        &[&((s.extra * 100.0).round() as u32)],
+                    )
+                } else {
+                    trf(
+                        tr,
+                        "Aura: +{}% danno",
+                        &[&((s.extra * 100.0).round() as u32)],
+                    )
+                }
+            } else {
+                let dps = s.damage / s.period
+                    + if tower.kind == TowerKind::Alchemist {
+                        s.extra
+                    } else {
+                        0.0
+                    };
+                trf(
+                    tr,
+                    "Danno/s {}   Gittata {}",
+                    &[&(dps.round() as u32), &format!("{:.1}", s.range)],
+                )
+            };
+            let w = 300.0;
+            let r = rect(
+                (mouse.0 + 18.0).clamp(12.0, W - w - 12.0),
+                (mouse.1 + 18.0).clamp(70.0, 560.0),
+                w,
+                98.0,
+            );
+            p.panel(r, 12.0);
+            p.text(
+                (r.x + 14.0, r.y + 20.0),
+                17.0,
+                hex(GOLD),
+                Align::Left,
+                true,
+                tr(tower.kind.name()),
+            );
+            p.text(
+                (r.x + 14.0, r.y + 42.0),
+                12.0,
+                hex(INK),
+                Align::Left,
+                false,
+                tr(tower.kind.about()),
+            );
+            if tower.level >= 2 {
+                let branch = format!("{} — {}", tr(tower.branch_name()), tr(tower.branch_about()));
+                p.text(
+                    (r.x + 14.0, r.y + 62.0),
+                    10.5,
+                    hex(LEAF),
+                    Align::Left,
+                    false,
+                    branch,
+                );
+            }
+            p.text(
+                (r.x + 14.0, r.y + 80.0),
+                12.0,
+                hex(DIM),
+                Align::Left,
+                false,
+                line,
+            );
         }
 
         // Spiegazione della carta o della magia sotto il puntatore.
@@ -1546,15 +1880,20 @@ impl Tower {
                 Act::Kind(kind) => {
                     let s = kind.stats(1);
                     let dps = (s.damage / s.period).round() as u32;
-                    (
-                        tr(kind.name()),
-                        tr(kind.about()),
+                    let extra = if kind.is_support() {
+                        trf(
+                            tr,
+                            "Aura: +{}% danno",
+                            &[&((s.extra * 100.0).round() as u32)],
+                        )
+                    } else {
                         trf(
                             tr,
                             "Danno/s {}   Gittata {}",
                             &[&dps, &format!("{:.1}", s.range)],
-                        ),
-                    )
+                        )
+                    };
+                    (tr(kind.name()), tr(kind.about()), extra)
                 }
                 Act::Meteor => (
                     tr("Meteora (M)"),
@@ -1614,19 +1953,32 @@ impl Tower {
             (self.clock * 6.0) as usize % 8
         };
         let shade = if b.enabled { 1.0 } else { 0.38 };
-        p.sprite(
-            sheet_of(kind, 1),
-            frame,
-            (b.r.x + 40.0, b.r.y + 74.0),
-            52.0,
-            shade,
-        );
+        if custom_tower(kind) {
+            draw_custom_tower(
+                p,
+                kind,
+                1,
+                0,
+                (b.r.x + 30.0, b.r.y + 39.0),
+                40.0,
+                self.clock,
+                shade,
+            );
+        } else {
+            p.sprite(
+                sheet_of(kind, 1),
+                frame,
+                (b.r.x + 30.0, b.r.y + 42.0),
+                40.0,
+                shade,
+            );
+        }
         let cost = kind.stats(1).cost;
         let color = if sim.gold >= cost { GOLD } else { RED };
-        p.sprite("coin", 0, (b.r.x + 80.0, b.r.y + 72.0), 18.0, shade);
+        p.sprite("coin", 0, (b.r.x + 64.0, b.r.y + 23.0), 16.0, shade);
         p.text(
-            (b.r.x + 92.0, b.r.y + 72.0),
-            16.0,
+            (b.r.x + 75.0, b.r.y + 23.0),
+            15.0,
             hex(color),
             Align::Left,
             true,
@@ -1634,8 +1986,8 @@ impl Tower {
         );
         let n = TowerKind::ALL.iter().position(|k| *k == kind).unwrap_or(0) + 1;
         p.text(
-            (b.r.x + b.r.w - 14.0, b.r.y + 16.0),
-            13.0,
+            (b.r.x + b.r.w - 12.0, b.r.y + 15.0),
+            12.0,
             hex(DIM),
             Align::Center,
             true,
@@ -1677,17 +2029,17 @@ impl Tower {
 
     fn draw_setup(&self, p: &mut Painter, tr: Translate, mouse: (f32, f32), records: &Records) {
         p.flood(hexa(0x0C_0A_14, 0.45));
-        p.panel(rect(125.0, 66.0, 1030.0, 670.0), 22.0);
+        p.panel(rect(125.0, 56.0, 1030.0, 682.0), 22.0);
         p.text(
-            (640.0, 112.0),
-            38.0,
+            (640.0, 100.0),
+            36.0,
             hex(GOLD),
             Align::Center,
             true,
             tr("La difesa del castello"),
         );
         p.text(
-            (640.0, 154.0),
+            (640.0, 140.0),
             16.0,
             hex(DIM),
             Align::Center,
@@ -1709,9 +2061,9 @@ impl Tower {
                 (1.2, hexa(0xFF_FF_FF, if r.has(mouse) { 0.5 } else { 0.18 }))
             };
             p.outline(r, 14.0, w, line);
-            draw_mini(p, map, rect(r.x + 14.0, r.y + 14.0, r.w - 28.0, 170.0));
+            draw_mini(p, map, rect(r.x + 14.0, r.y + 12.0, r.w - 28.0, 160.0));
             p.text(
-                (r.center().0, r.y + 208.0),
+                (r.center().0, r.y + 200.0),
                 21.0,
                 hex(INK),
                 Align::Center,
@@ -1724,7 +2076,7 @@ impl Tower {
                 &[&map.path.len(), &super::map::turns(&map.path)],
             );
             p.text(
-                (r.center().0, r.y + 236.0),
+                (r.center().0, r.y + 226.0),
                 13.0,
                 hex(DIM),
                 Align::Center,
@@ -1733,7 +2085,15 @@ impl Tower {
             );
         }
         p.text(
-            (640.0, 528.0),
+            (640.0, 470.0),
+            15.0,
+            hex(DIM),
+            Align::Center,
+            false,
+            tr("Lunghezza percorso"),
+        );
+        p.text(
+            (640.0, 534.0),
             15.0,
             hex(DIM),
             Align::Center,
@@ -1751,7 +2111,7 @@ impl Tower {
                 "Primato: {} punti, ondata {}",
                 &[&grouped(records.tower_score), &records.tower_wave],
             );
-            p.text((640.0, 626.0), 14.0, hex(LEAF), Align::Center, false, best);
+            p.text((640.0, 616.0), 14.0, hex(LEAF), Align::Center, false, best);
         }
     }
 
@@ -1780,7 +2140,7 @@ impl Tower {
                 hex(DIM),
                 Align::Center,
                 false,
-                tr("1-6 torri · Spazio ondata · F velocità · M meteora · G gelo"),
+                tr("1-8 torri · Spazio ondata · F velocità · M meteora · G gelo"),
             );
             p.text(
                 (640.0, 284.0),

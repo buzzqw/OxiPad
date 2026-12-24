@@ -3192,10 +3192,11 @@ The status bar shows where the cursor is. Hold **Ctrl+Shift** and click that **l
 
 The text underneath is not touched. **Esc** first cancels or pauses, and pressed again goes back to the editor with everything as it was. A game left halfway stays paused in memory until OxiPad closes: the same click brings it back.
 
-- **Castle Defence** — tower defence on generated maps (meadow, desert, frozen land, volcano). Choose one of three maps and a difficulty, build beside the path, survive 30 waves, then continue endlessly if you wish. Six towers with three levels each; cannons cannot hit flyers, frost slows, arcane beams ignore armour. The box at the bottom right shows who comes next.
-  Keys: `1`–`6` towers, `Space` call the wave, `F` speed, `P` pause, `M` meteor, `G` frost, `U` upgrade and `V` sell the selected tower; right click cancels.
+- **Castle Defence** — tower defence on generated maps (meadow, desert, frozen land, volcano). Choose one of three maps, a path length (short, medium or long) and a difficulty, build beside the path, survive 30 waves, then continue endlessly if you wish. Use the **Length** buttons to regenerate the three maps with shorter or much longer winding paths.
+  Eight towers with three levels each: ballista, cannon, frost crystal, storm tower, arcane obelisk, dragon brazier, **banner** (aura that boosts nearby towers' damage or reload speed) and **alchemist** (poison vials that ignore armour). At level 2 each tower chooses one of two specializations; level 3 upgrades that specialization. Examples: rapid-fire or piercing ballista, bombardment or incendiary cannon, blizzard or ice-prison frost, chain or heavy-bolt storm, obelisk or arcane nova, long flame or inferno dragon, bulwark or haste banner, toxin or poison cloud alchemist. Cannons cannot hit flyers, frost slows, arcane beams ignore armour. The box at the bottom right shows who comes next.
+  Keys: `1`–`8` towers, `Space` call the wave, `F` speed, `P` pause, `M` meteor, `G` frost, `U` upgrade the selected tower (picks the first branch at level 1; click either branch button in the tower panel to choose), and `V` sell; right click cancels.
 - **The Snake** — arrows or `WASD`, `Space` pauses. Golden apples are worth more, mushrooms shorten, gems let you pass through yourself and the rocks, grapes double the points.
-- **The Gem Well** — falling blocks: arrows move and rotate, `Z` rotates back, `Space` drops, `C` holds a piece.
+- **The Gem Well** — falling blocks: before starting choose a **starting level from 1 to 10**; higher levels drop faster and score more, and the level still rises every 10 lines. Arrows move and rotate, `Z` rotates back, `Space` drops, `C` holds a piece.
 - **2048** — arrows or `WASD`, `U` undoes up to five moves.
 
 Best scores are kept in `<data>/arcade.json`; delete the file to start over.

@@ -231,6 +231,8 @@ fn key(event: &keyboard::Event) -> Option<(Key, bool)> {
             Physical::Code(Code::Digit4) => Key::Char('4'),
             Physical::Code(Code::Digit5) => Key::Char('5'),
             Physical::Code(Code::Digit6) => Key::Char('6'),
+            Physical::Code(Code::Digit7) => Key::Char('7'),
+            Physical::Code(Code::Digit8) => Key::Char('8'),
             _ => match key.as_ref() {
                 keyboard::Key::Character(c) => Key::Char(c.chars().next()?.to_ascii_lowercase()),
                 _ => return None,

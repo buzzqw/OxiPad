@@ -13,6 +13,26 @@ pub const COLS: i32 = 18;
 pub const ROWS: i32 = 10;
 pub type Cell = (i32, i32);
 
+/// Lunghezza scelta per il percorso della mappa.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum PathLength {
+    Short,
+    #[default]
+    Medium,
+    Long,
+}
+
+impl PathLength {
+    pub const ALL: [PathLength; 3] = [PathLength::Short, PathLength::Medium, PathLength::Long];
+    pub fn name(self) -> &'static str {
+        match self {
+            PathLength::Short => "Corto",
+            PathLength::Medium => "Medio",
+            PathLength::Long => "Lungo",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum Theme {
     #[default]
@@ -47,6 +67,7 @@ pub enum Tile {
 pub struct Map {
     pub seed: u64,
     pub theme: Theme,
+    pub length: PathLength,
     /// Celle del percorso, dall'ingresso all'uscita, senza ripetizioni.
     pub path: Vec<Cell>,
     tiles: Vec<Tile>,
@@ -59,12 +80,13 @@ pub struct Map {
 const REACH: f32 = 2.6;
 
 /// Coordinate di corsia: prima e ultima vicine ai bordi, passo 2 o 3.
-fn lanes(rng: &mut Rng, size: i32) -> Vec<i32> {
+fn lanes(rng: &mut Rng, size: i32, dense: bool) -> Vec<i32> {
+    let step2 = if dense { 0.86 } else { 0.62 };
     loop {
         let mut at = rng.below(2) as i32;
         let mut lanes = vec![at];
         while at < size - 1 {
-            at += if rng.unit() < 0.62 { 2 } else { 3 };
+            at += if rng.unit() < step2 { 2 } else { 3 };
             if at < size {
                 lanes.push(at);
             }
@@ -77,13 +99,13 @@ fn lanes(rng: &mut Rng, size: i32) -> Vec<i32> {
 
 /// Cammino semplice casuale sui nodi `(colonna, riga)` delle corsie, da
 /// sinistra a destra; `None` se si chiude in un vicolo cieco.
-fn walk(rng: &mut Rng, cols: usize, rows: usize) -> Option<Vec<(usize, usize)>> {
+fn walk(rng: &mut Rng, cols: usize, rows: usize, wander_scale: f32) -> Option<Vec<(usize, usize)>> {
     let mut seen = vec![false; cols * rows];
     let mut at = (0usize, rng.below(rows));
     let mut nodes = vec![at];
     seen[at.1 * cols + at.0] = true;
     // Quanto il cammino preferisce serpeggiare invece di avanzare.
-    let wander = rng.range(0.9, 2.2);
+    let wander = rng.range(0.9, 2.2) * wander_scale;
     while at.0 != cols - 1 {
         let mut options: Vec<((usize, usize), f32)> = Vec::with_capacity(4);
         let (c, r) = at;
@@ -176,21 +198,32 @@ pub fn strong_spots(path: &[Cell]) -> usize {
         .count()
 }
 
-/// Requisiti minimi di una mappa giocabile.
-pub fn playable(path: &[Cell]) -> bool {
+/// Requisiti minimi di una mappa giocabile, secondo la lunghezza scelta.
+pub fn playable_for(path: &[Cell], length: PathLength) -> bool {
     let rows = path.iter().map(|c| c.1);
     let span = rows.clone().max().unwrap_or(0) - rows.min().unwrap_or(0);
-    (44..=76).contains(&path.len())
-        && (8..=22).contains(&turns(path))
-        && longest_straight(path) <= 11
-        && span >= 6
-        && strong_spots(path) >= 14
+    let (lo, hi, tlo, thi, straight, strong, min_span) = match length {
+        PathLength::Short => (44, 56, 8, 18, 9, 14, 6),
+        PathLength::Medium => (44, 76, 8, 22, 11, 14, 6),
+        PathLength::Long => (72, 112, 12, 36, 12, 12, 7),
+    };
+    (lo..=hi).contains(&path.len())
+        && (tlo..=thi).contains(&turns(path))
+        && longest_straight(path) <= straight
+        && span >= min_span
+        && strong_spots(path) >= strong
 }
 
-fn score(path: &[Cell], target: f32) -> f32 {
+/// Requisiti minimi della lunghezza media (usati anche dai test).
+#[cfg(test)]
+pub fn playable(path: &[Cell]) -> bool {
+    playable_for(path, PathLength::Medium)
+}
+
+fn score(path: &[Cell], target: f32, bends_target: f32) -> f32 {
     let length = -((path.len() as f32 - target) / 6.0).powi(2);
     let strong = strong_spots(path).min(40) as f32 * 0.12;
-    let bends = -(turns(path) as f32 - 14.0).abs() * 0.18;
+    let bends = -(turns(path) as f32 - bends_target).abs() * 0.18;
     let straight = -(longest_straight(path) as f32 - 6.0).max(0.0) * 0.5;
     // Percorso presente in tutti i sei settori della mappa.
     let mut sectors = [0usize; 6];
@@ -203,22 +236,29 @@ fn score(path: &[Cell], target: f32) -> f32 {
     length + strong + bends + straight + spread
 }
 
-fn best_path(rng: &mut Rng) -> Vec<Cell> {
-    let target = rng.range(50.0, 66.0);
+fn best_path(rng: &mut Rng, length: PathLength) -> Vec<Cell> {
+    let (lo, hi, bends) = match length {
+        PathLength::Short => (46.0, 54.0, 12.0),
+        PathLength::Medium => (50.0, 66.0, 14.0),
+        PathLength::Long => (82.0, 102.0, 22.0),
+    };
+    let target = rng.range(lo, hi);
     let mut best: Option<(f32, Vec<Cell>)> = None;
     let mut found = 0;
     // I candidati costano microsecondi; il limite serve solo a non girare
     // all'infinito se i requisiti cambiassero.
+    let dense = length == PathLength::Long;
+    let wander_scale = if dense { 2.2 } else { 1.0 };
     for _ in 0..20_000 {
-        let (xs, ys) = (lanes(rng, COLS), lanes(rng, ROWS));
-        let Some(nodes) = walk(rng, xs.len(), ys.len()) else {
+        let (xs, ys) = (lanes(rng, COLS, dense), lanes(rng, ROWS, dense));
+        let Some(nodes) = walk(rng, xs.len(), ys.len(), wander_scale) else {
             continue;
         };
         let path = expand(&nodes, &xs, &ys);
-        if !playable(&path) {
+        if !playable_for(&path, length) {
             continue;
         }
-        let value = score(&path, target) + rng.range(0.0, 1.5);
+        let value = score(&path, target, bends) + rng.range(0.0, 1.5);
         if best.as_ref().is_none_or(|(old, _)| value > *old) {
             best = Some((value, path));
         }
@@ -227,7 +267,7 @@ fn best_path(rng: &mut Rng) -> Vec<Cell> {
             break;
         }
     }
-    best.map_or_else(serpentine, |(_, path)| path)
+    best.map_or_else(|| serpentine_for(length), |(_, path)| path)
 }
 
 /// Riserva fissa, mai vista finché i test sui semi restano verdi.
@@ -245,10 +285,48 @@ fn serpentine() -> Vec<Cell> {
     expand(&nodes, &xs, &[1, 8])
 }
 
+fn serpentine_for(length: PathLength) -> Vec<Cell> {
+    match length {
+        PathLength::Medium => serpentine(),
+        PathLength::Short => {
+            let xs = [1, 4, 7, 10, 13, 16];
+            let nodes: Vec<(usize, usize)> = (0..6)
+                .flat_map(|c| {
+                    if c % 2 == 0 {
+                        [(c, 0), (c, 1)]
+                    } else {
+                        [(c, 1), (c, 0)]
+                    }
+                })
+                .collect();
+            expand(&nodes, &xs, &[1, 7])
+        }
+        PathLength::Long => {
+            let xs = [0, 2, 4, 6, 8, 10, 12, 14, 16];
+            let ys = [0, 2, 4, 6, 8];
+            let nodes: Vec<(usize, usize)> = (0..xs.len())
+                .flat_map(|c| {
+                    if c % 2 == 0 {
+                        (0..ys.len()).map(move |r| (c, r)).collect::<Vec<_>>()
+                    } else {
+                        (0..ys.len()).rev().map(move |r| (c, r)).collect::<Vec<_>>()
+                    }
+                })
+                .collect();
+            expand(&nodes, &xs, &ys)
+        }
+    }
+}
+
 impl Map {
+    /// Mappa di lunghezza media, per menu e test esistenti.
     pub fn generate(seed: u64, theme: Theme) -> Self {
+        Self::generate_with(seed, theme, PathLength::Medium)
+    }
+
+    pub fn generate_with(seed: u64, theme: Theme, length: PathLength) -> Self {
         let mut rng = Rng::new(seed);
-        let mut path = best_path(&mut rng);
+        let mut path = best_path(&mut rng, length);
         if rng.unit() < 0.5 {
             for cell in &mut path {
                 cell.1 = ROWS - 1 - cell.1;
@@ -264,6 +342,7 @@ impl Map {
         Self {
             seed,
             theme,
+            length,
             path,
             tiles,
             line,
@@ -435,5 +514,59 @@ mod tests {
         let (a, b) = (Map::generate(7, Theme::Snow), Map::generate(7, Theme::Snow));
         assert_eq!(a.path, b.path);
         assert_eq!(a.tiles, b.tiles);
+        for length in PathLength::ALL {
+            let (a, b) = (
+                Map::generate_with(7, Theme::Snow, length),
+                Map::generate_with(7, Theme::Snow, length),
+            );
+            assert_eq!(a.path, b.path, "{length:?}");
+            assert_eq!(a.tiles, b.tiles, "{length:?}");
+        }
+    }
+
+    #[test]
+    fn length_choices_give_playable_maps_and_long_is_longer() {
+        for length in PathLength::ALL {
+            let maps: Vec<Map> = (0..60)
+                .map(|seed| Map::generate_with(seed, Theme::Meadow, length))
+                .collect();
+            for map in &maps {
+                assert!(
+                    playable_for(&map.path, length),
+                    "{length:?} seme {}: {} celle, {} curve",
+                    map.seed,
+                    map.path.len(),
+                    turns(&map.path)
+                );
+            }
+            let average = maps.iter().map(|m| m.path.len() as f32).sum::<f32>() / maps.len() as f32;
+            eprintln!("{length:?}: media {average:.1}");
+            if length == PathLength::Long {
+                assert!(average > 80.0, "media lunga troppo corta: {average}");
+            }
+        }
+        let medium = (0..60)
+            .map(|s| Map::generate(s, Theme::Meadow).path.len())
+            .sum::<usize>() as f32
+            / 60.0;
+        let long = (0..60)
+            .map(|s| {
+                Map::generate_with(s, Theme::Meadow, PathLength::Long)
+                    .path
+                    .len()
+            })
+            .sum::<usize>() as f32
+            / 60.0;
+        assert!(long > medium + 8.0, "media {medium:.1}, lunga {long:.1}");
+        for length in PathLength::ALL {
+            let fallback = serpentine_for(length);
+            assert!(
+                playable_for(&fallback, length),
+                "riserva {length:?}: {} celle, {} curve, {} postazioni",
+                fallback.len(),
+                turns(&fallback),
+                strong_spots(&fallback)
+            );
+        }
     }
 }
