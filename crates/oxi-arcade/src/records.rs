@@ -17,6 +17,13 @@ pub struct Records {
     pub tower_wins: [u32; 3],
     pub tower_best_score: [u32; 3],
     pub tower_best_wave: [u32; 3],
+    /// Stelle conquistate nelle 18 missioni della campagna (0-3).
+    pub tower_campaign_stars: [u8; 18],
+    /// Miglior punteggio della sfida del giorno: giorno e punti.
+    pub tower_daily_day: u32,
+    pub tower_daily_score: u32,
+    /// Obiettivi locali sbloccati (bitmask).
+    pub tower_achievements: u32,
     pub snake_best: u32,
     pub blocks_best: u32,
     pub blocks_lines: u32,
@@ -61,6 +68,13 @@ impl Records {
         }
     }
 
+    /// Percorso del salvataggio automatico della partita in corso.
+    pub fn save_path(&self) -> Option<PathBuf> {
+        self.path
+            .as_ref()
+            .and_then(|p| p.parent().map(|dir| dir.join("tower_save.json")))
+    }
+
     /// Alza un primato; vero se è nuovo.
     pub fn raise(&mut self, pick: impl Fn(&mut Self) -> &mut u32, value: u32) -> bool {
         let slot = pick(self);
@@ -75,6 +89,49 @@ impl Records {
     pub fn win(&mut self, difficulty: usize) {
         self.tower_wins[difficulty.min(2)] += 1;
         self.changed = true;
+    }
+
+    pub fn campaign_star(&mut self, mission: usize, stars: u8) -> bool {
+        let Some(slot) = self.tower_campaign_stars.get_mut(mission) else {
+            return false;
+        };
+        if stars > *slot {
+            *slot = stars;
+            self.changed = true;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn daily_score(&mut self, day: u32, score: u32) -> bool {
+        if self.tower_daily_day != day {
+            self.tower_daily_day = day;
+            self.tower_daily_score = score;
+            self.changed = true;
+            true
+        } else if score > self.tower_daily_score {
+            self.tower_daily_score = score;
+            self.changed = true;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn unlock(&mut self, bit: u8) -> bool {
+        let mask = 1u32 << bit.min(31);
+        if self.tower_achievements & mask == 0 {
+            self.tower_achievements |= mask;
+            self.changed = true;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn has_achievement(&self, bit: u8) -> bool {
+        self.tower_achievements & (1u32 << bit.min(31)) != 0
     }
 
     pub fn set_config(&mut self, config: GameConfig) {

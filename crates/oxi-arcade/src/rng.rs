@@ -1,6 +1,8 @@
 //! Generatore pseudocasuale riproducibile (SplitMix64).
 
-#[derive(Debug, Clone)]
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Rng(u64);
 
 impl Rng {

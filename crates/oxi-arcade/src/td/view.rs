@@ -1,9 +1,10 @@
 //! Scena e comandi del Tower Defense.
 
+use super::campaign::{self, MISSIONS};
 use super::map::{COLS, Cell, Map, PathLength, ROWS, Theme, Tile};
 use super::sim::{
-    Difficulty, Enemy, EnemyKind, EnemyTraits, FREEZE_COOLDOWN, Fx, METEOR_COOLDOWN, METEOR_RADIUS,
-    Outcome, STEP, Sim, Stats, TowerKind, tuned_build_cost, wave_enemies,
+    ABILITY_COOLDOWN, Difficulty, Enemy, EnemyKind, EnemyTraits, FREEZE_COOLDOWN, Fx,
+    METEOR_COOLDOWN, METEOR_RADIUS, Outcome, RELICS, STEP, Sim, Stats, TowerKind, ability_name,
 };
 use crate::Translate;
 use crate::assets::{Assets, Glow};
@@ -16,7 +17,10 @@ use crate::paint::{
 use crate::records::Records;
 use crate::rng::Rng;
 use crate::terrain::{self, Ground, SQUASH};
+use serde::{Deserialize, Serialize};
 use std::f32::consts::TAU;
+use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Punti virtuali per cella, e angolo del campo.
 const CELL: f32 = 64.0;
@@ -191,6 +195,7 @@ enum OptionField {
     Lives,
     WaveBonus,
     EarlyBonus,
+    Interest,
     KillReward,
     WavesToWin,
     EnemyHp,
@@ -217,6 +222,7 @@ fn option_step(field: OptionField) -> i32 {
         OptionField::EnemySpeedWave | OptionField::MapTheme => 1,
         OptionField::WavesToWin => 5,
         OptionField::EnemyHp | OptionField::EnemyHpWave | OptionField::EnemySpeed => 10,
+        OptionField::Interest => 5,
         _ => 25,
     }
 }
@@ -226,6 +232,7 @@ fn option_bounds(field: OptionField) -> (u32, u32) {
         OptionField::StartingGold => (25, 300),
         OptionField::Lives => (5, 50),
         OptionField::WaveBonus | OptionField::EarlyBonus => (0, 200),
+        OptionField::Interest => (0, 30),
         OptionField::KillReward => (25, 300),
         OptionField::WavesToWin => (5, 50),
         OptionField::EnemyHp | OptionField::EnemyHpWave | OptionField::EnemySpeed => (50, 200),
@@ -244,6 +251,7 @@ fn option_title(field: OptionField) -> &'static str {
         OptionField::Lives => "Vite iniziali",
         OptionField::WaveBonus => "Bonus fine ondata (%)",
         OptionField::EarlyBonus => "Bonus ondata anticipata (%)",
+        OptionField::Interest => "Interesse sull'oro (%)",
         OptionField::KillReward => "Oro per uccisione (%)",
         OptionField::WavesToWin => "Ondate per vincere",
         OptionField::EnemyHp => "Vita nemici (%)",
@@ -265,6 +273,7 @@ fn option_value(config: &GameConfig, tower: usize, field: OptionField) -> u32 {
         OptionField::Lives => config.lives,
         OptionField::WaveBonus => config.wave_bonus_pct,
         OptionField::EarlyBonus => config.early_bonus_pct,
+        OptionField::Interest => config.interest_pct,
         OptionField::KillReward => config.kill_reward_pct,
         OptionField::WavesToWin => config.waves_to_win,
         OptionField::EnemyHp => config.enemy_hp_pct,
@@ -287,6 +296,7 @@ fn adjust_option(config: &mut GameConfig, tower: usize, field: OptionField, delt
         OptionField::Lives => config.lives = clamp(config.lives),
         OptionField::WaveBonus => config.wave_bonus_pct = clamp(config.wave_bonus_pct),
         OptionField::EarlyBonus => config.early_bonus_pct = clamp(config.early_bonus_pct),
+        OptionField::Interest => config.interest_pct = clamp(config.interest_pct),
         OptionField::KillReward => config.kill_reward_pct = clamp(config.kill_reward_pct),
         OptionField::WavesToWin => config.waves_to_win = clamp(config.waves_to_win),
         OptionField::EnemyHp => config.enemy_hp_pct = clamp(config.enemy_hp_pct),
@@ -331,6 +341,7 @@ fn option_display(tr: Translate, config: &GameConfig, tower: usize, field: Optio
         OptionField::StartingGold
             | OptionField::WaveBonus
             | OptionField::EarlyBonus
+            | OptionField::Interest
             | OptionField::KillReward
             | OptionField::EnemyHp
             | OptionField::EnemyHpWave
@@ -348,16 +359,85 @@ fn option_display(tr: Translate, config: &GameConfig, tower: usize, field: Optio
 }
 
 fn popup_height(paths: usize) -> f32 {
-    170.0 + 32.0 * paths as f32
+    206.0 + 32.0 * paths as f32
 }
 fn popup_caption_y(paths: usize) -> f32 {
     80.0 + 32.0 * paths as f32
 }
+fn popup_ability_y(paths: usize) -> f32 {
+    96.0 + 32.0 * paths as f32
+}
 fn popup_aim_y(paths: usize) -> f32 {
-    94.0 + 32.0 * paths as f32
+    130.0 + 32.0 * paths as f32
 }
 fn popup_sell_y(paths: usize) -> f32 {
-    126.0 + 32.0 * paths as f32
+    162.0 + 32.0 * paths as f32
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+enum Mode {
+    Arcade,
+    Daily,
+    BossRush,
+    Heroic,
+    Campaign(usize),
+}
+
+impl Mode {
+    fn name(self) -> &'static str {
+        match self {
+            Mode::Arcade => "Arcade",
+            Mode::Daily => "Sfida del giorno",
+            Mode::BossRush => "Boss rush",
+            Mode::Heroic => "Eroica",
+            Mode::Campaign(_) => "Campagna",
+        }
+    }
+
+    fn note(self) -> &'static str {
+        match self {
+            Mode::Arcade => "Partita libera: scegli mappa, lunghezza e difficoltà",
+            Mode::Daily => "Mappa, nemici e difficoltà fissi per oggi; record giornaliero",
+            Mode::BossRush => "10 ondate, un boss diverso a ogni ondata",
+            Mode::Heroic => "Torri +25% costo e nemici +15% velocità",
+            Mode::Campaign(_) => "Campagna con 18 missioni, stelle e medaglie",
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct SavedGame {
+    sim: Sim,
+    mode: Mode,
+}
+
+fn today_days() -> u32 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| (d.as_secs() / 86_400) as u32)
+}
+
+/// Data leggibile (YYYY-MM-DD) da giorni dall'epoca Unix.
+fn date_label(days: u32) -> String {
+    let z = i64::from(days) + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = mp + if mp < 10 { 3 } else { -9 };
+    let y = y + i64::from(m <= 2);
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
+fn daily_plan(day: u32) -> (u64, Theme, PathLength, Difficulty) {
+    let seed = 0xD41_0000u64 ^ (u64::from(day) * 0x9E37_79B9);
+    let theme = Theme::ALL[(day as usize) % 4];
+    let length = PathLength::ALL[(day as usize / 4) % 3];
+    let difficulty = Difficulty::ALL[(day as usize / 12) % 3];
+    (seed, theme, length, difficulty)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -393,6 +473,15 @@ enum Act {
     Bestiary,
     CloseBestiary,
     BestiaryPick(i32),
+    Relic(usize),
+    Ability,
+    Preview,
+    ClosePreview,
+    ModeSelect(Mode),
+    OpenCampaign,
+    CloseCampaign,
+    StartCampaign(usize),
+    ResumeSaved,
 }
 
 enum Flash {
@@ -415,8 +504,15 @@ pub struct Tower {
     pick: usize,
     difficulty: Difficulty,
     length: PathLength,
+    mode: Mode,
+    saved: Option<SavedGame>,
+    save_path: Option<PathBuf>,
+    autosave_tick: f32,
+    campaign_open: bool,
+    campaign_unlocked: [bool; 18],
+    preview_open: bool,
     sim: Option<Sim>,
-    speed: u32,
+    speed: f32,
     paused: bool,
     placing: Option<TowerKind>,
     aiming_meteor: bool,
@@ -492,17 +588,40 @@ impl Default for Tower {
 
 impl Tower {
     pub fn new(config: GameConfig) -> Self {
+        Self::new_with_save(config, None)
+    }
+
+    pub fn new_with_save(config: GameConfig, save_path: Option<PathBuf>) -> Self {
         let mut rng = Rng::new(Rng::seed_now());
         let length = PathLength::Medium;
         let choices = new_choices(&mut rng, length, config.map_theme);
         let woods = plant(&choices[0]);
+        let saved = save_path
+            .as_ref()
+            .and_then(|path| std::fs::read(path).ok())
+            .and_then(|bytes| serde_json::from_slice::<SavedGame>(&bytes).ok())
+            .filter(|saved| {
+                saved.sim.outcome == Outcome::Playing
+                    && saved.sim.wave > 0
+                    && saved.sim.config.map_theme <= 4
+            });
         Self {
             choices,
             pick: 0,
             difficulty: Difficulty::Normal,
             length,
+            mode: Mode::Arcade,
+            saved,
+            save_path,
+            autosave_tick: 0.0,
+            campaign_open: false,
+            campaign_unlocked: [
+                true, false, false, false, false, false, false, false, false, false, false, false,
+                false, false, false, false, false, false,
+            ],
+            preview_open: false,
             sim: None,
-            speed: 1,
+            speed: 1.0,
             paused: false,
             placing: None,
             aiming_meteor: false,
@@ -665,6 +784,7 @@ impl Tower {
                     OptionField::Lives,
                     OptionField::WaveBonus,
                     OptionField::EarlyBonus,
+                    OptionField::Interest,
                     OptionField::KillReward,
                     OptionField::WavesToWin,
                     OptionField::MapTheme,
@@ -769,6 +889,64 @@ impl Tower {
         ]
     }
 
+    fn campaign_buttons(&self, tr: Translate) -> Vec<Button<Act>> {
+        let mut out = Vec::new();
+        for i in 0..MISSIONS.len() {
+            let col = (i % 3) as f32;
+            let row = (i / 3) as f32;
+            let r = rect(170.0 + 315.0 * col, 130.0 + 88.0 * row, 300.0, 80.0);
+            out.push(Button::new(Act::StartCampaign(i), r, "").enabled(self.campaign_unlocked[i]));
+        }
+        out.push(Button::new(
+            Act::CloseCampaign,
+            rect(520.0, 674.0, 240.0, 40.0),
+            tr("Torna all'arcade"),
+        ));
+        out
+    }
+
+    fn mode_buttons(&self, tr: Translate) -> Vec<Button<Act>> {
+        let mut out = Vec::new();
+        let modes = [
+            (Mode::Arcade, Act::ModeSelect(Mode::Arcade)),
+            (Mode::Daily, Act::ModeSelect(Mode::Daily)),
+            (Mode::BossRush, Act::ModeSelect(Mode::BossRush)),
+            (Mode::Heroic, Act::ModeSelect(Mode::Heroic)),
+        ];
+        for (i, (mode, act)) in modes.into_iter().enumerate() {
+            let b = Button::new(
+                act,
+                rect(125.0 + 210.0 * i as f32, 598.0, 190.0, 34.0),
+                tr(mode.name()),
+            );
+            out.push(if self.mode == mode { b.primary() } else { b });
+        }
+        let b = Button::new(
+            Act::OpenCampaign,
+            rect(125.0 + 210.0 * 4.0, 598.0, 190.0, 34.0),
+            tr("Campagna"),
+        );
+        out.push(if matches!(self.mode, Mode::Campaign(_)) {
+            b.primary()
+        } else {
+            b
+        });
+        out
+    }
+
+    fn relic_buttons(&self, tr: Translate, offer: &[u8]) -> Vec<Button<Act>> {
+        let mut out = Vec::new();
+        for (i, id) in offer.iter().enumerate() {
+            let (name, _) = super::sim::RELICS[(*id as usize).min(super::sim::RELICS.len() - 1)];
+            out.push(Button::new(
+                Act::Relic(i),
+                rect(330.0 + 220.0 * i as f32, 420.0, 200.0, 54.0),
+                tr(name),
+            ));
+        }
+        out
+    }
+
     fn buttons(&self, tr: Translate) -> Vec<Button<Act>> {
         let mut out = Vec::new();
         let Some(sim) = &self.sim else {
@@ -778,6 +956,10 @@ impl Tower {
             if self.bestiary_open {
                 return self.bestiary_buttons(tr);
             }
+            if self.campaign_open {
+                return self.campaign_buttons(tr);
+            }
+            out.extend(self.mode_buttons(tr));
             for i in 0..3 {
                 out.push(Button::new(Act::PickMap(i), card(i), ""));
             }
@@ -797,34 +979,54 @@ impl Tower {
             }
             out.push(Button::new(
                 Act::Menu,
-                rect(135.0, 642.0, 150.0, 50.0),
+                rect(155.0, 654.0, 90.0, 44.0),
                 tr("Altri giochi"),
             ));
             out.push(Button::new(
                 Act::Options,
-                rect(300.0, 642.0, 150.0, 50.0),
+                rect(253.0, 654.0, 110.0, 44.0),
                 tr("Opzioni"),
             ));
             out.push(Button::new(
                 Act::Bestiary,
-                rect(465.0, 642.0, 170.0, 50.0),
+                rect(371.0, 654.0, 130.0, 44.0),
                 tr("Bestiario"),
             ));
             out.push(Button::new(
                 Act::NewMaps,
-                rect(650.0, 642.0, 190.0, 50.0),
+                rect(509.0, 654.0, 150.0, 44.0),
                 tr("Nuove mappe"),
             ));
+            if self.saved.is_some() {
+                out.push(
+                    Button::new(
+                        Act::ResumeSaved,
+                        rect(667.0, 654.0, 150.0, 44.0),
+                        tr("Riprendi partita"),
+                    )
+                    .primary(),
+                );
+            }
             out.push(
                 Button::new(
                     Act::Start,
-                    rect(855.0, 642.0, 260.0, 50.0),
+                    rect(825.0, 654.0, 290.0, 44.0),
                     tr("Alla battaglia!"),
                 )
                 .primary(),
             );
             return out;
         };
+        if let Some(offer) = &sim.relic_offer {
+            return self.relic_buttons(tr, offer);
+        }
+        if self.preview_open {
+            return vec![Button::new(
+                Act::ClosePreview,
+                rect(520.0, 654.0, 240.0, 44.0),
+                tr("Chiudi"),
+            )];
+        }
         let side = rect(520.0, 0.0, 240.0, 46.0);
         let stacked = |i: f32| rect(side.x, 392.0 + i * 56.0, side.w, side.h);
         match sim.outcome {
@@ -898,6 +1100,27 @@ impl Tower {
                     .enabled(can),
                 );
             }
+            let ready = tower.ability_wait <= 0.0;
+            let ability_label = if ready {
+                trf(tr, "Abilità: {}", &[&tr(ability_name(tower.kind))])
+            } else {
+                trf(
+                    tr,
+                    "{} fra {} s",
+                    &[
+                        &tr(ability_name(tower.kind)),
+                        &(tower.ability_wait.ceil() as u32),
+                    ],
+                )
+            };
+            out.push(
+                Button::new(
+                    Act::Ability,
+                    rect(r.x + 12.0, r.y + popup_ability_y(n), r.w - 24.0, 28.0),
+                    ability_label,
+                )
+                .enabled(ready),
+            );
             out.push(Button::new(
                 Act::Aim,
                 rect(r.x + 12.0, r.y + popup_aim_y(n), r.w - 24.0, 28.0),
@@ -906,7 +1129,7 @@ impl Tower {
             out.push(Button::new(
                 Act::Sell,
                 rect(r.x + 12.0, r.y + popup_sell_y(n), r.w - 24.0, 28.0),
-                trf(tr, "Vendi: +{}", &[&tower.sell_value()]),
+                trf(tr, "Vendi: +{}", &[&sim.sell_refund(i)]),
             ));
         }
         let auto = Button::new(Act::AutoStart, rect(1054.0, 16.0, 68.0, 38.0), "AUTO");
@@ -915,10 +1138,15 @@ impl Tower {
         } else {
             auto
         });
+        let speed_label = if self.speed.fract() == 0.0 {
+            format!("×{}", self.speed as u32)
+        } else {
+            format!("×{:.1}", self.speed)
+        };
         out.push(Button::new(
             Act::Speed,
             rect(1130.0, 16.0, 62.0, 38.0),
-            format!("×{}", self.speed),
+            speed_label,
         ));
         out.push(Button::new(
             Act::Pause,
@@ -927,16 +1155,21 @@ impl Tower {
         ));
         for (i, kind) in TowerKind::ALL.into_iter().enumerate() {
             let b = Button::new(Act::Kind(kind), tower_card(i), "");
-            out.push(b.enabled(sim.gold >= tuned_build_cost(kind, &sim.config)));
+            out.push(b.enabled(sim.kind_allowed(kind) && sim.gold >= sim.build_cost(kind)));
         }
         out.push(
             Button::new(Act::Meteor, rect(24.0, 698.0, 84.0, 84.0), "")
-                .enabled(sim.meteor_wait <= 0.0),
+                .enabled(sim.allow_magic && sim.meteor_wait <= 0.0),
         );
         out.push(
             Button::new(Act::Freeze, rect(118.0, 698.0, 84.0, 84.0), "")
-                .enabled(sim.freeze_wait <= 0.0),
+                .enabled(sim.allow_magic && sim.freeze_wait <= 0.0),
         );
+        out.push(Button::new(
+            Act::Preview,
+            rect(1022.0, 684.0, 240.0, 56.0),
+            "",
+        ));
         let label = if sim.wave == 0 {
             tr("Prima ondata")
         } else if sim.countdown.is_finite() {
@@ -955,8 +1188,10 @@ impl Tower {
     fn act(&mut self, act: Act, ctx: &mut Ctx) {
         match act {
             Act::PickMap(i) => {
-                self.pick = i;
-                self.woods = plant(&self.choices[i]);
+                if i < self.choices.len() {
+                    self.pick = i;
+                    self.woods = plant(&self.choices[i]);
+                }
             }
             Act::PickLevel(i) => self.difficulty = Difficulty::ALL[i],
             Act::PickLength(length) => {
@@ -971,23 +1206,137 @@ impl Tower {
                 self.woods = plant(&self.choices[0]);
             }
             Act::Start => {
-                let map = &self.choices[self.pick];
-                self.sim = Some(Sim::with_options(
-                    map.seed,
-                    map.theme,
-                    map.length,
-                    self.difficulty,
-                    self.config,
-                ));
-                self.speed = 1;
+                if let Some(path) = &self.save_path {
+                    let _ = std::fs::remove_file(path);
+                }
+                self.saved = None;
+                self.autosave_tick = 0.0;
+                let (seed, theme, length, difficulty, config) = match self.mode {
+                    Mode::Campaign(i) => {
+                        let sim = campaign::start(i);
+                        let Some(sim) = sim else { return };
+                        self.sim = Some(sim);
+                        self.speed = 1.0;
+                        self.paused = false;
+                        self.options_open = false;
+                        self.campaign_open = false;
+                        self.preview_open = false;
+                        self.recorded = false;
+                        self.new_record = false;
+                        self.banner = Some((
+                            (ctx.tr)("Missione della campagna: difendi il castello"),
+                            0.0,
+                        ));
+                        return;
+                    }
+                    Mode::Daily => {
+                        let day = today_days();
+                        let (seed, theme, length, difficulty) = daily_plan(day);
+                        let config = GameConfig {
+                            waves_to_win: 20,
+                            lives: 20,
+                            map_theme: theme as u8 + 1,
+                            ..Default::default()
+                        };
+                        (seed, theme, length, difficulty, config)
+                    }
+                    Mode::BossRush => {
+                        let map = &self.choices[self.pick];
+                        let mut config = self.config;
+                        config.waves_to_win = 10;
+                        config.map_theme = map.theme as u8 + 1;
+                        (map.seed, map.theme, map.length, self.difficulty, config)
+                    }
+                    Mode::Heroic => {
+                        let map = &self.choices[self.pick];
+                        let mut config = self.config;
+                        config.map_theme = map.theme as u8 + 1;
+                        (map.seed, map.theme, map.length, self.difficulty, config)
+                    }
+                    Mode::Arcade => {
+                        let map = &self.choices[self.pick];
+                        (
+                            map.seed,
+                            map.theme,
+                            map.length,
+                            self.difficulty,
+                            self.config,
+                        )
+                    }
+                };
+                let mut sim = Sim::with_options(seed, theme, length, difficulty, config);
+                if self.mode == Mode::BossRush {
+                    sim.boss_rush = true;
+                    sim.gold += 180;
+                } else if self.mode == Mode::Heroic {
+                    sim.heroic = true;
+                }
+                self.sim = Some(sim);
+                self.speed = 1.0;
                 self.paused = false;
                 self.options_open = false;
+                self.campaign_open = false;
+                self.preview_open = false;
                 self.recorded = false;
                 self.new_record = false;
-                self.banner = Some((
-                    (ctx.tr)("Costruisci le prime torri, poi chiama l'ondata"),
-                    0.0,
-                ));
+                let text = match self.mode {
+                    Mode::Daily => "Sfida del giorno: mappa e nemici fissi per oggi",
+                    Mode::BossRush => "Boss rush: un boss a ogni ondata!",
+                    Mode::Heroic => "Modalità eroica: torri più care, nemici più veloci",
+                    _ => "Costruisci le prime torri, poi chiama l'ondata",
+                };
+                self.banner = Some(((ctx.tr)(text), 0.0));
+            }
+            Act::ModeSelect(mode) => {
+                self.mode = mode;
+                self.campaign_open = false;
+                if mode == Mode::Daily {
+                    let day = today_days();
+                    let (seed, theme, length, _) = daily_plan(day);
+                    self.choices = vec![Map::generate_with(seed, theme, length)];
+                    self.pick = 0;
+                    self.woods = plant(&self.choices[0]);
+                } else if !self.options_open && self.choices.len() < 3 {
+                    self.choices = new_choices(&mut self.rng, self.length, self.config.map_theme);
+                    self.pick = 0;
+                    self.woods = plant(&self.choices[0]);
+                }
+            }
+            Act::OpenCampaign => {
+                self.campaign_open = true;
+                self.options_open = false;
+                self.bestiary_open = false;
+                for (i, unlocked) in self.campaign_unlocked.iter_mut().enumerate() {
+                    *unlocked = campaign::unlocked(ctx.records, i);
+                }
+            }
+            Act::CloseCampaign => {
+                self.campaign_open = false;
+                if matches!(self.mode, Mode::Campaign(_)) {
+                    self.mode = Mode::Arcade;
+                }
+            }
+            Act::ResumeSaved => {
+                let Some(saved) = self.saved.take() else {
+                    return;
+                };
+                self.mode = saved.mode;
+                self.sim = Some(saved.sim);
+                self.speed = 1.0;
+                self.paused = false;
+                self.placing = None;
+                self.selected = None;
+                self.aiming_meteor = false;
+                self.preview_open = false;
+                self.recorded = false;
+                self.new_record = false;
+                self.autosave_tick = 0.0;
+                self.banner = Some(((ctx.tr)("Partita ripristinata"), 0.0));
+            }
+            Act::StartCampaign(i) => {
+                self.mode = Mode::Campaign(i);
+                self.campaign_open = false;
+                self.act(Act::Start, ctx);
             }
             Act::Options => {
                 self.options_open = true;
@@ -1068,21 +1417,59 @@ impl Tower {
                     sim.next_wave();
                 }
             }
-            Act::Speed => self.speed = self.speed % 3 + 1,
+            Act::Speed => {
+                self.speed = match self.speed {
+                    s if s < 0.75 => 1.0,
+                    s if s < 1.5 => 2.0,
+                    s if s < 2.5 => 3.0,
+                    _ => 0.5,
+                };
+            }
+            Act::Relic(choice) => {
+                if let Some(sim) = &mut self.sim {
+                    sim.choose_relic(choice);
+                }
+            }
+            Act::Ability => {
+                if let Some(sim) = &mut self.sim
+                    && let Some(i) = self.selected.and_then(|cell| sim.tower_at(cell))
+                {
+                    sim.cast_ability(i);
+                }
+            }
+            Act::Preview => {
+                self.preview_open = !self.preview_open;
+                self.placing = None;
+                self.selected = None;
+            }
+            Act::ClosePreview => self.preview_open = false,
             Act::Pause => self.paused = true,
             Act::Resume => self.paused = false,
             Act::Again => {
                 self.record(ctx.records);
+                let mode = self.mode;
                 self.sim = None;
                 self.placing = None;
                 self.selected = None;
                 self.aiming_meteor = false;
+                self.preview_open = false;
                 self.sparks.clear();
                 self.floaters.clear();
                 self.flashes.clear();
                 self.corpses.clear();
                 self.banner = None;
-                self.act(Act::NewMaps, ctx);
+                match mode {
+                    Mode::Campaign(i) => {
+                        self.act(Act::StartCampaign(i), ctx);
+                    }
+                    Mode::Daily | Mode::BossRush | Mode::Heroic => {
+                        self.act(Act::Start, ctx);
+                    }
+                    Mode::Arcade => {
+                        self.act(Act::NewMaps, ctx);
+                        self.act(Act::Start, ctx);
+                    }
+                }
             }
             Act::Menu => {
                 self.record(ctx.records);
@@ -1123,15 +1510,89 @@ impl Tower {
         if self.config.sandbox() {
             return;
         }
-        let score = records.raise(|r| &mut r.tower_score, sim.score);
-        let wave = records.raise(|r| &mut r.tower_wave, sim.wave);
-        let d = self.difficulty as usize;
-        let level_score = records.raise(|r| &mut r.tower_best_score[d], sim.score);
-        let level_wave = records.raise(|r| &mut r.tower_best_wave[d], sim.wave);
-        self.new_record |= score || wave || level_score || level_wave;
+        match self.mode {
+            Mode::Arcade => {
+                let score = records.raise(|r| &mut r.tower_score, sim.score);
+                let wave = records.raise(|r| &mut r.tower_wave, sim.wave);
+                let d = self.difficulty as usize;
+                let level_score = records.raise(|r| &mut r.tower_best_score[d], sim.score);
+                let level_wave = records.raise(|r| &mut r.tower_best_wave[d], sim.wave);
+                self.new_record |= score || wave || level_score || level_wave;
+            }
+            Mode::Daily => {
+                let day = today_days();
+                let new = records.daily_score(day, sim.score);
+                self.new_record |= new;
+            }
+            Mode::Campaign(i) => {
+                let stars = campaign::stars_for(sim);
+                if stars > 0 {
+                    let new = records.campaign_star(i, stars);
+                    self.new_record |= new;
+                    for (j, unlocked) in self.campaign_unlocked.iter_mut().enumerate() {
+                        *unlocked = campaign::unlocked(records, j);
+                    }
+                    if stars == 3 {
+                        records.unlock(4);
+                    }
+                }
+            }
+            _ => {}
+        }
+        // Obiettivi locali.
+        if sim.outcome == Outcome::Won {
+            records.unlock(0);
+            if sim.lives >= sim.config.lives {
+                records.unlock(2);
+            }
+            if sim.boss_rush && sim.wave >= 10 {
+                records.unlock(5);
+            }
+        }
+        if sim.wave >= 30 {
+            records.unlock(1);
+        }
+        if sim.score >= 10_000 {
+            records.unlock(3);
+        }
     }
 
     /// Trasforma gli eventi della partita in luci e particelle.
+    fn autosave(&mut self, dt: f32) {
+        let Some(path) = self.save_path.clone() else {
+            return;
+        };
+        let Some(sim) = self.sim.as_ref() else { return };
+        if sim.outcome != Outcome::Playing {
+            let _ = std::fs::remove_file(&path);
+            return;
+        }
+        if sim.wave == 0 && sim.towers.is_empty() {
+            return;
+        }
+        self.autosave_tick += dt;
+        if self.autosave_tick < 1.5 {
+            return;
+        }
+        self.autosave_tick = 0.0;
+        let mut snapshot = sim.clone();
+        snapshot.fx.clear();
+        let saved = SavedGame {
+            sim: snapshot,
+            mode: self.mode,
+        };
+        let Ok(bytes) = serde_json::to_vec(&saved) else {
+            return;
+        };
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let partial = path.with_extension("json.part");
+        if std::fs::write(&partial, bytes).is_ok() {
+            let _ = std::fs::rename(&partial, &path);
+        }
+    }
+
     fn show(&mut self, fx: Fx, tr: Translate) {
         let rng = &mut self.rng;
         let o = ORIGIN;
@@ -1316,6 +1777,22 @@ impl Tower {
                     .burst(rng, Glow::Arcane, center, 16, 170.0, 13.0);
                 self.shake = self.shake.max(0.22);
             }
+            Fx::BossPhase(kind, phase) => {
+                let text = trf(tr, "{}: fase {}", &[&tr(kind.name()), &phase]);
+                self.banner = Some((text, 0.0));
+            }
+            Fx::Sandstorm => {
+                self.banner = Some((tr("Tempesta di sabbia: gittata ridotta!"), 0.0));
+            }
+            Fx::Blizzard => {
+                self.banner = Some((tr("Tormenta: i nemici rallentano!"), 0.0));
+            }
+            Fx::Eruption(pos) => {
+                self.flashes.push((Flash::Ring(pos, 1.6, 0xFF_80_30), 0.0));
+                self.sparks
+                    .burst(rng, Glow::Fire, at(pos, 0.2), 24, 180.0, 18.0);
+                self.shake = self.shake.max(0.35);
+            }
             Fx::Shock(pos, radius) => {
                 self.flashes
                     .push((Flash::Ring(pos, radius, 0x90_D0_FF), 0.0));
@@ -1475,7 +1952,7 @@ impl Game for Tower {
         for (flash, age) in &mut self.flashes {
             // La meteora cade col tempo della partita, non dell'orologio.
             let falling = matches!(flash, Flash::Meteor(_));
-            *age += dt * if falling { self.speed as f32 } else { 1.0 };
+            *age += dt * if falling { self.speed } else { 1.0 };
         }
         self.flashes.retain(|(flash, age)| {
             *age < match flash {
@@ -1496,8 +1973,11 @@ impl Game for Tower {
                 self.banner = None;
             }
         }
+        if self.preview_open {
+            return;
+        }
         let Some(sim) = &mut self.sim else { return };
-        self.spare += dt * self.speed as f32;
+        self.spare += dt * self.speed;
         // Se il disegno resta indietro si rallenta, non si recupera.
         let mut steps = 0;
         let mut fx = Vec::new();
@@ -1601,6 +2081,7 @@ impl Game for Tower {
             self.selected = None;
             self.aiming_meteor = false;
             if !self.config.sandbox()
+                && self.mode == Mode::Arcade
                 && self
                     .sim
                     .as_ref()
@@ -1610,6 +2091,7 @@ impl Game for Tower {
             }
             ctx.records.save();
         }
+        self.autosave(dt);
     }
 
     fn input(&mut self, input: &Input, ctx: &mut Ctx) {
@@ -1636,6 +2118,11 @@ impl Game for Tower {
                 }
                 if !self.playing()
                     || Self::over_ui(mouse)
+                    || self.preview_open
+                    || self
+                        .sim
+                        .as_ref()
+                        .is_some_and(|sim| sim.relic_offer.is_some())
                     || self.popup().is_some_and(|r| r.has(mouse))
                 {
                     return;
@@ -1649,7 +2136,8 @@ impl Game for Tower {
                     }
                 } else if let Some(kind) = self.placing {
                     // Resta in mano finché c'è oro: si costruisce in serie.
-                    if sim.build(kind, cell) && sim.gold < tuned_build_cost(kind, &sim.config) {
+                    let cost = sim.build_cost(kind);
+                    if sim.build(kind, cell) && sim.gold < cost {
                         self.placing = None;
                     } else if tower.is_some() {
                         self.placing = None;
@@ -1660,30 +2148,54 @@ impl Game for Tower {
                 }
             }
             Input::Key(key) => {
-                let act = match key {
-                    Key::Char(c @ '1'..='8') if self.playing() => TowerKind::ALL
-                        .get(*c as usize - '1' as usize)
-                        .copied()
-                        .map(Act::Kind),
-                    Key::Char('m') if self.playing() => Some(Act::Meteor),
-                    Key::Char('g') if self.playing() => Some(Act::Freeze),
-                    Key::Char('f') if self.playing() => Some(Act::Speed),
-                    Key::Char('u') if self.playing() => Some(Act::Upgrade(0)),
-                    Key::Char('v') if self.playing() => Some(Act::Sell),
-                    Key::Char('a') if self.playing() => Some(Act::AutoStart),
-                    Key::Char('p') if self.paused => Some(Act::Resume),
-                    Key::Char('p') if self.playing() => Some(Act::Pause),
-                    Key::Space | Key::Enter if self.playing() => Some(Act::Wave),
-                    Key::Space | Key::Enter if self.paused => Some(Act::Resume),
-                    Key::Space | Key::Enter
-                        if self.sim.is_none() && !self.options_open && !self.bestiary_open =>
-                    {
-                        Some(Act::Start)
+                let relic = self
+                    .sim
+                    .as_ref()
+                    .is_some_and(|sim| sim.relic_offer.is_some());
+                let act = if relic {
+                    match key {
+                        Key::Char(c @ '1'..='3') => Some(Act::Relic(*c as usize - '1' as usize)),
+                        _ => None,
                     }
-                    _ => None,
+                } else if self.preview_open {
+                    match key {
+                        Key::Char('b') | Key::Char('p') | Key::Space | Key::Enter => {
+                            Some(Act::ClosePreview)
+                        }
+                        _ => None,
+                    }
+                } else {
+                    match key {
+                        Key::Char(c @ '1'..='8') if self.playing() => TowerKind::ALL
+                            .get(*c as usize - '1' as usize)
+                            .copied()
+                            .map(Act::Kind),
+                        Key::Char('m') if self.playing() => Some(Act::Meteor),
+                        Key::Char('g') if self.playing() => Some(Act::Freeze),
+                        Key::Char('f') if self.playing() => Some(Act::Speed),
+                        Key::Char('u') if self.playing() => Some(Act::Upgrade(0)),
+                        Key::Char('t') if self.playing() => Some(Act::Aim),
+                        Key::Char('v') if self.playing() => Some(Act::Sell),
+                        Key::Char('q') if self.playing() => Some(Act::Ability),
+                        Key::Char('b') if self.playing() => Some(Act::Preview),
+                        Key::Char('a') if self.playing() => Some(Act::AutoStart),
+                        Key::Char('p') if self.paused => Some(Act::Resume),
+                        Key::Char('p') if self.playing() => Some(Act::Pause),
+                        Key::Space | Key::Enter if self.playing() => Some(Act::Wave),
+                        Key::Space | Key::Enter if self.paused => Some(Act::Resume),
+                        Key::Space | Key::Enter
+                            if self.sim.is_none()
+                                && !self.options_open
+                                && !self.bestiary_open
+                                && !self.campaign_open =>
+                        {
+                            Some(Act::Start)
+                        }
+                        _ => None,
+                    }
                 };
                 let ready = act.is_some_and(|act| {
-                    matches!(act, Act::Upgrade(_) | Act::Sell)
+                    matches!(act, Act::Upgrade(_) | Act::Sell | Act::Ability | Act::Aim)
                         || self
                             .buttons(ctx.tr)
                             .iter()
@@ -1697,6 +2209,14 @@ impl Game for Tower {
     }
 
     fn escape(&mut self) -> bool {
+        if self.preview_open {
+            self.preview_open = false;
+            return true;
+        }
+        if self.campaign_open {
+            self.campaign_open = false;
+            return true;
+        }
         if self.options_open {
             self.options_open = false;
             return true;
@@ -1770,7 +2290,11 @@ impl Game for Tower {
                 None => self.draw_setup(p, tr, mouse, records),
             },
             Layer::Dialog => {
-                if self.sim.is_none() && !self.options_open && !self.bestiary_open {
+                if self.sim.is_none()
+                    && !self.options_open
+                    && !self.bestiary_open
+                    && !self.campaign_open
+                {
                     // Miniature dei temi, sopra i pannelli della scelta.
                     for (i, map) in self.choices.iter().enumerate() {
                         let r = card(i);
@@ -1872,13 +2396,13 @@ impl Tower {
             }
         } else if let Some(i) = self.selected.and_then(|cell| sim.tower_at(cell)) {
             let tower = &sim.towers[i];
-            self.draw_range(p, tower.cell, tower.stats().range, true);
+            self.draw_range(p, tower.cell, sim.effective_stats(i).range, true);
         } else if on_field
             && let Some(cell) = self.tower_under(mouse)
             && let Some(i) = sim.tower_at(cell)
         {
             let tower = &sim.towers[i];
-            self.draw_range(p, tower.cell, tower.stats().range, true);
+            self.draw_range(p, tower.cell, sim.effective_stats(i).range, true);
         }
         if self.aiming_meteor && on_field {
             let (x, y) = Self::world(mouse);
@@ -1958,6 +2482,12 @@ impl Tower {
         }
         let entry = (-0.35, map.line[0].1);
         items.push((entry.1 + 0.15, entry, Item::Portal));
+        if let Some(route) = &map.branch
+            && let Some(first) = route.first()
+        {
+            let entry = (-0.35, first.1 as f32 + 0.5);
+            items.push((entry.1 + 0.15, entry, Item::Portal));
+        }
         let gate = (COLS as f32 + 0.42, map.line[map.line.len() - 1].1);
         items.push((gate.1 + 0.4, gate, Item::Castle));
         if let Some(sim) = &self.sim {
@@ -2026,6 +2556,20 @@ impl Tower {
                         let top = self.at(pos.0, pos.1, muzzle(t.kind, t.display_level()));
                         let r = 20.0 + 18.0 * t.kick;
                         p.glow(light, top, r, r, 0.25 + 0.6 * t.kick);
+                    }
+                    // Badge dell'abilità attiva: cerchio d'attesa o pronto.
+                    let selected = self.selected == Some(t.cell);
+                    if selected || t.ability_wait > 0.0 {
+                        let (bx, by) = (c.0 + 22.0, c.1 - 34.0);
+                        p.disc(bx, by + 2.0, 10.0, hexa(0, 0.45));
+                        p.disc(bx, by, 9.0, hex(0x24_20_33));
+                        if t.ability_wait > 0.0 {
+                            let part = t.ability_wait / ABILITY_COOLDOWN;
+                            p.pie(bx, by, 9.0, part, hexa(0x90_90_B0, 0.55));
+                        } else {
+                            p.disc(bx, by, 6.0, hex(GOLD));
+                            p.glow(Glow::Gold, (bx, by), 16.0, 16.0, 0.55);
+                        }
                     }
                 }
                 Item::Enemy(e) => {
@@ -2222,6 +2766,22 @@ impl Tower {
         if sim.freeze_time > 0.0 {
             p.flood(hexa(0x90_D0_FF, 0.10 * (sim.freeze_time / 0.6).min(1.0)));
         }
+        if sim.sandstorm > 0.0 {
+            p.flood(hexa(0xD8_98_48, 0.10));
+            for i in 0..18 {
+                let y = (self.clock * 90.0 + i as f32 * 47.0) % 800.0;
+                let x = (i as f32 * 137.0 + self.clock * 60.0).rem_euclid(1280.0);
+                p.polyline(&[(x, y), (x + 46.0, y + 16.0)], 2.0, hexa(0xFF_E0_B0, 0.22));
+            }
+        }
+        if sim.blizzard > 0.0 {
+            p.flood(hexa(0xB8_E0_FF, 0.11));
+            for i in 0..26 {
+                let y = (self.clock * 70.0 + i as f32 * 53.0) % 800.0;
+                let x = (i as f32 * 101.0 - self.clock * 40.0).rem_euclid(1280.0);
+                p.disc(x, y, 2.2, hexa(0xFF_FF_FF, 0.45));
+            }
+        }
     }
 
     fn draw_hud(&self, p: &mut Painter, tr: Translate, mouse: (f32, f32), sim: &Sim) {
@@ -2259,12 +2819,109 @@ impl Tower {
             p.sprite(icon, 0, (x, 35.0), 34.0 * beat, 1.0);
             p.text((x + 24.0, 35.0), 20.0, hex(color), Align::Left, true, text);
         }
+        // Modalità e regola del tema, con il clima attivo.
+        let mut theme_line = format!("{} · {}", tr(self.mode.name()), tr(sim.map.theme.rule()));
+        if sim.sandstorm > 0.0 {
+            theme_line.push_str(" · ");
+            theme_line.push_str(&tr("Tempesta di sabbia"));
+        }
+        if sim.blizzard > 0.0 {
+            theme_line.push_str(" · ");
+            theme_line.push_str(&tr("Tormenta"));
+        }
+        p.round(rect(662.0, 10.0, 382.0, 42.0), 10.0, hexa(0x14_10_1E, 0.55));
+        p.text(
+            (672.0, 24.0),
+            11.0,
+            hex(DIM),
+            Align::Left,
+            false,
+            theme_line,
+        );
+        if sim.sandstorm > 0.0 || sim.blizzard > 0.0 || sim.heroic || !sim.allow_magic {
+            let mut tags = Vec::new();
+            if sim.sandstorm > 0.0 {
+                tags.push(tr("Gittata -20%"));
+            }
+            if sim.blizzard > 0.0 {
+                tags.push(tr("Nemici -15%"));
+            }
+            if sim.heroic {
+                tags.push(tr("Eroica"));
+            }
+            if !sim.allow_magic {
+                tags.push(tr("Niente magie"));
+            }
+            p.text(
+                (672.0, 40.0),
+                11.0,
+                hex(GOLD),
+                Align::Left,
+                true,
+                tags.join(" · "),
+            );
+        }
+        // Barra del boss con indicatori delle fasi.
+        if let Some(boss) = sim
+            .enemies
+            .iter()
+            .filter(|e| e.kind.boss() && e.hp > 0.0)
+            .max_by(|a, b| (a.hp / a.max_hp.max(0.01)).total_cmp(&(b.hp / b.max_hp.max(0.01))))
+        {
+            let r = rect(380.0, 66.0, 520.0, 48.0);
+            p.panel(r, 12.0);
+            p.text(
+                (r.x + 16.0, r.y + 15.0),
+                15.0,
+                hex(GOLD),
+                Align::Left,
+                true,
+                tr(boss.kind.name()),
+            );
+            let max_phases = if boss.kind == EnemyKind::Leviathan {
+                3
+            } else {
+                2
+            };
+            let phase_text = trf(
+                tr,
+                "Fase {}/{}",
+                &[&(boss.phase + 1).min(max_phases), &max_phases],
+            );
+            p.text(
+                (r.x + r.w - 55.0, r.y + 15.0),
+                12.0,
+                hex(DIM),
+                Align::Center,
+                true,
+                phase_text,
+            );
+            let part = (boss.hp / boss.max_hp.max(0.01)).clamp(0.0, 1.0);
+            p.bar(
+                rect(r.x + 16.0, r.y + 28.0, r.w - 32.0, 10.0),
+                part,
+                hex(if part > 0.5 { 0xE0_5C_40 } else { 0xF0_40_40 }),
+            );
+            if boss.shield > 0.0 {
+                let sp = (boss.shield / boss.shield_max.max(0.01)).clamp(0.0, 1.0);
+                p.bar(
+                    rect(r.x + 16.0, r.y + 39.0, r.w - 32.0, 4.0),
+                    sp,
+                    hex(0x4A_F0_FF),
+                );
+            }
+            for i in 0..max_phases {
+                let x = r.x + r.w - 70.0 + 22.0 * i as f32;
+                let on = boss.phase > i;
+                p.disc(x, r.y + 39.0, 5.0, hex(if on { GOLD } else { 0x50_4A_60 }));
+            }
+        }
 
         p.panel(rect(214.0, 684.0, 792.0, 112.0), 14.0);
         let buttons = self.controls(tr, sim);
         for b in &buttons {
             match b.id {
-                Act::Kind(kind) => self.draw_card(p, sim, b, kind, mouse),
+                Act::Kind(kind) => self.draw_card(p, tr, sim, b, kind, mouse),
                 Act::Meteor => {
                     self.draw_spell(
                         p,
@@ -2295,7 +2952,7 @@ impl Tower {
         // Prossima ondata: chi arriva e quanti.
         p.panel(rect(1022.0, 684.0, 240.0, 56.0), 10.0);
         let mut squads: Vec<(EnemyKind, EnemyTraits, usize)> = Vec::new();
-        for entry in wave_enemies(sim.map.seed, sim.wave + 1) {
+        for entry in sim.wave_entries(sim.wave + 1) {
             match squads
                 .iter_mut()
                 .find(|(k, t, _)| *k == entry.kind && *t == entry.traits)
@@ -2325,10 +2982,18 @@ impl Tower {
                 draw_trait_pips(p, x + 16.0, 735.0, *traits);
             }
         }
+        p.text(
+            (1142.0, 695.0),
+            9.5,
+            hex(DIM),
+            Align::Center,
+            false,
+            tr("Clic: anteprima completa"),
+        );
         if squads.len() > 4 {
             p.text(
-                (1236.0, 706.0),
-                11.0,
+                (1142.0, 716.0),
+                10.0,
                 hex(DIM),
                 Align::Center,
                 true,
@@ -2340,12 +3005,12 @@ impl Tower {
             let a = (age * 4.0).min(1.0) * ((2.6 - age) * 2.0).min(1.0);
             let w = (text.chars().count() as f32 * 17.0 + 80.0).min(1000.0);
             p.round(
-                rect(640.0 - w / 2.0, 96.0, w, 54.0),
+                rect(640.0 - w / 2.0, 122.0, w, 54.0),
                 27.0,
                 hexa(0x14_10_1E, 0.72 * a),
             );
             p.text(
-                (640.0, 123.0),
+                (640.0, 149.0),
                 27.0,
                 hexa(GOLD, a),
                 Align::Center,
@@ -2363,7 +3028,7 @@ impl Tower {
 
         if let (Some(r), Some(i)) = (self.popup(), self.selected.and_then(|c| sim.tower_at(c))) {
             let tower = &sim.towers[i];
-            let s = tower.stats();
+            let s = sim.effective_stats(i);
             p.panel(r, 12.0);
             p.text(
                 (r.x + 14.0, r.y + 20.0),
@@ -2404,6 +3069,10 @@ impl Tower {
                     &[&(dps.round() as u32), &format!("{:.1}", s.range)],
                 )
             };
+            if !tower.kind.is_support() {
+                line.push_str(" · ");
+                line.push_str(&tr(s.damage_type.name()));
+            }
             if s.detects_camo {
                 line.push_str(" · ");
                 line.push_str(&tr("vede Camo"));
@@ -2416,13 +3085,31 @@ impl Tower {
                 false,
                 line,
             );
+            let synth = sim.synergy_names(i);
+            let mut second = trf(
+                tr,
+                "Sconfitti {} · Danno {}",
+                &[&tower.kills, &(tower.damage_done.round() as u32)],
+            );
+            if tower.slow_time > 0.0 {
+                second.push_str(&trf(
+                    tr,
+                    " · Rallenta {}s",
+                    &[&(tower.slow_time.round() as u32)],
+                ));
+            }
+            if !synth.is_empty() {
+                second.push_str(" · ");
+                let names: Vec<String> = synth.iter().map(|n| tr(n)).collect();
+                second.push_str(&names.join(", "));
+            }
             p.text(
                 (r.x + 14.0, r.y + 60.0),
-                12.0,
+                11.0,
                 hex(DIM),
                 Align::Left,
                 false,
-                trf(tr, "Nemici sconfitti: {}", &[&tower.kills]),
+                second,
             );
             let caption = tr(if sim.config.unlock_all_paths {
                 "Tutte le vie sono sbloccate fino a 5/5"
@@ -2438,7 +3125,7 @@ impl Tower {
                 caption,
             );
             for b in &buttons {
-                if matches!(b.id, Act::Upgrade(_) | Act::Sell | Act::Aim) {
+                if matches!(b.id, Act::Upgrade(_) | Act::Ability | Act::Sell | Act::Aim) {
                     b.draw(p, mouse);
                 }
             }
@@ -2452,7 +3139,7 @@ impl Tower {
             && let Some(i) = sim.tower_at(cell)
         {
             let tower = &sim.towers[i];
-            let s = tower.stats();
+            let s = sim.effective_stats(i);
             let mut line = if tower.kind.is_support() {
                 aura_line(tr, &s)
             } else {
@@ -2577,6 +3264,20 @@ impl Tower {
                     tr("Rallenta tutti i nemici per qualche secondo"),
                     String::new(),
                 ),
+                Act::Ability => {
+                    let Some(tower) = self
+                        .selected
+                        .and_then(|c| sim.tower_at(c))
+                        .and_then(|i| sim.towers.get(i))
+                    else {
+                        return;
+                    };
+                    (
+                        tr(ability_name(tower.kind)),
+                        tr("Abilità attiva della torre (Q)"),
+                        trf(tr, "Ricarica {} s", &[&(ABILITY_COOLDOWN as u32)]),
+                    )
+                }
                 _ => return,
             };
             let w = 330.0;
@@ -2597,6 +3298,7 @@ impl Tower {
     fn draw_card(
         &self,
         p: &mut Painter,
+        tr: Translate,
         sim: &Sim,
         b: &Button<Act>,
         kind: TowerKind,
@@ -2645,8 +3347,13 @@ impl Tower {
                 shade,
             );
         }
-        let cost = tuned_build_cost(kind, &sim.config);
-        let color = if sim.gold >= cost { GOLD } else { RED };
+        let cost = sim.build_cost(kind);
+        let allowed = sim.kind_allowed(kind);
+        let color = if allowed && sim.gold >= cost {
+            GOLD
+        } else {
+            RED
+        };
         p.sprite("coin", 0, (b.r.x + 64.0, b.r.y + 23.0), 16.0, shade);
         p.text(
             (b.r.x + 75.0, b.r.y + 23.0),
@@ -2656,6 +3363,16 @@ impl Tower {
             true,
             cost.to_string(),
         );
+        if !allowed {
+            p.text(
+                (b.r.x + b.r.w - 16.0, b.r.y + 36.0),
+                9.0,
+                hex(RED),
+                Align::Center,
+                true,
+                tr("limite"),
+            );
+        }
         let n = TowerKind::ALL.iter().position(|k| *k == kind).unwrap_or(0) + 1;
         p.text(
             (b.r.x + b.r.w - 12.0, b.r.y + 15.0),
@@ -2708,6 +3425,10 @@ impl Tower {
             self.draw_bestiary(p, tr, mouse);
             return;
         }
+        if self.campaign_open {
+            self.draw_campaign(p, tr, mouse, records);
+            return;
+        }
         p.flood(hexa(0x0C_0A_14, 0.45));
         p.panel(rect(125.0, 56.0, 1030.0, 682.0), 22.0);
         p.text(
@@ -2719,12 +3440,12 @@ impl Tower {
             tr("La difesa del castello"),
         );
         p.text(
-            (640.0, 140.0),
-            16.0,
+            (640.0, 138.0),
+            15.0,
             hex(DIM),
             Align::Center,
             false,
-            tr("Scegli il campo di battaglia: ogni percorso è generato apposta"),
+            tr(self.mode.note()),
         );
         for (i, map) in self.choices.iter().enumerate() {
             let r = card(i);
@@ -2750,19 +3471,34 @@ impl Tower {
                 true,
                 tr(map.theme.name()),
             );
-            let info = trf(
+            let mut info = trf(
                 tr,
                 "Percorso {} · curve {}",
                 &[&map.path.len(), &super::map::turns(&map.path)],
             );
+            if map.has_branch() {
+                info.push_str(" · ");
+                info.push_str(&tr("bivio"));
+            }
             p.text(
-                (r.center().0, r.y + 226.0),
+                (r.center().0, r.y + 222.0),
                 13.0,
                 hex(DIM),
                 Align::Center,
                 false,
                 info,
             );
+            let rule = tr(map.theme.rule());
+            for (line_i, line) in wrap_text(&rule, 34).into_iter().take(2).enumerate() {
+                p.text(
+                    (r.center().0, r.y + 242.0 + 15.0 * line_i as f32),
+                    10.5,
+                    hexa(GOLD, 0.85),
+                    Align::Center,
+                    false,
+                    line,
+                );
+            }
         }
         p.text(
             (640.0, 470.0),
@@ -2786,17 +3522,298 @@ impl Tower {
             }
         }
         let d = self.difficulty as usize;
-        if records.tower_best_score[d] > 0 || records.tower_wins[d] > 0 {
-            let best = trf(
+        let campaign_total: u32 = records
+            .tower_campaign_stars
+            .iter()
+            .map(|&s| u32::from(s))
+            .sum();
+        let achievements = (0..6).filter(|bit| records.has_achievement(*bit)).count();
+        let best = if self.mode == Mode::Daily {
+            let day = today_days();
+            if records.tower_daily_day == day && records.tower_daily_score > 0 {
+                trf(
+                    tr,
+                    "Sfida del giorno {}: {} punti",
+                    &[&date_label(day), &grouped(records.tower_daily_score)],
+                )
+            } else {
+                trf(tr, "Sfida del giorno {}", &[&date_label(day)])
+            }
+        } else if records.tower_best_score[d] > 0 || records.tower_wins[d] > 0 {
+            trf(
                 tr,
-                "Primato: {} punti, ondata {} · vittorie {}",
+                "Primato: {} punti, ondata {} · vittorie {} · Campagna {}/54 · Obiettivi {}/6",
                 &[
                     &grouped(records.tower_best_score[d]),
                     &records.tower_best_wave[d],
                     &records.tower_wins[d],
+                    &campaign_total,
+                    &achievements,
                 ],
+            )
+        } else {
+            trf(
+                tr,
+                "Campagna {}/54 · Obiettivi {}/6",
+                &[&campaign_total, &achievements],
+            )
+        };
+        p.text((640.0, 642.0), 12.5, hex(LEAF), Align::Center, false, best);
+    }
+
+    fn draw_campaign(&self, p: &mut Painter, tr: Translate, mouse: (f32, f32), records: &Records) {
+        p.flood(hexa(0x08_06_10, 0.72));
+        p.panel(rect(150.0, 56.0, 980.0, 682.0), 20.0);
+        p.text(
+            (640.0, 94.0),
+            28.0,
+            hex(GOLD),
+            Align::Center,
+            true,
+            tr("Campagna"),
+        );
+        p.text(
+            (640.0, 120.0),
+            12.5,
+            hex(DIM),
+            Align::Center,
+            false,
+            tr("Completa una missione per sbloccare la successiva · 3 stelle senza perdere vite"),
+        );
+        let buttons = self.campaign_buttons(tr);
+        for b in &buttons {
+            if let Act::StartCampaign(i) = b.id {
+                let r = b.r;
+                b.draw(p, mouse);
+                let Some(mission) = MISSIONS.get(i) else {
+                    continue;
+                };
+                let unlocked = self.campaign_unlocked[i];
+                let stars = records.tower_campaign_stars[i];
+                let ink = if unlocked { INK } else { 0x80_7A_80 };
+                p.text(
+                    (r.x + 14.0, r.y + 20.0),
+                    15.0,
+                    hex(if unlocked { GOLD } else { ink }),
+                    Align::Left,
+                    true,
+                    tr(mission.name),
+                );
+                let info = trf(
+                    tr,
+                    "{} · {} · {}",
+                    &[
+                        &tr(mission.theme.name()),
+                        &tr(mission.length.name()),
+                        &tr(mission.difficulty.name()),
+                    ],
+                );
+                p.text(
+                    (r.x + 16.0, r.y + 42.0),
+                    10.5,
+                    hex(ink),
+                    Align::Left,
+                    false,
+                    info,
+                );
+                p.text(
+                    (r.x + 16.0, r.y + 61.0),
+                    10.0,
+                    hex(if unlocked { DIM } else { 0x6A_64_6A }),
+                    Align::Left,
+                    false,
+                    if unlocked {
+                        trf(
+                            tr,
+                            "{} · {} ondate",
+                            &[&tr(mission.rule.name()), &mission.waves],
+                        )
+                    } else {
+                        tr("Bloccata: supera la missione precedente")
+                    },
+                );
+                for s in 0..3 {
+                    let icon = if s < stars { "star" } else { "star_off" };
+                    p.sprite(
+                        icon,
+                        0,
+                        (r.x + r.w - 68.0 + 21.0 * s as f32, r.y + 23.0),
+                        20.0,
+                        1.0,
+                    );
+                }
+                if stars > 0 {
+                    p.text(
+                        (r.x + r.w - 42.0, r.y + 61.0),
+                        10.0,
+                        hex(GOLD),
+                        Align::Center,
+                        true,
+                        tr(campaign::medal(stars)),
+                    );
+                }
+            } else {
+                b.draw(p, mouse);
+            }
+        }
+    }
+
+    fn draw_relic(&self, p: &mut Painter, tr: Translate, mouse: (f32, f32), offer: &[u8]) {
+        p.flood(hexa(0x08_06_10, 0.72));
+        p.panel(rect(260.0, 170.0, 760.0, 380.0), 20.0);
+        p.text(
+            (640.0, 214.0),
+            28.0,
+            hex(GOLD),
+            Align::Center,
+            true,
+            tr("Scegli una reliquia"),
+        );
+        p.text(
+            (640.0, 248.0),
+            13.0,
+            hex(DIM),
+            Align::Center,
+            false,
+            tr("Dopo ogni 5 ondate puoi scegliere un potenziamento permanente"),
+        );
+        for (i, id) in offer.iter().enumerate() {
+            let (name, about) = RELICS[(*id as usize).min(RELICS.len().saturating_sub(1))];
+            let about = tr(about);
+            let r = rect(300.0 + 230.0 * i as f32, 278.0, 210.0, 124.0);
+            p.panel(r, 14.0);
+            p.text(
+                (r.center().0, r.y + 26.0),
+                18.0,
+                hex(GOLD),
+                Align::Center,
+                true,
+                tr(name),
             );
-            p.text((640.0, 616.0), 14.0, hex(LEAF), Align::Center, false, best);
+            for (j, line) in wrap_text(&about, 26).into_iter().enumerate() {
+                p.text(
+                    (r.center().0, r.y + 54.0 + 18.0 * j as f32),
+                    12.5,
+                    hex(INK),
+                    Align::Center,
+                    false,
+                    line,
+                );
+            }
+            p.text(
+                (r.center().0, r.y + 108.0),
+                11.0,
+                hex(DIM),
+                Align::Center,
+                false,
+                format!("{} / {}", i + 1, offer.len()),
+            );
+        }
+        for b in self.relic_buttons(tr, offer) {
+            b.draw(p, mouse);
+        }
+    }
+
+    fn draw_preview(&self, p: &mut Painter, tr: Translate, mouse: (f32, f32), sim: &Sim) {
+        let entries = sim.wave_entries(sim.wave + 1);
+        let mut squads: Vec<(EnemyKind, EnemyTraits, usize)> = Vec::new();
+        for entry in &entries {
+            match squads
+                .iter_mut()
+                .find(|(k, t, _)| *k == entry.kind && *t == entry.traits)
+            {
+                Some((_, _, n)) => *n += 1,
+                None => squads.push((entry.kind, entry.traits, 1)),
+            }
+        }
+        p.flood(hexa(0x08_06_10, 0.72));
+        p.panel(rect(190.0, 96.0, 900.0, 560.0), 20.0);
+        p.text(
+            (640.0, 138.0),
+            28.0,
+            hex(GOLD),
+            Align::Center,
+            true,
+            trf(tr, "Anteprima ondata {}", &[&(sim.wave + 1)]),
+        );
+        p.text(
+            (640.0, 166.0),
+            12.5,
+            hex(DIM),
+            Align::Center,
+            false,
+            trf(
+                tr,
+                "{} nemici in {} gruppi",
+                &[&entries.len(), &squads.len()],
+            ),
+        );
+        for (i, (kind, traits, n)) in squads.iter().enumerate() {
+            let col = i % 2;
+            let row = i / 2;
+            let x = 230.0 + 430.0 * col as f32;
+            let y = 204.0 + 46.0 * row as f32;
+            if y > 610.0 {
+                break;
+            }
+            let (sheet, _) = enemy_sheet(*kind);
+            let unit = if kind.boss() { 24.0 } else { 40.0 };
+            let lift = if kind.stats().flies { 10.0 } else { 0.0 };
+            match enemy_tint(*kind) {
+                Some(tint) => p.sprite_tinted(sheet, 16, (x, y + lift), unit, 1.0, tint),
+                None => p.sprite(sheet, 16, (x, y + lift), unit, 1.0),
+            }
+            p.text(
+                (x + 30.0, y - 4.0),
+                14.0,
+                hex(if kind.boss() { GOLD } else { INK }),
+                Align::Left,
+                true,
+                format!("×{} {}", n, tr(kind.name())),
+            );
+            if traits.any() {
+                draw_trait_pips(p, x + 38.0, y + 18.0, *traits);
+                let mut names = Vec::new();
+                if traits.camo {
+                    names.push(tr("Camo"));
+                }
+                if traits.fortified {
+                    names.push(tr("Fortificato"));
+                }
+                if traits.regrow {
+                    names.push(tr("Rigenerante"));
+                }
+                if traits.shielded {
+                    names.push(tr("Scudato"));
+                }
+                if traits.splitter {
+                    names.push(tr("Sdoppiante"));
+                }
+                if traits.enraged {
+                    names.push(tr("Infuriato"));
+                }
+                p.text(
+                    (x + 60.0, y + 18.0),
+                    10.5,
+                    hex(DIM),
+                    Align::Left,
+                    false,
+                    names.join(" · "),
+                );
+            }
+        }
+        if entries.is_empty() {
+            p.text(
+                (640.0, 340.0),
+                16.0,
+                hex(DIM),
+                Align::Center,
+                false,
+                tr("Nessuna ondata successiva"),
+            );
+        }
+        for b in self.buttons(tr) {
+            b.draw(p, mouse);
         }
     }
 
@@ -2818,6 +3835,7 @@ impl Tower {
                     OptionField::Lives,
                     OptionField::WaveBonus,
                     OptionField::EarlyBonus,
+                    OptionField::Interest,
                     OptionField::KillReward,
                     OptionField::WavesToWin,
                     OptionField::MapTheme,
@@ -3018,6 +4036,26 @@ impl Tower {
             p.text((560.0, y), 14.0, hex(DIM), Align::Left, false, tr(label));
             p.text((770.0, y), 14.0, hex(GOLD), Align::Left, true, value);
         }
+        let notes = kind.resist_notes();
+        let resist_line = if notes.is_empty() {
+            tr("Nessuna resistenza o debolezza particolare")
+        } else {
+            let parts: Vec<String> = notes
+                .iter()
+                .map(|(dtype, mult)| trf(tr, "{} ×{}", &[&tr(dtype.name()), &format!("{mult:.2}")]))
+                .collect();
+            format!("{}: {}", tr("Resistenze"), parts.join(" · "))
+        };
+        for (i, line) in wrap_text(&resist_line, 82).into_iter().take(2).enumerate() {
+            p.text(
+                (640.0, 408.0 + 16.0 * i as f32),
+                11.5,
+                hex(if notes.is_empty() { DIM } else { GOLD }),
+                Align::Center,
+                false,
+                line,
+            );
+        }
         for (i, line) in wrap_text(&tr(kind.about()), 76).into_iter().enumerate() {
             p.text(
                 (640.0, 456.0 + 20.0 * i as f32),
@@ -3071,6 +4109,14 @@ impl Tower {
 
     fn draw_dialog(&self, p: &mut Painter, tr: Translate, mouse: (f32, f32), records: &Records) {
         let Some(sim) = &self.sim else { return };
+        if self.preview_open {
+            self.draw_preview(p, tr, mouse, sim);
+            return;
+        }
+        if let Some(offer) = &sim.relic_offer {
+            self.draw_relic(p, tr, mouse, offer);
+            return;
+        }
         let (title, color) = match sim.outcome {
             Outcome::Won => ("Vittoria!", GOLD),
             Outcome::Lost => ("Il castello è caduto", RED),
@@ -3102,14 +4148,16 @@ impl Tower {
                 hex(DIM),
                 Align::Center,
                 false,
-                tr("U potenzia · V vendi · tasto destro annulla"),
+                tr("Q abilità · T mira · U potenzia · V vendi · B anteprima · tasto destro annulla"),
             );
         } else {
-            let stars = match sim.lives {
+            let stars = match self.mode {
+                Mode::Campaign(_) => campaign::stars_for(sim),
                 _ if sim.outcome == Outcome::Lost => 0,
-                18.. => 3,
-                10.. => 2,
-                _ => 1,
+                _ if sim.lives >= 18 => 3,
+                _ if sim.lives >= 10 => 2,
+                _ if sim.outcome == Outcome::Won => 1,
+                _ => 0,
             };
             for i in 0..3 {
                 let icon = if i < stars { "star" } else { "star_off" };
@@ -3121,14 +4169,55 @@ impl Tower {
                 "Punti {} · ondata {}",
                 &[&grouped(sim.score), &sim.wave],
             );
-            p.text((640.0, 322.0), 20.0, hex(INK), Align::Center, true, line);
+            p.text(
+                (640.0, 300.0),
+                13.0,
+                hex(DIM),
+                Align::Center,
+                false,
+                tr(self.mode.name()),
+            );
+            p.text((640.0, 324.0), 20.0, hex(INK), Align::Center, true, line);
             let best = records.tower_best_score[self.difficulty as usize];
-            let (text, color) = if self.new_record {
-                (tr("Nuovo primato!"), LEAF)
-            } else {
-                (trf(tr, "Primato: {}", &[&grouped(best)]), DIM)
+            let (text, color) = match self.mode {
+                Mode::Campaign(_) => {
+                    let s = campaign::stars_for(sim);
+                    (
+                        trf(
+                            tr,
+                            "Medaglia: {} · stelle {}/3",
+                            &[&tr(campaign::medal(s)), &s],
+                        ),
+                        if s > 0 { GOLD } else { DIM },
+                    )
+                }
+                Mode::Daily => {
+                    let day = today_days();
+                    (
+                        if self.new_record {
+                            tr("Nuovo record giornaliero!")
+                        } else {
+                            let s = if records.tower_daily_day == day {
+                                records.tower_daily_score
+                            } else {
+                                0
+                            };
+                            // testo semplice, senza prestiti temporanei
+                            let _ = s;
+                            tr("Record della sfida del giorno")
+                        },
+                        if self.new_record { LEAF } else { DIM },
+                    )
+                }
+                _ => {
+                    if self.new_record {
+                        (tr("Nuovo primato!"), LEAF)
+                    } else {
+                        (trf(tr, "Primato: {}", &[&grouped(best)]), DIM)
+                    }
+                }
             };
-            p.text((640.0, 352.0), 15.0, hex(color), Align::Center, false, text);
+            p.text((640.0, 354.0), 15.0, hex(color), Align::Center, false, text);
         }
         for b in self.buttons(tr) {
             b.draw(p, mouse);
@@ -3169,6 +4258,11 @@ fn draw_mini(p: &mut Painter, map: &Map, r: Rect) {
         r.center().1 - k * ROWS as f32 / 2.0,
     );
     let at = |x: f32, y: f32| (o.0 + x.clamp(0.0, COLS as f32) * k, o.1 + y * k);
+    if let Some(branch) = &map.branch_line {
+        let bline: Vec<(f32, f32)> = branch.iter().map(|(x, y)| at(*x, *y)).collect();
+        p.polyline(&bline, k * 1.0, hex(rim));
+        p.polyline(&bline, k * 0.72, hex(road));
+    }
     let line: Vec<(f32, f32)> = map.line.iter().map(|(x, y)| at(*x, *y)).collect();
     p.polyline(&line, k * 1.0, hex(rim));
     p.polyline(&line, k * 0.72, hex(road));
@@ -3184,5 +4278,11 @@ fn draw_mini(p: &mut Painter, map: &Map, r: Rect) {
     }
     let (first, last) = (line[0], line[line.len() - 1]);
     p.disc(first.0, first.1, k * 0.6, hex(0xB0_60_F0));
+    if let Some(branch) = &map.branch_line
+        && let Some(b) = branch.first()
+    {
+        let (x, y) = at(b.0, b.1);
+        p.disc(x, y, k * 0.5, hex(0xB0_60_F0));
+    }
     p.disc(last.0, last.1, k * 0.6, hex(0x40_90_F0));
 }

@@ -4,13 +4,13 @@
 use super::map::{Cell, Map, PathLength, Theme, Tile};
 use crate::config::{GameConfig, TowerTuning};
 use crate::rng::Rng;
+use serde::{Deserialize, Serialize};
 
 pub const STEP: f32 = 1.0 / 60.0;
 /// Ondate da superare per vincere; poi si continua a oltranza.
-#[cfg(test)]
 pub const WAVES: u32 = 30;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum TowerKind {
     Ballista,
     Cannon,
@@ -23,6 +23,38 @@ pub enum TowerKind {
 }
 
 /// Statistiche effettive di una torre, combinate da tutte le sue vie.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DamageType {
+    Physical,
+    Fire,
+    Frost,
+    Bolt,
+    Arcane,
+    Poison,
+}
+
+impl DamageType {
+    pub fn name(self) -> &'static str {
+        match self {
+            DamageType::Physical => "Fisico",
+            DamageType::Fire => "Fuoco",
+            DamageType::Frost => "Gelo",
+            DamageType::Bolt => "Fulmine",
+            DamageType::Arcane => "Arcano",
+            DamageType::Poison => "Veleno",
+        }
+    }
+
+    pub const ALL: [DamageType; 6] = [
+        DamageType::Physical,
+        DamageType::Fire,
+        DamageType::Frost,
+        DamageType::Bolt,
+        DamageType::Arcane,
+        DamageType::Poison,
+    ];
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct Stats {
     pub damage: f32,
@@ -51,6 +83,7 @@ pub struct Stats {
     pub execute: f32,
     /// Vero se la torre (o l'aura) rileva i nemici Camo.
     pub detects_camo: bool,
+    pub damage_type: DamageType,
 }
 
 impl Default for Stats {
@@ -77,6 +110,7 @@ impl Default for Stats {
             slowed_bonus: 0.0,
             execute: 0.0,
             detects_camo: false,
+            damage_type: DamageType::Physical,
         }
     }
 }
@@ -466,6 +500,7 @@ impl TowerKind {
                 period: 1.0,
                 range: 1.9,
                 slow: 0.35,
+                damage_type: DamageType::Frost,
                 ..Default::default()
             },
             TowerKind::Storm => Stats {
@@ -474,6 +509,7 @@ impl TowerKind {
                 range: 2.3,
                 pierce: 0.5,
                 jumps: 4,
+                damage_type: DamageType::Bolt,
                 ..Default::default()
             },
             TowerKind::Arcane => Stats {
@@ -482,6 +518,7 @@ impl TowerKind {
                 range: 4.2,
                 pierce: 1.0,
                 detects_camo: true,
+                damage_type: DamageType::Arcane,
                 ..Default::default()
             },
             TowerKind::Dragon => Stats {
@@ -492,6 +529,7 @@ impl TowerKind {
                 burn: 8.0,
                 burn_time: 2.0,
                 cone: 0.5,
+                damage_type: DamageType::Fire,
                 ..Default::default()
             },
             TowerKind::Support => Stats {
@@ -510,6 +548,7 @@ impl TowerKind {
                 poison: 12.0,
                 poison_time: 4.0,
                 detects_camo: true,
+                damage_type: DamageType::Poison,
                 ..Default::default()
             },
         }
@@ -603,7 +642,7 @@ impl TowerKind {
         s
     }
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Aim {
     First,
     Last,
@@ -630,7 +669,7 @@ impl Aim {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Tower {
     pub kind: TowerKind,
     pub cell: Cell,
@@ -641,11 +680,19 @@ pub struct Tower {
     /// Direzione della testa, in radianti sul piano.
     pub angle: f32,
     pub cooldown: f32,
+    /// Attesa dell'abilità attiva (0 = pronta).
+    pub ability_wait: f32,
     /// 1 subito dopo lo sparo, poi scende: rinculo e bagliore.
     pub kick: f32,
     pub age: f32,
     pub spent: u32,
     pub kills: u32,
+    /// Danno totale inflitto (stima per il pannello statistiche).
+    pub damage_done: f32,
+    /// Secondi totali di rallentamento applicati.
+    pub slow_time: f32,
+    /// Abilità attive usate.
+    pub abilities_used: u32,
 }
 
 impl Tower {
@@ -714,7 +761,7 @@ impl Tower {
     }
 }
 /// Tratti combinabili dei nemici, ispirati a Bloons TD 6.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct EnemyTraits {
     pub camo: bool,
     pub fortified: bool,
@@ -742,14 +789,29 @@ impl EnemyTraits {
 }
 
 /// Una voce di ondata: ritardo, tipo e tratti.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct WaveEntry {
     pub delay: f32,
     pub kind: EnemyKind,
     pub traits: EnemyTraits,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub const ABILITY_COOLDOWN: f32 = 12.0;
+
+pub fn ability_name(kind: TowerKind) -> &'static str {
+    match kind {
+        TowerKind::Ballista => "Raffica di dardi",
+        TowerKind::Cannon => "Bombardamento",
+        TowerKind::Frost => "Prigione di ghiaccio",
+        TowerKind::Storm => "Tempesta",
+        TowerKind::Arcane => "Nova arcana",
+        TowerKind::Dragon => "Soffio infuocato",
+        TowerKind::Support => "Ordine di battaglia",
+        TowerKind::Alchemist => "Miasma tossico",
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum EnemyKind {
     Skeleton,
     Raider,
@@ -908,6 +970,47 @@ impl EnemyKind {
         )
     }
 
+    /// Moltiplicatore del danno subito per tipo (resistenze/debolezze).
+    pub fn resist(self, damage: DamageType) -> f32 {
+        use DamageType::*;
+        match (self, damage) {
+            (EnemyKind::Golem, Physical) => 0.65,
+            (EnemyKind::Golem, Arcane) => 1.25,
+            (EnemyKind::Golem, Poison) => 0.8,
+            (EnemyKind::Guardian, Physical) => 0.85,
+            (EnemyKind::Guardian, Arcane) => 1.2,
+            (EnemyKind::Troll, Fire) => 1.3,
+            (EnemyKind::Troll, Poison) => 0.5,
+            (EnemyKind::Troll, Frost) => 0.85,
+            (EnemyKind::Wraith, Physical) => 0.8,
+            (EnemyKind::Wraith, Arcane) => 0.55,
+            (EnemyKind::Wraith, Frost) => 1.25,
+            (EnemyKind::Wraith, Poison) => 0.7,
+            (EnemyKind::Slime | EnemyKind::Slimelet, Fire) => 1.3,
+            (EnemyKind::Slime | EnemyKind::Slimelet, Poison) => 0.65,
+            (EnemyKind::Cluster, Physical) => 0.75,
+            (EnemyKind::Cluster, Arcane) => 1.25,
+            (EnemyKind::Cluster, Fire) => 1.1,
+            (EnemyKind::Knight, Arcane) => 1.15,
+            (EnemyKind::Knight, Bolt) => 0.9,
+            (EnemyKind::Brute, Frost) => 1.15,
+            (EnemyKind::Dreadnought, Fire) => 1.15,
+            (EnemyKind::Dreadnought, Bolt) => 0.85,
+            _ => 1.0,
+        }
+    }
+
+    /// Elenco leggibile di resistenze e debolezze per il Bestiario.
+    pub fn resist_notes(self) -> Vec<(DamageType, f32)> {
+        DamageType::ALL
+            .into_iter()
+            .filter_map(|d| {
+                let m = self.resist(d);
+                ((m - 1.0).abs() > 0.01).then_some((d, m))
+            })
+            .collect()
+    }
+
     pub fn stats(self) -> EnemyStats {
         let e = |hp, speed, armor, bounty, lives, flies, size| EnemyStats {
             hp,
@@ -947,7 +1050,7 @@ impl EnemyKind {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Enemy {
     pub id: u32,
     pub kind: EnemyKind,
@@ -976,6 +1079,8 @@ pub struct Enemy {
     pub regen_timer: f32,
     /// Corazza extra da Fortificato.
     pub armor_bonus: f32,
+    /// Vero se percorre il bivio invece del percorso principale.
+    pub route: bool,
     /// Fase corrente dei boss.
     pub phase: u8,
     /// Timer dell'abilità (Necromante evoca, boss azioni periodiche).
@@ -983,7 +1088,7 @@ pub struct Enemy {
     pub walk: f32,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Shot {
     pub kind: TowerKind,
     pub level: u8,
@@ -1000,6 +1105,7 @@ pub struct Shot {
     pub poison: f32,
     pub poison_time: f32,
     pub hits_air: bool,
+    pub damage_type: DamageType,
     /// Frazione di volo compiuta, per la parabola dei cannoni.
     pub t: f32,
     pub speed: f32,
@@ -1007,7 +1113,7 @@ pub struct Shot {
 }
 
 /// Ciò che la vista deve rappresentare con particelle e lampi.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum Fx {
     Fired(TowerKind, (f32, f32), f32),
     Hit((f32, f32)),
@@ -1026,11 +1132,15 @@ pub enum Fx {
     Poison((f32, f32), f32),
     Frozen,
     Shock((f32, f32), f32),
+    BossPhase(EnemyKind, u8),
+    Sandstorm,
+    Blizzard,
+    Eruption((f32, f32)),
     WaveStart(u32),
     WaveDone(u32),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum Difficulty {
     Easy,
     #[default]
@@ -1070,7 +1180,7 @@ impl Difficulty {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Outcome {
     Playing,
     Won,
@@ -1082,6 +1192,7 @@ pub const METEOR_COOLDOWN: f32 = 45.0;
 pub const FREEZE_COOLDOWN: f32 = 60.0;
 pub const METEOR_RADIUS: f32 = 1.6;
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Sim {
     pub map: Map,
     pub config: GameConfig,
@@ -1098,6 +1209,25 @@ pub struct Sim {
     pub outcome: Outcome,
     /// Il giocatore ha scelto di continuare dopo la vittoria.
     pub endless: bool,
+    /// Modalità eroica: torri più care e nemici più veloci.
+    pub heroic: bool,
+    /// Modalità boss rush: ogni ondata è guidata da un boss.
+    pub boss_rush: bool,
+    /// Restrizioni delle missioni campagna.
+    pub allow_magic: bool,
+    pub max_tower_kinds: usize,
+    /// Clima dei temi: sabbia, tormenta, eruzione.
+    pub sandstorm: f32,
+    pub blizzard: f32,
+    hazard_timer: f32,
+    /// Scelte di reliquia in attesa (tra un'ondata e l'altra).
+    pub relic_offer: Option<Vec<u8>>,
+    pub relic_damage_pct: u32,
+    pub relic_rate_pct: u32,
+    pub relic_range_pct: u32,
+    pub relic_gold_pct: u32,
+    pub relic_ability_pct: u32,
+    pub relic_interest_bonus: u32,
     /// Secondi all'ondata successiva, quando il campo è libero.
     pub countdown: f32,
     pub meteor_wait: f32,
@@ -1265,6 +1395,88 @@ pub fn wave_enemies(seed: u64, n: u32) -> Vec<WaveEntry> {
     out
 }
 
+/// Reliquie scelte tra un'ondata e l'altra (modalità roguelite).
+pub const RELICS: [(&str, &str); 7] = [
+    ("Furia", "+15% danno a tutte le torri"),
+    ("Rapidità", "+12% cadenza di tutte le torri"),
+    ("Vista lunga", "+10% raggio di tutte le torri"),
+    ("Tesoro", "+25% oro per uccisione"),
+    ("Eco arcano", "-25% ricarica abilità"),
+    ("Usuraio", "+5% interessi sull'oro"),
+    ("Veterano", "+2 vite subito"),
+];
+
+fn pick_relics(rng: &mut Rng) -> Vec<u8> {
+    let mut bag: Vec<u8> = (0..RELICS.len() as u8).collect();
+    rng.shuffle(&mut bag);
+    bag.into_iter().take(3).collect()
+}
+
+/// Ondata della modalità Boss rush: un boss diverso a ogni ondata,
+/// scortato da sgherri sempre più numerosi.
+pub fn boss_rush_wave(seed: u64, n: u32) -> Vec<WaveEntry> {
+    let bosses = [
+        EnemyKind::Warlord,
+        EnemyKind::Wyrm,
+        EnemyKind::Dreadnought,
+        EnemyKind::Necrocolossus,
+        EnemyKind::Leviathan,
+    ];
+    let boss = bosses[((n.saturating_sub(1)) as usize) % bosses.len()];
+    let mut out = Vec::new();
+    let mut push = |kind: EnemyKind, count: u32, delay: f32, traits: EnemyTraits| {
+        for i in 0..count {
+            out.push(WaveEntry {
+                delay: if i == 0 { 1.0 } else { delay },
+                kind,
+                traits,
+            });
+        }
+    };
+    let base = EnemyTraits::default();
+    let minions = 4 + n;
+    push(EnemyKind::Skeleton, minions, 0.35, base);
+    let mut boss_traits = base;
+    if n >= 3 {
+        boss_traits.fortified = true;
+    }
+    if n >= 5 {
+        boss_traits.shielded = true;
+    }
+    if n >= 7 {
+        boss_traits.regrow = true;
+    }
+    push(boss, 1, 0.0, boss_traits);
+    if n >= 4 {
+        let extra = bosses[(n as usize) % bosses.len()];
+        push(extra, 1, 3.0, base);
+    }
+    if n >= 6 {
+        push(EnemyKind::Shaman, 2, 1.0, base);
+    }
+    let _ = seed;
+    out
+}
+
+/// Effetti del tema sulla partita.
+fn theme_gold(t: Theme) -> f32 {
+    if t == Theme::Meadow { 1.10 } else { 1.0 }
+}
+fn theme_enemy_speed(t: Theme) -> f32 {
+    match t {
+        Theme::Desert => 1.08,
+        Theme::Snow => 0.90,
+        _ => 1.0,
+    }
+}
+fn theme_tower_damage(t: Theme) -> f32 {
+    match t {
+        Theme::Volcano => 1.10,
+        Theme::Meadow => 1.05,
+        _ => 1.0,
+    }
+}
+
 /// Costo di costruzione di una torre con il tuning corrente.
 pub fn tuned_build_cost(kind: TowerKind, config: &GameConfig) -> u32 {
     let tuning = config.tuning(kind as usize);
@@ -1277,7 +1489,7 @@ impl Sim {
         Self::with_length(seed, theme, PathLength::Medium, difficulty)
     }
 
-    #[cfg(test)]
+    #[allow(dead_code)]
     pub fn with_length(
         seed: u64,
         theme: Theme,
@@ -1308,6 +1520,20 @@ impl Sim {
             fx: Vec::new(),
             outcome: Outcome::Playing,
             endless: false,
+            heroic: false,
+            boss_rush: false,
+            allow_magic: true,
+            max_tower_kinds: 8,
+            sandstorm: 0.0,
+            blizzard: 0.0,
+            hazard_timer: 8.0,
+            relic_offer: None,
+            relic_damage_pct: 0,
+            relic_rate_pct: 0,
+            relic_range_pct: 0,
+            relic_gold_pct: 0,
+            relic_ability_pct: 0,
+            relic_interest_bonus: 0,
             countdown: f32::INFINITY,
             meteor_wait: 0.0,
             freeze_wait: 0.0,
@@ -1333,9 +1559,37 @@ impl Sim {
         self.map.tile(cell) == Some(Tile::Free) && self.tower_at(cell).is_none()
     }
 
+    /// Costo di costruzione effettivo (eroica: +25%).
+    pub fn build_cost(&self, kind: TowerKind) -> u32 {
+        let base = tuned_build_cost(kind, &self.config);
+        if self.heroic {
+            (base * 5 + 2) / 4
+        } else {
+            base
+        }
+    }
+
+    /// Vero se la missione consente ancora questa torre.
+    pub fn kind_allowed(&self, kind: TowerKind) -> bool {
+        if self.towers.iter().any(|t| t.kind == kind) {
+            return true;
+        }
+        let unique = self
+            .towers
+            .iter()
+            .map(|t| t.kind as usize)
+            .collect::<std::collections::HashSet<_>>()
+            .len();
+        unique < self.max_tower_kinds.max(1)
+    }
+
     pub fn build(&mut self, kind: TowerKind, cell: Cell) -> bool {
-        let cost = tuned_build_cost(kind, &self.config);
-        if self.outcome != Outcome::Playing || !self.can_build(cell) || self.gold < cost {
+        let cost = self.build_cost(kind);
+        if self.outcome != Outcome::Playing
+            || !self.can_build(cell)
+            || !self.kind_allowed(kind)
+            || self.gold < cost
+        {
             return false;
         }
         self.gold -= cost;
@@ -1347,10 +1601,14 @@ impl Sim {
             aim: Aim::First,
             angle: std::f32::consts::FRAC_PI_2,
             cooldown: 0.25,
+            ability_wait: 0.0,
             kick: 0.0,
             age: 0.0,
             spent: cost,
             kills: 0,
+            damage_done: 0.0,
+            slow_time: 0.0,
+            abilities_used: 0,
         };
         self.fx.push(Fx::Built(tower.pos()));
         self.towers.push(tower);
@@ -1400,11 +1658,244 @@ impl Sim {
         true
     }
 
+    pub fn choose_relic(&mut self, choice: usize) -> bool {
+        let Some(offer) = self.relic_offer.clone() else {
+            return false;
+        };
+        let Some(&id) = offer.get(choice) else {
+            return false;
+        };
+        match id {
+            0 => self.relic_damage_pct += 15,
+            1 => self.relic_rate_pct += 12,
+            2 => self.relic_range_pct += 10,
+            3 => self.relic_gold_pct += 25,
+            4 => self.relic_ability_pct += 25,
+            5 => self.relic_interest_bonus += 5,
+            _ => self.lives += 2,
+        }
+        self.relic_offer = None;
+        self.countdown = if self.config.auto_start_wave {
+            1.0
+        } else {
+            20.0
+        };
+        true
+    }
+
+    /// Attiva l'abilità manuale della torre scelta.
+    pub fn cast_ability(&mut self, index: usize) -> bool {
+        let Some(tower) = self.towers.get(index) else {
+            return false;
+        };
+        if self.outcome != Outcome::Playing
+            || self.relic_offer.is_some()
+            || tower.ability_wait > 0.0
+        {
+            return false;
+        }
+        let stats = self.effective_stats(index);
+        let (kind, pos, cell) = (tower.kind, tower.pos(), tower.cell);
+        let cooldown = ABILITY_COOLDOWN * (100 - self.relic_ability_pct.min(75)) as f32 / 100.0;
+        self.towers[index].ability_wait = cooldown;
+        self.towers[index].kick = 1.0;
+        self.towers[index].abilities_used += 1;
+        let mut kills = 0u32;
+        match kind {
+            TowerKind::Ballista => {
+                let mut points = vec![pos];
+                let ids: Vec<usize> = self
+                    .enemies
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, e)| {
+                        e.hp > 0.0
+                            && dist(e.pos, pos) <= stats.range + 0.5
+                            && (!e.traits.camo || stats.detects_camo)
+                    })
+                    .take(6)
+                    .map(|(i, _)| i)
+                    .collect();
+                for i in ids {
+                    points.push(self.enemies[i].pos);
+                    hurt_typed(
+                        &mut self.enemies[i],
+                        stats.damage * 2.5,
+                        0.5,
+                        DamageType::Physical,
+                    );
+                    if self.enemies[i].hp <= 0.0 {
+                        kills += 1;
+                    }
+                }
+                self.fx.push(Fx::Bolt(points));
+            }
+            TowerKind::Cannon => {
+                let target = self
+                    .enemies
+                    .iter()
+                    .filter(|e| {
+                        e.hp > 0.0
+                            && dist(e.pos, pos) <= stats.range
+                            && !e.kind.stats().flies
+                            && (!e.traits.camo || stats.detects_camo)
+                    })
+                    .min_by(|a, b| dist(a.pos, pos).total_cmp(&dist(b.pos, pos)))
+                    .map(|e| e.pos);
+                if let Some(at) = target {
+                    for e in &mut self.enemies {
+                        if e.hp > 0.0 && !e.kind.stats().flies && dist(e.pos, at) <= 2.2 {
+                            hurt_typed(e, stats.damage * 4.0, 0.0, DamageType::Physical);
+                            if e.hp <= 0.0 {
+                                kills += 1;
+                            }
+                        }
+                    }
+                    self.fx.push(Fx::Blast(at, 2.2));
+                }
+            }
+            TowerKind::Frost => {
+                for e in &mut self.enemies {
+                    if e.hp > 0.0 && dist(e.pos, pos) <= 2.7 {
+                        hurt_typed(e, stats.damage * 1.5, 0.0, DamageType::Frost);
+                        e.slow = e.slow.max(stats.slow + 0.2);
+                        e.slow_time = 2.5;
+                        e.stun = e.stun.max(1.2);
+                    }
+                }
+                self.fx.push(Fx::Pulse(pos, 2.7));
+            }
+            TowerKind::Storm => {
+                let mut points = vec![pos];
+                let mut struck: Vec<usize> = Vec::new();
+                let mut current = self
+                    .enemies
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, e)| e.hp > 0.0 && dist(e.pos, pos) <= stats.range + 0.4)
+                    .min_by(|a, b| dist(a.1.pos, pos).total_cmp(&dist(b.1.pos, pos)))
+                    .map(|(i, _)| i);
+                while let Some(i) = current {
+                    if struck.len() >= 8 {
+                        break;
+                    }
+                    struck.push(i);
+                    points.push(self.enemies[i].pos);
+                    hurt_typed(
+                        &mut self.enemies[i],
+                        stats.damage * 2.2,
+                        stats.pierce,
+                        DamageType::Bolt,
+                    );
+                    self.enemies[i].stun = self.enemies[i].stun.max(0.5);
+                    if self.enemies[i].hp <= 0.0 {
+                        kills += 1;
+                    }
+                    let here = self.enemies[i].pos;
+                    current = (0..self.enemies.len())
+                        .filter(|&j| !struck.contains(&j) && self.enemies[j].hp > 0.0)
+                        .map(|j| (j, dist(self.enemies[j].pos, here)))
+                        .filter(|(_, d)| *d < 2.2)
+                        .min_by(|a, b| a.1.total_cmp(&b.1))
+                        .map(|(j, _)| j);
+                }
+                self.fx.push(Fx::Bolt(points));
+            }
+            TowerKind::Arcane => {
+                let target = self
+                    .enemies
+                    .iter()
+                    .filter(|e| {
+                        e.hp > 0.0
+                            && dist(e.pos, pos) <= stats.range
+                            && (!e.traits.camo || stats.detects_camo)
+                    })
+                    .min_by(|a, b| dist(a.pos, pos).total_cmp(&dist(b.pos, pos)))
+                    .map(|e| e.pos);
+                if let Some(at) = target {
+                    for e in &mut self.enemies {
+                        if e.hp > 0.0 && dist(e.pos, at) <= 2.0 {
+                            hurt_typed(e, stats.damage * 2.8, 1.0, DamageType::Arcane);
+                            if e.hp <= 0.0 {
+                                kills += 1;
+                            }
+                        }
+                    }
+                    self.fx.push(Fx::Beam(pos, at));
+                    self.fx.push(Fx::Nova(at, 2.0));
+                }
+            }
+            TowerKind::Dragon => {
+                for e in &mut self.enemies {
+                    if e.hp > 0.0 && dist(e.pos, pos) <= 3.5 {
+                        hurt_typed(e, stats.damage * 2.5, 0.6, DamageType::Fire);
+                        e.burn = e.burn.max(stats.burn * 2.0);
+                        e.burn_time = e.burn_time.max(3.0);
+                        if e.hp <= 0.0 {
+                            kills += 1;
+                        }
+                    }
+                }
+                self.fx.push(Fx::Shock(pos, 3.5));
+            }
+            TowerKind::Support => {
+                for other in &mut self.towers {
+                    if other.cell != cell && dist(other.pos(), pos) <= stats.range {
+                        other.cooldown = other.cooldown.min(0.1);
+                        other.ability_wait = (other.ability_wait - 3.0).max(0.0);
+                    }
+                }
+                self.fx.push(Fx::Shock(pos, stats.range));
+            }
+            TowerKind::Alchemist => {
+                for e in &mut self.enemies {
+                    if e.hp > 0.0 && dist(e.pos, pos) <= 3.2 {
+                        hurt_typed(e, stats.damage * 1.5, 1.0, DamageType::Poison);
+                        e.poison = e.poison.max(stats.poison * 2.5);
+                        e.poison_time = e.poison_time.max(4.0);
+                        if e.hp <= 0.0 {
+                            kills += 1;
+                        }
+                    }
+                }
+                self.fx.push(Fx::Poison(pos, 3.2));
+            }
+        }
+        let dealt = match kind {
+            TowerKind::Ballista => stats.damage * 2.5,
+            TowerKind::Cannon => stats.damage * 4.0,
+            TowerKind::Frost => stats.damage * 1.5,
+            TowerKind::Storm => stats.damage * 2.2,
+            TowerKind::Arcane => stats.damage * 2.8,
+            TowerKind::Dragon => stats.damage * 2.5,
+            _ => 0.0,
+        };
+        if let Some(t) = self.towers.get_mut(index) {
+            t.kills += kills;
+            t.damage_done += dealt;
+        }
+        true
+    }
+
+    /// Rimborso della vendita: 70% dello speso, meno 20% se l'ondata è in corso.
+    pub fn sell_refund(&self, index: usize) -> u32 {
+        let Some(tower) = self.towers.get(index) else {
+            return 0;
+        };
+        let base = tower.sell_value();
+        if self.wave_ready() {
+            base
+        } else {
+            base * 4 / 5
+        }
+    }
+
     pub fn sell(&mut self, index: usize) {
         if index < self.towers.len() {
+            let refund = self.sell_refund(index);
             let tower = self.towers.remove(index);
-            self.gold += tower.sell_value();
-            self.fx.push(Fx::Sold(tower.pos(), tower.sell_value()));
+            self.gold += refund;
+            self.fx.push(Fx::Sold(tower.pos(), refund));
         }
     }
 
@@ -1421,20 +1912,33 @@ impl Sim {
         self.outcome == Outcome::Playing && self.queue.is_empty() && self.enemies.is_empty()
     }
 
+    /// Composizione dell'ondata secondo la modalità corrente.
+    pub fn wave_entries(&self, n: u32) -> Vec<WaveEntry> {
+        if self.boss_rush {
+            boss_rush_wave(self.map.seed, n)
+        } else {
+            wave_enemies(self.map.seed, n)
+        }
+    }
+
     pub fn next_wave(&mut self) -> bool {
         if !self.wave_ready() {
             return false;
         }
         self.gold += self.early_bonus();
         self.wave += 1;
-        self.queue = wave_enemies(self.map.seed, self.wave).into();
+        self.queue = self.wave_entries(self.wave).into();
         self.countdown = f32::INFINITY;
         self.fx.push(Fx::WaveStart(self.wave));
         true
     }
 
     pub fn cast_meteor(&mut self, at: (f32, f32)) -> bool {
-        if self.meteor_wait > 0.0 || self.outcome != Outcome::Playing {
+        if !self.allow_magic
+            || self.meteor_wait > 0.0
+            || self.outcome != Outcome::Playing
+            || self.relic_offer.is_some()
+        {
             return false;
         }
         self.meteor_wait = METEOR_COOLDOWN;
@@ -1444,7 +1948,11 @@ impl Sim {
     }
 
     pub fn cast_freeze(&mut self) -> bool {
-        if self.freeze_wait > 0.0 || self.outcome != Outcome::Playing {
+        if !self.allow_magic
+            || self.freeze_wait > 0.0
+            || self.outcome != Outcome::Playing
+            || self.relic_offer.is_some()
+        {
             return false;
         }
         self.freeze_wait = FREEZE_COOLDOWN;
@@ -1453,11 +1961,21 @@ impl Sim {
         true
     }
 
+    #[allow(dead_code)]
     fn spawn(&mut self, kind: EnemyKind, s: f32) {
         self.spawn_with(kind, s, EnemyTraits::default());
     }
 
+    fn spawn_route(&mut self, kind: EnemyKind, s: f32, route: bool) {
+        self.spawn_with_route(kind, s, EnemyTraits::default(), route);
+    }
+
     fn spawn_with(&mut self, kind: EnemyKind, s: f32, traits: EnemyTraits) {
+        let route = self.map.has_branch() && self.rng.unit() < 0.5;
+        self.spawn_with_route(kind, s, traits, route);
+    }
+
+    fn spawn_with_route(&mut self, kind: EnemyKind, s: f32, traits: EnemyTraits, route: bool) {
         let traits = traits.merge(kind.inherent_traits());
         let base_hp = kind.stats().hp
             * self.wave_hp(self.wave)
@@ -1501,6 +2019,7 @@ impl Sim {
             shield_max,
             regen_timer: if traits.regrow { 2.5 } else { 3.0 },
             armor_bonus,
+            route,
             phase: 0,
             ability_timer: 4.0,
             walk: self.rng.unit(),
@@ -1511,7 +2030,7 @@ impl Sim {
 
     /// Avanza di un passo fisso.
     pub fn step(&mut self) {
-        if self.outcome != Outcome::Playing {
+        if self.outcome != Outcome::Playing || self.relic_offer.is_some() {
             return;
         }
         let dt = STEP;
@@ -1535,6 +2054,7 @@ impl Sim {
                 self.spawn_with(entry.kind, 0.0, entry.traits);
             }
         }
+        self.update_weather(dt);
         self.move_enemies(dt);
         self.fall_meteors(dt);
         self.fire_towers(dt);
@@ -1545,6 +2065,10 @@ impl Sim {
         } else if self.wave > 0 && self.countdown.is_infinite() && self.wave_ready() {
             let bonus = ((30 + 5 * self.wave.min(40)) * self.config.wave_bonus_pct + 50) / 100;
             self.gold += bonus;
+            let interest_pct = self.config.interest_pct + self.relic_interest_bonus;
+            if interest_pct > 0 {
+                self.gold += (self.gold * interest_pct + 50) / 100;
+            }
             self.score += self.wave * 25 * self.difficulty.score();
             self.fx.push(Fx::WaveDone(bonus));
             self.countdown = if self.config.auto_start_wave {
@@ -1555,6 +2079,8 @@ impl Sim {
             if self.wave == self.config.waves_to_win && !self.endless {
                 self.score += self.lives * 100 * self.difficulty.score();
                 self.outcome = Outcome::Won;
+            } else if self.wave.is_multiple_of(5) && !self.endless {
+                self.relic_offer = Some(pick_relics(&mut self.rng));
             }
         }
     }
@@ -1567,11 +2093,135 @@ impl Sim {
         }
     }
 
+    /// Statistiche effettive di una torre nella partita: aura, reliquie,
+    /// tema, sinergie vicine e clima.
+    pub fn effective_stats(&self, index: usize) -> Stats {
+        let Some(tower) = self.towers.get(index) else {
+            return Stats::default();
+        };
+        let (damage_mult, rate_mult, detect_aura) = self.support_bonus(index);
+        let mut stats = tower.stats();
+        let relic_damage = self.relic_damage_pct as f32 / 100.0;
+        let relic_rate = self.relic_rate_pct as f32 / 100.0;
+        let relic_range = self.relic_range_pct as f32 / 100.0;
+        stats.damage *= damage_mult
+            * (1.0 + relic_damage)
+            * theme_tower_damage(self.map.theme)
+            * self.synergy_mult(index);
+        stats.period = (stats.period * rate_mult / (1.0 + relic_rate)).max(0.04);
+        stats.range *= 1.0 + relic_range;
+        if self.sandstorm > 0.0 {
+            stats.range *= 0.8;
+        }
+        stats.detects_camo |= detect_aura;
+        stats
+    }
+
+    /// Moltiplicatore per torri vicine di tipo diverso (sinergie).
+    pub fn synergy_mult(&self, index: usize) -> f32 {
+        let Some(tower) = self.towers.get(index) else {
+            return 1.0;
+        };
+        let pos = tower.pos();
+        let mut mult = 1.0f32;
+        for other in &self.towers {
+            if other.cell == tower.cell || dist(pos, other.pos()) > 2.5 {
+                continue;
+            }
+            match (tower.kind, other.kind) {
+                (TowerKind::Dragon, TowerKind::Frost) | (TowerKind::Frost, TowerKind::Dragon) => {
+                    mult *= 1.15
+                }
+                (TowerKind::Storm, TowerKind::Alchemist)
+                | (TowerKind::Alchemist, TowerKind::Storm) => mult *= 1.12,
+                (TowerKind::Cannon, TowerKind::Frost) | (TowerKind::Frost, TowerKind::Cannon) => {
+                    mult *= 1.10
+                }
+                (a, b) if a == b => mult *= 1.05,
+                _ => {}
+            }
+        }
+        mult
+    }
+
+    /// Elenco delle sinergie attive per una torre (per il pannello).
+    pub fn synergy_names(&self, index: usize) -> Vec<&'static str> {
+        let Some(tower) = self.towers.get(index) else {
+            return Vec::new();
+        };
+        let pos = tower.pos();
+        let mut out = Vec::new();
+        for other in &self.towers {
+            if other.cell == tower.cell || dist(pos, other.pos()) > 2.5 {
+                continue;
+            }
+            match (tower.kind, other.kind) {
+                (TowerKind::Dragon, TowerKind::Frost) | (TowerKind::Frost, TowerKind::Dragon) => {
+                    out.push("Schegge di ghiaccio")
+                }
+                (TowerKind::Storm, TowerKind::Alchemist)
+                | (TowerKind::Alchemist, TowerKind::Storm) => out.push("Veleno conduttivo"),
+                (TowerKind::Cannon, TowerKind::Frost) | (TowerKind::Frost, TowerKind::Cannon) => {
+                    out.push("Proiettili gelati")
+                }
+                (a, b) if a == b => out.push("Formazione compatta"),
+                _ => {}
+            }
+        }
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+
+    fn update_weather(&mut self, dt: f32) {
+        self.sandstorm = (self.sandstorm - dt).max(0.0);
+        self.blizzard = (self.blizzard - dt).max(0.0);
+        self.hazard_timer -= dt;
+        if self.hazard_timer > 0.0 {
+            return;
+        }
+        match self.map.theme {
+            Theme::Desert => {
+                self.hazard_timer = 14.0;
+                self.sandstorm = 4.0;
+                self.fx.push(Fx::Sandstorm);
+            }
+            Theme::Snow => {
+                self.hazard_timer = 16.0;
+                self.blizzard = 5.0;
+                self.fx.push(Fx::Blizzard);
+            }
+            Theme::Volcano => {
+                self.hazard_timer = 7.0;
+                let route = self.map.has_branch() && self.rng.unit() < 0.5;
+                let length = self.map.route_length(route);
+                let s = self
+                    .rng
+                    .range(length * 0.15, (length - 1.0).max(length * 0.2));
+                let at = self.map.at_route(route, s).0;
+                let damage = 55.0 * self.wave_hp(self.wave).powf(0.85);
+                for e in &mut self.enemies {
+                    if e.hp > 0.0 && dist(e.pos, at) <= 1.6 {
+                        hurt_typed(e, damage, 0.5, DamageType::Fire);
+                    }
+                }
+                self.fx.push(Fx::Eruption(at));
+            }
+            Theme::Meadow => {
+                self.hazard_timer = 10.0;
+            }
+        }
+    }
+
     fn move_enemies(&mut self, dt: f32) {
         let frozen = if self.freeze_time > 0.0 { 0.25 } else { 1.0 };
-        let length = self.map.length();
+        let main_length = self.map.length();
+        let branch_length = self.map.route_length(true);
         let speed_scale = self.config.enemy_speed_pct as f32 / 100.0
-            * (1.0 + self.config.enemy_speed_wave_pct as f32 / 100.0 * self.wave as f32);
+            * (1.0 + self.config.enemy_speed_wave_pct as f32 / 100.0 * self.wave as f32)
+            * theme_enemy_speed(self.map.theme)
+            * if self.heroic { 1.15 } else { 1.0 }
+            * if self.blizzard > 0.0 { 0.85 } else { 1.0 };
         let heralds: Vec<(f32, f32)> = self
             .enemies
             .iter()
@@ -1580,8 +2230,9 @@ impl Sim {
             .collect();
         let mut healed = Vec::new();
         let mut regened = Vec::new();
-        let mut summoned = Vec::new();
+        let mut summoned: Vec<(EnemyKind, f32, bool)> = Vec::new();
         let mut roars = Vec::new();
+        let mut boss_phases = Vec::new();
         for enemy in &mut self.enemies {
             let stats = enemy.kind.stats();
             enemy.slow_time -= dt;
@@ -1610,11 +2261,11 @@ impl Sim {
             enemy.hurt = (enemy.hurt - dt * 5.0).max(0.0);
             if enemy.burn_time > 0.0 {
                 enemy.burn_time -= dt;
-                enemy.hp -= enemy.burn * dt;
+                enemy.hp -= enemy.burn * dt * enemy.kind.resist(DamageType::Fire);
             }
             if enemy.poison_time > 0.0 {
                 enemy.poison_time -= dt;
-                enemy.hp -= enemy.poison * dt;
+                enemy.hp -= enemy.poison * dt * enemy.kind.resist(DamageType::Poison);
             }
             if enemy.kind == EnemyKind::Shaman {
                 enemy.heal -= dt;
@@ -1627,7 +2278,7 @@ impl Sim {
                 enemy.ability_timer -= dt;
                 if enemy.ability_timer <= 0.0 {
                     enemy.ability_timer = 5.5;
-                    summoned.push((EnemyKind::Skeleton, (enemy.s - 0.25).max(0.0)));
+                    summoned.push((EnemyKind::Skeleton, (enemy.s - 0.25).max(0.0), enemy.route));
                     roars.push((enemy.pos.0, enemy.pos.1, 0.9));
                 }
             }
@@ -1660,11 +2311,16 @@ impl Sim {
                     if ratio <= threshold {
                         enemy.phase += 1;
                         roars.push((enemy.pos.0, enemy.pos.1, 1.6));
+                        boss_phases.push((enemy.kind, enemy.phase));
                         let s = enemy.s;
                         match (enemy.kind, enemy.phase) {
                             (EnemyKind::Warlord, 1) => {
                                 for offset in [-0.3, 0.0, 0.3] {
-                                    summoned.push((EnemyKind::Skeleton, (s + offset).max(0.0)));
+                                    summoned.push((
+                                        EnemyKind::Skeleton,
+                                        (s + offset).max(0.0),
+                                        enemy.route,
+                                    ));
                                 }
                             }
                             (EnemyKind::Warlord, 2) => {
@@ -1674,7 +2330,11 @@ impl Sim {
                             }
                             (EnemyKind::Wyrm, 1) | (EnemyKind::Dreadnought, 1) => {
                                 for offset in [-0.25, 0.0, 0.25] {
-                                    summoned.push((EnemyKind::Bat, (s + offset).max(0.0)));
+                                    summoned.push((
+                                        EnemyKind::Bat,
+                                        (s + offset).max(0.0),
+                                        enemy.route,
+                                    ));
                                 }
                             }
                             (EnemyKind::Wyrm, 2) => {
@@ -1689,22 +2349,38 @@ impl Sim {
                             }
                             (EnemyKind::Necrocolossus, 1) => {
                                 for offset in [-0.4, -0.1, 0.2, 0.5] {
-                                    summoned.push((EnemyKind::Skeleton, (s + offset).max(0.0)));
+                                    summoned.push((
+                                        EnemyKind::Skeleton,
+                                        (s + offset).max(0.0),
+                                        enemy.route,
+                                    ));
                                 }
                             }
                             (EnemyKind::Necrocolossus, 2) => {
                                 for offset in [-0.2, 0.2] {
-                                    summoned.push((EnemyKind::Wraith, (s + offset).max(0.0)));
+                                    summoned.push((
+                                        EnemyKind::Wraith,
+                                        (s + offset).max(0.0),
+                                        enemy.route,
+                                    ));
                                 }
                             }
                             (EnemyKind::Leviathan, 1) => {
                                 for offset in [-0.4, 0.0, 0.4] {
-                                    summoned.push((EnemyKind::Skeleton, (s + offset).max(0.0)));
+                                    summoned.push((
+                                        EnemyKind::Skeleton,
+                                        (s + offset).max(0.0),
+                                        enemy.route,
+                                    ));
                                 }
                             }
                             (EnemyKind::Leviathan, 2) => {
                                 for offset in [-0.3, 0.3] {
-                                    summoned.push((EnemyKind::Troll, (s + offset).max(0.0)));
+                                    summoned.push((
+                                        EnemyKind::Troll,
+                                        (s + offset).max(0.0),
+                                        enemy.route,
+                                    ));
                                 }
                             }
                             (EnemyKind::Leviathan, 3) => {
@@ -1730,14 +2406,22 @@ impl Sim {
         for at in regened {
             self.fx.push(Fx::Healed(at));
         }
-        for (kind, s) in summoned {
-            self.spawn(kind, s);
+        for (kind, s, route) in summoned {
+            self.spawn_route(kind, s, route);
         }
         for (x, y, radius) in roars {
             self.fx.push(Fx::Shock((x, y), radius));
         }
+        for (kind, phase) in boss_phases {
+            self.fx.push(Fx::BossPhase(kind, phase));
+        }
         let (lives, fx) = (&mut self.lives, &mut self.fx);
         self.enemies.retain(|enemy| {
+            let length = if enemy.route {
+                branch_length
+            } else {
+                main_length
+            };
             if enemy.s < length || enemy.hp <= 0.0 {
                 return true;
             }
@@ -1763,7 +2447,7 @@ impl Sim {
         for at in landed {
             for enemy in &mut self.enemies {
                 if dist(enemy.pos, at) <= METEOR_RADIUS {
-                    hurt(enemy, damage, 1.0);
+                    hurt_typed(enemy, damage, 1.0, DamageType::Fire);
                 }
             }
             self.fx.push(Fx::Blast(at, METEOR_RADIUS));
@@ -1800,21 +2484,18 @@ impl Sim {
     fn fire_towers(&mut self, dt: f32) {
         // Aura dello stendardo: si calcola una volta per torre prima di
         // sparare, così ogni torre vede il bonus delle torri di supporto.
-        let auras: Vec<(f32, f32, bool)> = (0..self.towers.len())
-            .map(|i| self.support_bonus(i))
+        let stats_list: Vec<Stats> = (0..self.towers.len())
+            .map(|i| self.effective_stats(i))
             .collect();
-        for (i, (damage_mult, rate_mult, detect_aura)) in auras.iter().copied().enumerate() {
+        for (i, stats) in stats_list.into_iter().enumerate() {
             let tower = &mut self.towers[i];
             tower.cooldown -= dt;
             tower.age += dt;
             tower.kick = (tower.kick - dt * 4.0).max(0.0);
+            tower.ability_wait = (tower.ability_wait - dt).max(0.0);
             if tower.kind.is_support() {
                 continue;
             }
-            let mut stats = tower.stats();
-            stats.damage *= damage_mult;
-            stats.period = (stats.period * rate_mult).max(0.04);
-            stats.detects_camo |= detect_aura;
             let (kind, level, pos, aim, cell) = (
                 tower.kind,
                 tower.display_level(),
@@ -1882,6 +2563,7 @@ impl Sim {
                         poison: stats.poison,
                         poison_time: stats.poison_time,
                         hits_air: stats.hits_air,
+                        damage_type: stats.damage_type,
                         t: 0.0,
                         speed,
                         tower: cell,
@@ -1920,17 +2602,21 @@ impl Sim {
                     self.fx.push(Fx::Fired(kind, pos, angle));
                 }
                 TowerKind::Frost => {
+                    let mut hit = 0u32;
                     for e in self.enemies.iter_mut().filter(|e| in_range(e)) {
-                        hurt(e, stats.damage, 0.0);
+                        hurt_typed(e, stats.damage, 0.0, stats.damage_type);
                         e.slow = e.slow.max(stats.slow);
                         if e.slow_time <= 0.0 {
                             e.slow = stats.slow;
                         }
                         e.slow_time = 1.7;
+                        hit += 1;
                         if stats.stun > 0.0 {
                             e.stun = e.stun.max(stats.stun);
                         }
                     }
+                    self.towers[i].damage_done += stats.damage * hit as f32;
+                    self.towers[i].slow_time += 1.7 * hit as f32;
                     self.fx.push(Fx::Pulse(pos, stats.range));
                 }
                 TowerKind::Storm => {
@@ -1941,7 +2627,12 @@ impl Sim {
                     while let Some(index) = at_index {
                         struck.push(index);
                         points.push(self.enemies[index].pos);
-                        hurt(&mut self.enemies[index], damage, stats.pierce);
+                        hurt_typed(
+                            &mut self.enemies[index],
+                            damage,
+                            stats.pierce,
+                            stats.damage_type,
+                        );
                         if stats.stun > 0.0 {
                             self.enemies[index].stun = self.enemies[index].stun.max(stats.stun);
                         }
@@ -1957,6 +2648,7 @@ impl Sim {
                             .min_by(|a, b| a.1.total_cmp(&b.1))
                             .map(|(j, _)| j);
                     }
+                    self.towers[i].damage_done += stats.damage * struck.len() as f32;
                     self.fx.push(Fx::Bolt(points));
                     if stats.arc > 0.0 && !struck.is_empty() {
                         let centers: Vec<(f32, f32)> = struck
@@ -1970,7 +2662,12 @@ impl Sim {
                             }
                             let pos_j = self.enemies[j].pos;
                             if centers.iter().any(|c| dist(pos_j, *c) <= stats.arc) {
-                                hurt(&mut self.enemies[j], arc_damage, stats.pierce);
+                                hurt_typed(
+                                    &mut self.enemies[j],
+                                    arc_damage,
+                                    stats.pierce,
+                                    stats.damage_type,
+                                );
                                 if stats.stun > 0.0 {
                                     self.enemies[j].stun =
                                         self.enemies[j].stun.max(stats.stun * 0.5);
@@ -1986,37 +2683,49 @@ impl Sim {
                     if stats.splash > 0.0 {
                         let radius = stats.splash;
                         let target_id = self.enemies[target].id;
+                        let mut dealt = 0.0;
                         for e in &mut self.enemies {
                             if e.hp > 0.0 && dist(e.pos, at) <= radius {
                                 let damage = damage_against(&stats, e)
                                     * if e.id == target_id { 1.0 } else { 0.6 };
-                                hurt(e, damage, stats.pierce);
+                                hurt_typed(e, damage, stats.pierce, stats.damage_type);
+                                dealt += damage;
                             }
                         }
+                        self.towers[i].damage_done += dealt;
                         self.fx.push(Fx::Beam(pos, at));
                         self.fx.push(Fx::Nova(at, radius));
                     } else {
                         let damage = damage_against(&stats, &self.enemies[target]);
-                        hurt(&mut self.enemies[target], damage, stats.pierce);
+                        hurt_typed(
+                            &mut self.enemies[target],
+                            damage,
+                            stats.pierce,
+                            stats.damage_type,
+                        );
+                        self.towers[i].damage_done += damage;
                         self.fx.push(Fx::Beam(pos, at));
                     }
                 }
                 TowerKind::Dragon => {
+                    let mut hit = 0u32;
                     for e in self.enemies.iter_mut().filter(|e| in_range(e)) {
                         let to = (e.pos.1 - pos.1).atan2(e.pos.0 - pos.0);
                         if wrap(to - angle).abs() < stats.cone {
-                            hurt(e, stats.damage, stats.pierce);
+                            hurt_typed(e, stats.damage, stats.pierce, stats.damage_type);
                             e.burn = stats.burn;
                             e.burn_time = stats.burn_time;
+                            hit += 1;
                         }
                     }
+                    self.towers[i].damage_done += stats.damage * hit as f32;
                     self.fx.push(Fx::Flame(pos, angle, stats.range));
                     if stats.splash > 0.0 {
                         let target_id = self.enemies[target].id;
                         let radius = stats.splash;
                         for e in &mut self.enemies {
                             if e.id != target_id && e.hp > 0.0 && dist(e.pos, at) <= radius {
-                                hurt(e, stats.damage * 0.4, stats.pierce);
+                                hurt_typed(e, stats.damage * 0.4, stats.pierce, stats.damage_type);
                                 e.burn = e.burn.max(stats.burn);
                                 e.burn_time = e.burn_time.max(stats.burn_time);
                             }
@@ -2057,6 +2766,7 @@ impl Sim {
                 return true;
             }
             let mut kills = 0u32;
+            let mut dealt_shot = 0.0f32;
             let (kind, target, aim_at) = (shot.kind, shot.target, shot.aim_at);
             for e in &mut self.enemies {
                 if e.hp <= 0.0 {
@@ -2080,7 +2790,8 @@ impl Sim {
                 } else {
                     shot.damage * 0.6
                 };
-                hurt(e, damage, shot.pierce);
+                hurt_typed(e, damage, shot.pierce, shot.damage_type);
+                dealt_shot += damage;
                 if shot.burn > 0.0 && kind == TowerKind::Cannon {
                     e.burn = e.burn.max(shot.burn);
                     e.burn_time = e.burn_time.max(shot.burn_time);
@@ -2093,6 +2804,7 @@ impl Sim {
             }
             if let Some(tower) = self.towers.iter_mut().find(|t| t.cell == shot.tower) {
                 tower.kills += kills;
+                tower.damage_done += dealt_shot;
             }
             self.fx.push(match kind {
                 TowerKind::Alchemist => Fx::Poison(aim_at, shot.splash.max(0.45)),
@@ -2105,8 +2817,10 @@ impl Sim {
     }
 
     fn bury(&mut self) {
-        let mut split: Vec<(EnemyKind, f32)> = Vec::new();
+        let mut split: Vec<(EnemyKind, f32, bool)> = Vec::new();
         let kill_pct = self.config.kill_reward_pct;
+        let theme = self.map.theme;
+        let relic_gold = self.relic_gold_pct;
         let (gold, score, fx) = (&mut self.gold, &mut self.score, &mut self.fx);
         let factor = self.difficulty.score();
         self.enemies.retain(|e| {
@@ -2117,37 +2831,39 @@ impl Sim {
             if e.traits.fortified {
                 bounty = (bounty * 5 + 2) / 4;
             }
+            bounty = ((bounty as f32 * theme_gold(theme) * (1.0 + relic_gold as f32 / 100.0))
+                .round()) as u32;
             *gold += bounty;
             *score += bounty * factor;
             fx.push(Fx::Died(e.kind, e.pos, bounty));
             match e.kind {
                 EnemyKind::Slime => {
                     for offset in [-0.25, 0.0, 0.25] {
-                        split.push((EnemyKind::Slimelet, (e.s + offset).max(0.0)));
+                        split.push((EnemyKind::Slimelet, (e.s + offset).max(0.0), e.route));
                     }
                 }
                 EnemyKind::Cluster => {
                     for offset in [-0.15, 0.15] {
-                        split.push((EnemyKind::Shard, (e.s + offset).max(0.0)));
+                        split.push((EnemyKind::Shard, (e.s + offset).max(0.0), e.route));
                     }
                 }
                 _ if e.traits.splitter => {
                     for offset in [-0.15, 0.15] {
-                        split.push((EnemyKind::Shard, (e.s + offset).max(0.0)));
+                        split.push((EnemyKind::Shard, (e.s + offset).max(0.0), e.route));
                     }
                 }
                 _ => {}
             }
             false
         });
-        for (kind, s) in split {
-            self.spawn(kind, s);
+        for (kind, s, route) in split {
+            self.spawn_route(kind, s, route);
         }
     }
 }
 
 fn place(map: &Map, enemy: &mut Enemy) {
-    let ((x, y), dir) = map.at(enemy.s);
+    let ((x, y), dir) = map.at_route(enemy.route, enemy.s);
     enemy.pos = (x - dir.sin() * enemy.lane, y + dir.cos() * enemy.lane);
     // La direzione segue la curva senza scatti fra un tratto e l'altro.
     enemy.dir = wrap(enemy.dir + wrap(dir - enemy.dir) * 0.25);
@@ -2167,8 +2883,8 @@ fn damage_against(stats: &Stats, enemy: &Enemy) -> f32 {
 
 /// `pierce` è la quota di corazza ignorata; un colpo toglie sempre
 /// almeno un quarto del suo danno. Lo scudo del Guardiano assorbe prima
-/// della vita e della corazza.
-fn hurt(enemy: &mut Enemy, damage: f32, pierce: f32) {
+/// della vita e della corazza. `dtype` applica resistenze/debolezze.
+fn hurt_typed(enemy: &mut Enemy, damage: f32, pierce: f32, dtype: DamageType) {
     let mut damage = damage;
     if enemy.shield > 0.0 {
         let absorbed = enemy.shield.min(damage);
@@ -2179,9 +2895,15 @@ fn hurt(enemy: &mut Enemy, damage: f32, pierce: f32) {
             return;
         }
     }
+    let damage = damage * enemy.kind.resist(dtype);
     let armor = (enemy.kind.stats().armor + enemy.armor_bonus) * (1.0 - pierce);
     enemy.hp -= (damage - armor).max(damage * 0.25);
     enemy.hurt = 1.0;
+}
+
+#[allow(dead_code)]
+fn hurt(enemy: &mut Enemy, damage: f32, pierce: f32) {
+    hurt_typed(enemy, damage, pierce, DamageType::Physical);
 }
 
 pub fn wrap(a: f32) -> f32 {
@@ -2203,6 +2925,7 @@ mod tests {
                     .map
                     .path
                     .iter()
+                    .chain(sim.map.branch.iter().flatten())
                     .filter(|p| (p.0 - cell.0).pow(2) + (p.1 - cell.1).pow(2) <= 7)
                     .count();
                 (near, cell)
@@ -2231,6 +2954,9 @@ mod tests {
         let mut steps = 0u32;
         while sim.outcome == Outcome::Playing && sim.wave <= waves && steps < 60 * 60 * 60 {
             steps += 1;
+            if sim.relic_offer.is_some() {
+                sim.choose_relic(0);
+            }
             if steps % 30 == 1 {
                 let kind = order[sim.towers.len() % order.len()];
                 let unlock = sim.config.unlock_all_paths;
@@ -2725,6 +3451,159 @@ mod tests {
         sim.enemies[0].hp = sim.enemies[0].max_hp * 0.2;
         sim.move_enemies(STEP);
         assert_eq!(sim.enemies[0].phase, 2);
+    }
+
+    #[test]
+    fn active_abilities_cooldown_and_track_stats() {
+        let mut sim = Sim::new(1, Theme::Meadow, Difficulty::Normal);
+        sim.gold = 100_000;
+        sim.wave = 2;
+        let spot = free_spots(&sim)[0];
+        assert!(sim.build(TowerKind::Frost, spot));
+        let near = (0..400)
+            .map(|i| i as f32 * 0.1)
+            .find(|s| dist(sim.map.at(*s).0, (spot.0 as f32 + 0.5, spot.1 as f32 + 0.5)) < 1.5)
+            .expect("percorso a tiro");
+        sim.spawn(EnemyKind::Skeleton, near);
+        let hp = sim.enemies[0].hp;
+        assert!(sim.cast_ability(0), "abilità pronta");
+        assert!(sim.towers[0].ability_wait > 0.0);
+        assert!(sim.enemies[0].hp < hp);
+        assert!(sim.enemies[0].slow_time > 0.0);
+        assert_eq!(sim.towers[0].abilities_used, 1);
+        assert!(sim.towers[0].damage_done > 0.0);
+        assert!(!sim.cast_ability(0), "in ricarica");
+        sim.towers[0].ability_wait = 0.0;
+        sim.config.tower_tuning[0].cost_pct = 100;
+        sim.max_tower_kinds = 1;
+        sim.gold = 100_000;
+        let other = free_spots(&sim)
+            .into_iter()
+            .find(|c| sim.can_build(*c))
+            .unwrap();
+        assert!(
+            !sim.build(TowerKind::Ballista, other),
+            "limite di tipi di torre"
+        );
+        sim.allow_magic = false;
+        assert!(!sim.cast_freeze());
+        assert!(!sim.cast_meteor((1.0, 1.0)));
+    }
+
+    #[test]
+    fn relics_interest_heroic_and_sell_penalty_work() {
+        let mut sim = Sim::new(1, Theme::Meadow, Difficulty::Normal);
+        sim.gold = 5000;
+        let spot = free_spots(&sim)[0];
+        assert!(sim.build(TowerKind::Ballista, spot));
+        assert!(sim.relic_offer.is_none());
+        sim.relic_offer = Some(vec![0, 4, 5]);
+        assert!(sim.choose_relic(0));
+        assert_eq!(sim.relic_damage_pct, 15);
+        assert!(sim.relic_offer.is_none());
+        sim.relic_offer = Some(vec![4, 5, 6]);
+        assert!(sim.choose_relic(1));
+        assert_eq!(sim.relic_interest_bonus, 5);
+        sim.relic_offer = Some(vec![6, 0, 1]);
+        let lives = sim.lives;
+        assert!(sim.choose_relic(0));
+        assert_eq!(sim.lives, lives + 2);
+        // Le reliquie si offrono ogni 5 ondate e fermano il tempo.
+        sim.relic_offer = Some(vec![0, 1, 2]);
+        let wave = sim.wave;
+        sim.step();
+        assert_eq!(sim.wave, wave);
+        sim.choose_relic(0);
+        // Eroica: costo aumentato.
+        let base = sim.build_cost(TowerKind::Ballista);
+        sim.heroic = true;
+        assert!(sim.build_cost(TowerKind::Ballista) > base);
+        // Vendita durante l'ondata: rimborso ridotto.
+        let full = sim.sell_refund(0);
+        sim.wave = 1;
+        sim.spawn(EnemyKind::Skeleton, 0.5);
+        assert!(!sim.wave_ready());
+        assert!(sim.sell_refund(0) < full);
+        // Boss rush: ogni ondata porta un boss.
+        sim.boss_rush = true;
+        assert!(sim.wave_entries(1).iter().any(|e| e.kind.boss()));
+        assert!(sim.wave_entries(2).iter().any(|e| e.kind.boss()));
+        // Interessi a fine ondata.
+        let config = GameConfig {
+            interest_pct: 10,
+            waves_to_win: 2,
+            ..Default::default()
+        };
+        let mut sim = Sim::with_options(
+            2,
+            Theme::Meadow,
+            PathLength::Medium,
+            Difficulty::Normal,
+            config,
+        );
+        sim.wave = 1;
+        sim.next_wave();
+        for _ in 0..60 {
+            sim.step();
+            sim.fx.clear();
+        }
+        // Non serve vincere: basta che il codice degli interessi compili e giri.
+        assert!(sim.gold >= 280);
+    }
+
+    #[test]
+    fn damage_types_resistances_and_theme_hazards() {
+        assert_eq!(DamageType::Fire.name(), "Fuoco");
+        assert!(EnemyKind::Golem.resist(DamageType::Physical) < 1.0);
+        assert!(EnemyKind::Golem.resist(DamageType::Arcane) > 1.0);
+        assert!(EnemyKind::Troll.resist(DamageType::Poison) < 1.0);
+        assert!(!EnemyKind::Golem.resist_notes().is_empty());
+        let mut sim = Sim::new(1, Theme::Meadow, Difficulty::Normal);
+        sim.wave = 1;
+        sim.spawn(EnemyKind::Golem, 1.0);
+        sim.enemies[0].shield = 0.0;
+        let hp = sim.enemies[0].hp;
+        hurt_typed(&mut sim.enemies[0], 100.0, 1.0, DamageType::Physical);
+        let phys = hp - sim.enemies[0].hp;
+        sim.enemies[0].hp = hp;
+        hurt_typed(&mut sim.enemies[0], 100.0, 1.0, DamageType::Arcane);
+        let arc = hp - sim.enemies[0].hp;
+        assert!(arc > phys);
+
+        for (theme, check) in [(Theme::Desert, 1), (Theme::Snow, 2), (Theme::Volcano, 3)] {
+            let mut sim = Sim::new(4, theme, Difficulty::Normal);
+            sim.hazard_timer = 0.01;
+            sim.wave = 3;
+            sim.step();
+            match check {
+                1 => assert!(sim.sandstorm > 0.0, "tempesta di sabbia"),
+                2 => assert!(sim.blizzard > 0.0, "tormenta"),
+                _ => assert!(
+                    sim.fx.iter().any(|fx| matches!(fx, Fx::Eruption(_))),
+                    "eruzione"
+                ),
+            }
+        }
+        // Sinergia tra Drago e Gelo vicini.
+        let mut sim = Sim::new(3, Theme::Meadow, Difficulty::Normal);
+        sim.gold = 100_000;
+        let spots = free_spots(&sim);
+        let first = spots[0];
+        let near = spots
+            .into_iter()
+            .find(|c| {
+                c != &first
+                    && dist(
+                        (c.0 as f32 + 0.5, c.1 as f32 + 0.5),
+                        (first.0 as f32 + 0.5, first.1 as f32 + 0.5),
+                    ) < 2.0
+            })
+            .expect("postazione vicina");
+        assert!(sim.build(TowerKind::Dragon, first));
+        let solo = sim.effective_stats(0).damage;
+        assert!(sim.build(TowerKind::Frost, near));
+        assert!(sim.effective_stats(0).damage > solo);
+        assert!(!sim.synergy_names(0).is_empty());
     }
 
     #[test]

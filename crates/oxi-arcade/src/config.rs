@@ -40,6 +40,8 @@ pub struct GameConfig {
     pub wave_bonus_pct: u32,
     /// Percentuale del bonus per aver chiamato l'ondata in anticipo.
     pub early_bonus_pct: u32,
+    /// Interesse sull'oro posseduto a fine ondata (0 = nessuno).
+    pub interest_pct: u32,
     /// Percentuale dell'oro guadagnato per ogni nemico sconfitto.
     pub kill_reward_pct: u32,
     /// Ondate da superare per vincere (poi si può continuare all'infinito).
@@ -70,6 +72,7 @@ impl Default for GameConfig {
             lives: 20,
             wave_bonus_pct: 100,
             early_bonus_pct: 100,
+            interest_pct: 0,
             kill_reward_pct: 100,
             waves_to_win: 30,
             enemy_hp_pct: 100,

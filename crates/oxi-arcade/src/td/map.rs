@@ -8,13 +8,14 @@
 //! curve, distribuito sulla mappa e con postazioni che coprono più tratti.
 
 use crate::rng::Rng;
+use serde::{Deserialize, Serialize};
 
 pub const COLS: i32 = 18;
 pub const ROWS: i32 = 10;
 pub type Cell = (i32, i32);
 
 /// Lunghezza scelta per il percorso della mappa.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub enum PathLength {
     Short,
     #[default]
@@ -33,7 +34,7 @@ impl PathLength {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub enum Theme {
     #[default]
     Meadow,
@@ -52,9 +53,19 @@ impl Theme {
             Theme::Volcano => "Vulcano",
         }
     }
+
+    /// Regola del terreno mostrata nel menu e nel Bestiario.
+    pub fn rule(self) -> &'static str {
+        match self {
+            Theme::Meadow => "+10% oro, torri vicine più forti",
+            Theme::Desert => "Nemici +8% veloci; tempeste di sabbia riducono la gittata",
+            Theme::Snow => "Nemici -10% veloci; tormente periodiche li rallentano",
+            Theme::Volcano => "Torri +10% danno; geyser eruttano danneggiando i nemici",
+        }
+    }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Tile {
     Free,
     Path,
@@ -63,17 +74,23 @@ pub enum Tile {
     Water,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Map {
     pub seed: u64,
     pub theme: Theme,
     pub length: PathLength,
-    /// Celle del percorso, dall'ingresso all'uscita, senza ripetizioni.
+    /// Celle del percorso principale, dall'ingresso all'uscita.
     pub path: Vec<Cell>,
     tiles: Vec<Tile>,
     /// Linea percorsa dai nemici, con le curve arrotondate.
     pub line: Vec<(f32, f32)>,
     lengths: Vec<f32>,
+    /// Bivio opzionale: parte da un secondo ingresso a sinistra e si
+    /// ricongiunge al percorso principale all'indice `branch_join`.
+    pub branch: Option<Vec<Cell>>,
+    pub branch_join: Option<usize>,
+    pub branch_line: Option<Vec<(f32, f32)>>,
+    branch_lengths: Vec<f32>,
 }
 
 /// Raggio usato per giudicare quanto percorso copre una postazione.
@@ -318,6 +335,95 @@ fn serpentine_for(length: PathLength) -> Vec<Cell> {
     }
 }
 
+fn find_route(
+    rng: &mut Rng,
+    start: Cell,
+    target: Cell,
+    blocked: &std::collections::HashSet<Cell>,
+) -> Option<Vec<Cell>> {
+    use std::collections::VecDeque;
+    let idx = |c: Cell| (c.1 * COLS + c.0) as usize;
+    let mut prev = vec![None::<Cell>; (COLS * ROWS) as usize];
+    let mut seen = vec![false; (COLS * ROWS) as usize];
+    if (0..COLS).contains(&start.0)
+        && (0..ROWS).contains(&start.1)
+        && (0..COLS).contains(&target.0)
+        && (0..ROWS).contains(&target.1)
+    {
+        seen[idx(start)] = true;
+    } else {
+        return None;
+    }
+    let mut q = VecDeque::from([start]);
+    while let Some(at) = q.pop_front() {
+        if at == target {
+            let mut route = vec![target];
+            let mut cur = target;
+            while cur != start {
+                cur = prev[idx(cur)]?;
+                route.push(cur);
+            }
+            route.reverse();
+            return Some(route);
+        }
+        let mut dirs = [(1, 0), (-1, 0), (0, 1), (0, -1)];
+        rng.shuffle(&mut dirs);
+        for (dx, dy) in dirs {
+            let next = (at.0 + dx, at.1 + dy);
+            if !(0..COLS).contains(&next.0) || !(0..ROWS).contains(&next.1) {
+                continue;
+            }
+            let i = idx(next);
+            if seen[i] || (blocked.contains(&next) && next != target) {
+                continue;
+            }
+            seen[i] = true;
+            prev[i] = Some(at);
+            q.push_back(next);
+        }
+    }
+    None
+}
+
+fn make_branch(rng: &mut Rng, path: &[Cell]) -> Option<(Vec<Cell>, usize)> {
+    use std::collections::HashSet;
+    // Il bivio non ruba le postazioni forti del percorso principale.
+    let blocked: HashSet<Cell> = (0..ROWS)
+        .flat_map(|r| (0..COLS).map(move |c| (c, r)))
+        .filter(|cell| path.contains(cell) || coverage(path, *cell) >= 7)
+        .collect();
+    let mut starts: Vec<Cell> = (0..ROWS)
+        .map(|r| (0, r))
+        .filter(|c| !blocked.contains(c))
+        .collect();
+    rng.shuffle(&mut starts);
+    let mut joins: Vec<usize> = (path.len() / 2..path.len().saturating_sub(4)).collect();
+    rng.shuffle(&mut joins);
+    for start in starts.into_iter().take(5) {
+        for &join in joins.iter().take(12) {
+            let Some(route) = find_route(rng, start, path[join], &blocked) else {
+                continue;
+            };
+            // Un bivio troppo corto non è una vera strada alternativa.
+            if route.len() < 10 {
+                continue;
+            }
+            return Some((route, join));
+        }
+    }
+    None
+}
+
+fn line_from_cells(path: &[Cell]) -> (Vec<(f32, f32)>, Vec<f32>) {
+    let line = round_corners(path);
+    let mut lengths = vec![0.0];
+    for w in line.windows(2) {
+        let step = ((w[1].0 - w[0].0).powi(2) + (w[1].1 - w[0].1).powi(2)).sqrt();
+        lengths.push(lengths[lengths.len() - 1] + step);
+    }
+    (line, lengths)
+}
+
 impl Map {
     /// Mappa di lunghezza media, per menu e test esistenti.
     pub fn generate(seed: u64, theme: Theme) -> Self {
@@ -332,13 +438,31 @@ impl Map {
                 cell.1 = ROWS - 1 - cell.1;
             }
         }
-        let tiles = furnish(&mut rng, &path);
-        let line = round_corners(&path);
-        let mut lengths = vec![0.0];
-        for w in line.windows(2) {
-            let step = ((w[1].0 - w[0].0).powi(2) + (w[1].1 - w[0].1).powi(2)).sqrt();
-            lengths.push(lengths[lengths.len() - 1] + step);
+        let branch_made = if rng.unit() < 0.72 {
+            make_branch(&mut rng, &path)
+        } else {
+            None
+        };
+        let (branch, branch_join, branch_line, branch_lengths) = match branch_made {
+            Some((route, join)) => {
+                let mut full = route[..route.len().saturating_sub(1)].to_vec();
+                full.extend_from_slice(&path[join..]);
+                let (line, lengths) = line_from_cells(&full);
+                (Some(route), Some(join), Some(line), lengths)
+            }
+            None => (None, None, None, Vec::new()),
+        };
+        let mut tiles = furnish(&mut rng, &path);
+        if let Some(route) = &branch {
+            for cell in route {
+                if let Some(tile) = tiles.get_mut((cell.1 * COLS + cell.0) as usize)
+                    && *tile != Tile::Path
+                {
+                    *tile = Tile::Path;
+                }
+            }
         }
+        let (line, lengths) = line_from_cells(&path);
         Self {
             seed,
             theme,
@@ -347,7 +471,51 @@ impl Map {
             tiles,
             line,
             lengths,
+            branch,
+            branch_join,
+            branch_line,
+            branch_lengths,
         }
+    }
+
+    pub fn has_branch(&self) -> bool {
+        self.branch.is_some()
+    }
+
+    pub fn route_length(&self, route: bool) -> f32 {
+        if route {
+            self.branch_lengths
+                .last()
+                .copied()
+                .unwrap_or_else(|| self.length())
+        } else {
+            self.length()
+        }
+    }
+
+    /// Come `at`, ma segue il bivio quando `route` è vero.
+    pub fn at_route(&self, route: bool, s: f32) -> ((f32, f32), f32) {
+        let (line, lengths) = if route {
+            match (&self.branch_line, self.branch_lengths.is_empty()) {
+                (Some(line), false) => (line, &self.branch_lengths),
+                _ => (&self.line, &self.lengths),
+            }
+        } else {
+            (&self.line, &self.lengths)
+        };
+        let i = lengths
+            .partition_point(|&l| l <= s)
+            .clamp(1, line.len().saturating_sub(1));
+        if line.len() < 2 {
+            return ((0.0, 0.0), 0.0);
+        }
+        let (a, b) = (line[i - 1], line[i]);
+        let span = (lengths[i] - lengths[i - 1]).max(1e-6);
+        let t = (s - lengths[i - 1]) / span;
+        (
+            (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t),
+            (b.1 - a.1).atan2(b.0 - a.0),
+        )
     }
 
     pub fn tile(&self, cell: Cell) -> Option<Tile> {
@@ -361,6 +529,7 @@ impl Map {
     }
 
     /// Posizione e direzione a distanza `s` dall'ingresso.
+    #[allow(dead_code)]
     pub fn at(&self, s: f32) -> ((f32, f32), f32) {
         let i = self
             .lengths
@@ -466,6 +635,24 @@ mod tests {
 
     /// Mai incroci né corsie affiancate: due celle vicine sulla mappa
     /// sono vicine anche lungo il percorso.
+    #[test]
+    fn maps_often_have_a_branch() {
+        let mut count = 0;
+        for map in maps() {
+            if let (Some(branch), Some(join)) = (&map.branch, map.branch_join) {
+                count += 1;
+                assert_eq!(branch[0].0, 0, "seme {}", map.seed);
+                assert_eq!(branch[branch.len() - 1], map.path[join]);
+                assert!(branch.len() >= 10);
+                assert!(map.branch_line.is_some());
+                assert!(map.route_length(true) > 5.0);
+                let _ = map.at_route(true, 1.0);
+            }
+        }
+        eprintln!("bivi: {count}/400");
+        assert!(count >= 80, "troppi pochi bivi: {count}");
+    }
+
     #[test]
     fn lanes_never_cross_or_touch() {
         for map in maps() {

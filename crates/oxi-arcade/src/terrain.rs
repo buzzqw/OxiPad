@@ -113,6 +113,10 @@ struct Field {
 
 impl Field {
     fn new(line: &[(f32, f32)]) -> Self {
+        Self::new_lines(std::slice::from_ref(&line.to_vec()))
+    }
+
+    fn new_lines(lines: &[Vec<(f32, f32)>]) -> Self {
         let step = 0.125;
         let w = ((X1 - X0) / step) as usize + 2;
         let h = ((Y1 - Y0) / step) as usize + 2;
@@ -121,15 +125,18 @@ impl Field {
             for i in 0..w {
                 let p = (X0 + i as f32 * step, Y0 + j as f32 * step);
                 let mut best = 99.0f32;
-                for s in line.windows(2) {
-                    let (ab, ap) = (
-                        (s[1].0 - s[0].0, s[1].1 - s[0].1),
-                        (p.0 - s[0].0, p.1 - s[0].1),
-                    );
-                    let t = ((ap.0 * ab.0 + ap.1 * ab.1) / (ab.0 * ab.0 + ab.1 * ab.1).max(1e-9))
+                for line in lines {
+                    for s in line.windows(2) {
+                        let (ab, ap) = (
+                            (s[1].0 - s[0].0, s[1].1 - s[0].1),
+                            (p.0 - s[0].0, p.1 - s[0].1),
+                        );
+                        let t = ((ap.0 * ab.0 + ap.1 * ab.1)
+                            / (ab.0 * ab.0 + ab.1 * ab.1).max(1e-9))
                         .clamp(0.0, 1.0);
-                    let d = (ap.0 - ab.0 * t).powi(2) + (ap.1 - ab.1 * t).powi(2);
-                    best = best.min(d);
+                        let d = (ap.0 - ab.0 * t).powi(2) + (ap.1 - ab.1 * t).powi(2);
+                        best = best.min(d);
+                    }
                 }
                 data.push(best.sqrt());
             }
@@ -333,15 +340,21 @@ pub fn paint(ground: &Ground) -> (u32, u32, Vec<u8>) {
     let h = ((Y1 - Y0) * PX * SQUASH) as usize;
     let (map, field, ponds) = match ground {
         Ground::Battle(map) => {
+            let mut lines = Vec::new();
             let mut line = map.line.clone();
             // La strada prosegue fuori dal campo, oltre il portale.
             line.insert(0, (X0 - 1.0, line[0].1));
+            lines.push(line);
+            if let Some(mut branch) = map.branch_line.clone() {
+                branch.insert(0, (X0 - 1.0, branch[0].1));
+                lines.push(branch);
+            }
             let ponds = (0..ROWS)
                 .flat_map(|r| (0..COLS).map(move |c| (c, r)))
                 .filter(|cell| map.tile(*cell) == Some(Tile::Water))
                 .map(|(c, r)| (c as f32 + 0.5, r as f32 + 0.5))
                 .collect();
-            (Some(map), Field::new(&line), ponds)
+            (Some(map), Field::new_lines(&lines), ponds)
         }
         Ground::Garden { .. } => (None, Field::new(&[]), Vec::new()),
     };
