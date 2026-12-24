@@ -2,11 +2,12 @@
 
 use super::map::{COLS, Cell, Map, PathLength, ROWS, Theme, Tile};
 use super::sim::{
-    Difficulty, Enemy, EnemyKind, FREEZE_COOLDOWN, Fx, METEOR_COOLDOWN, METEOR_RADIUS, Outcome,
-    STEP, Sim, Stats, TowerKind, WAVES, wave_enemies,
+    Difficulty, Enemy, EnemyKind, EnemyTraits, FREEZE_COOLDOWN, Fx, METEOR_COOLDOWN, METEOR_RADIUS,
+    Outcome, STEP, Sim, Stats, TowerKind, tuned_build_cost, wave_enemies,
 };
 use crate::Translate;
 use crate::assets::{Assets, Glow};
+use crate::config::GameConfig;
 use crate::game::{Ctx, Game, Input, Key, Next, grouped, trf};
 use crate::paint::{
     Align, Button, DIM, Floaters, GOLD, INK, LEAF, Layer, Painter, RED, Rect, Spark, Sparks, W,
@@ -72,6 +73,18 @@ fn enemy_sheet(kind: EnemyKind) -> (&'static str, f32) {
         EnemyKind::Wyrm => ("wyrm", 1.15),
         EnemyKind::Guardian => ("knight", 1.12),
         EnemyKind::Troll => ("brute", 1.12),
+        EnemyKind::Hound => ("raider", 0.82),
+        EnemyKind::Herald => ("shaman", 1.05),
+        EnemyKind::Necromancer => ("shaman", 1.12),
+        EnemyKind::Golem => ("brute", 1.35),
+        EnemyKind::Harpy => ("bat", 1.22),
+        EnemyKind::Berserker => ("raider", 1.25),
+        EnemyKind::Cluster => ("slime", 1.08),
+        EnemyKind::Shard => ("slime", 0.55),
+        EnemyKind::Wraith => ("skeleton", 0.98),
+        EnemyKind::Dreadnought => ("wyrm", 1.3),
+        EnemyKind::Necrocolossus => ("warlord", 1.18),
+        EnemyKind::Leviathan => ("wyrm", 1.45),
     }
 }
 
@@ -87,7 +100,45 @@ fn bar_height(kind: EnemyKind) -> f32 {
         EnemyKind::Shaman => 1.05,
         EnemyKind::Guardian => 1.12,
         EnemyKind::Troll => 1.25,
+        EnemyKind::Golem => 1.45,
+        EnemyKind::Necromancer => 1.15,
+        EnemyKind::Dreadnought => 1.72,
+        EnemyKind::Necrocolossus => 1.75,
+        EnemyKind::Leviathan => 1.95,
         _ => 0.92,
+    }
+}
+
+fn trait_pip_colors(traits: EnemyTraits) -> Vec<u32> {
+    let mut out = Vec::new();
+    if traits.camo {
+        out.push(0xB8_58_FF);
+    }
+    if traits.fortified {
+        out.push(0xFF_9A_40);
+    }
+    if traits.regrow {
+        out.push(0x60_F0_70);
+    }
+    if traits.shielded {
+        out.push(0x4A_F0_FF);
+    }
+    if traits.splitter {
+        out.push(0xF0_D0_40);
+    }
+    if traits.enraged {
+        out.push(0xFF_40_40);
+    }
+    out
+}
+
+fn draw_trait_pips(p: &mut Painter, x: f32, y: f32, traits: EnemyTraits) {
+    let colors = trait_pip_colors(traits);
+    let total = colors.len() as f32;
+    for (i, color) in colors.iter().enumerate() {
+        let px = x + (i as f32 - (total - 1.0) / 2.0) * 8.0;
+        p.disc(px, y, 3.2, hex(*color));
+        p.disc(px, y, 1.4, hexa(0xFF_FF_FF, 0.7));
     }
 }
 
@@ -113,6 +164,181 @@ fn aura_line(tr: Translate, s: &Stats) -> String {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OptionField {
+    StartingGold,
+    Lives,
+    WaveBonus,
+    EarlyBonus,
+    KillReward,
+    WavesToWin,
+    EnemyHp,
+    EnemyHpWave,
+    EnemySpeed,
+    EnemySpeedWave,
+    MapTheme,
+    TowerCost,
+    TowerDamage,
+    TowerRange,
+    TowerRate,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SettingsPage {
+    Game,
+    Enemies,
+    Towers,
+}
+
+fn option_step(field: OptionField) -> i32 {
+    match field {
+        OptionField::Lives => 5,
+        OptionField::EnemySpeedWave | OptionField::MapTheme => 1,
+        OptionField::WavesToWin => 5,
+        OptionField::EnemyHp | OptionField::EnemyHpWave | OptionField::EnemySpeed => 10,
+        _ => 25,
+    }
+}
+
+fn option_bounds(field: OptionField) -> (u32, u32) {
+    match field {
+        OptionField::StartingGold => (25, 300),
+        OptionField::Lives => (5, 50),
+        OptionField::WaveBonus | OptionField::EarlyBonus => (0, 200),
+        OptionField::KillReward => (25, 300),
+        OptionField::WavesToWin => (5, 50),
+        OptionField::EnemyHp | OptionField::EnemyHpWave | OptionField::EnemySpeed => (50, 200),
+        OptionField::EnemySpeedWave => (0, 10),
+        OptionField::MapTheme => (0, 4),
+        OptionField::TowerCost
+        | OptionField::TowerDamage
+        | OptionField::TowerRange
+        | OptionField::TowerRate => (25, 300),
+    }
+}
+
+fn option_title(field: OptionField) -> &'static str {
+    match field {
+        OptionField::StartingGold => "Oro iniziale (%)",
+        OptionField::Lives => "Vite iniziali",
+        OptionField::WaveBonus => "Bonus fine ondata (%)",
+        OptionField::EarlyBonus => "Bonus ondata anticipata (%)",
+        OptionField::KillReward => "Oro per uccisione (%)",
+        OptionField::WavesToWin => "Ondate per vincere",
+        OptionField::EnemyHp => "Vita nemici (%)",
+        OptionField::EnemyHpWave => "Crescita vita per ondata (%)",
+        OptionField::EnemySpeed => "Velocità nemici (%)",
+        OptionField::EnemySpeedWave => "Velocità in più per ondata (%)",
+        OptionField::MapTheme => "Tema mappa",
+        OptionField::TowerCost => "Costo (%)",
+        OptionField::TowerDamage => "Danno (%)",
+        OptionField::TowerRange => "Raggio (%)",
+        OptionField::TowerRate => "Cadenza (%)",
+    }
+}
+
+fn option_value(config: &GameConfig, tower: usize, field: OptionField) -> u32 {
+    let t = config.tower_tuning[tower.min(7)];
+    match field {
+        OptionField::StartingGold => config.starting_gold_pct,
+        OptionField::Lives => config.lives,
+        OptionField::WaveBonus => config.wave_bonus_pct,
+        OptionField::EarlyBonus => config.early_bonus_pct,
+        OptionField::KillReward => config.kill_reward_pct,
+        OptionField::WavesToWin => config.waves_to_win,
+        OptionField::EnemyHp => config.enemy_hp_pct,
+        OptionField::EnemyHpWave => config.enemy_hp_wave_pct,
+        OptionField::EnemySpeed => config.enemy_speed_pct,
+        OptionField::EnemySpeedWave => config.enemy_speed_wave_pct,
+        OptionField::MapTheme => u32::from(config.map_theme),
+        OptionField::TowerCost => t.cost_pct,
+        OptionField::TowerDamage => t.damage_pct,
+        OptionField::TowerRange => t.range_pct,
+        OptionField::TowerRate => t.rate_pct,
+    }
+}
+
+fn adjust_option(config: &mut GameConfig, tower: usize, field: OptionField, delta: i32) {
+    let (min, max) = option_bounds(field);
+    let clamp = |v: u32| -> u32 { (v as i32 + delta).clamp(min as i32, max as i32) as u32 };
+    match field {
+        OptionField::StartingGold => config.starting_gold_pct = clamp(config.starting_gold_pct),
+        OptionField::Lives => config.lives = clamp(config.lives),
+        OptionField::WaveBonus => config.wave_bonus_pct = clamp(config.wave_bonus_pct),
+        OptionField::EarlyBonus => config.early_bonus_pct = clamp(config.early_bonus_pct),
+        OptionField::KillReward => config.kill_reward_pct = clamp(config.kill_reward_pct),
+        OptionField::WavesToWin => config.waves_to_win = clamp(config.waves_to_win),
+        OptionField::EnemyHp => config.enemy_hp_pct = clamp(config.enemy_hp_pct),
+        OptionField::EnemyHpWave => config.enemy_hp_wave_pct = clamp(config.enemy_hp_wave_pct),
+        OptionField::EnemySpeed => config.enemy_speed_pct = clamp(config.enemy_speed_pct),
+        OptionField::EnemySpeedWave => {
+            config.enemy_speed_wave_pct = clamp(config.enemy_speed_wave_pct)
+        }
+        OptionField::MapTheme => config.map_theme = clamp(u32::from(config.map_theme)) as u8,
+        OptionField::TowerCost => {
+            let t = &mut config.tower_tuning[tower.min(7)];
+            t.cost_pct = clamp(t.cost_pct);
+        }
+        OptionField::TowerDamage => {
+            let t = &mut config.tower_tuning[tower.min(7)];
+            t.damage_pct = clamp(t.damage_pct);
+        }
+        OptionField::TowerRange => {
+            let t = &mut config.tower_tuning[tower.min(7)];
+            t.range_pct = clamp(t.range_pct);
+        }
+        OptionField::TowerRate => {
+            let t = &mut config.tower_tuning[tower.min(7)];
+            t.rate_pct = clamp(t.rate_pct);
+        }
+    }
+}
+
+fn option_display(tr: Translate, config: &GameConfig, tower: usize, field: OptionField) -> String {
+    let value = option_value(config, tower, field);
+    if field == OptionField::MapTheme {
+        return tr(match value {
+            1 => "Prateria",
+            2 => "Deserto",
+            3 => "Ghiacci",
+            4 => "Vulcano",
+            _ => "Automatico",
+        });
+    }
+    if matches!(
+        field,
+        OptionField::StartingGold
+            | OptionField::WaveBonus
+            | OptionField::EarlyBonus
+            | OptionField::KillReward
+            | OptionField::EnemyHp
+            | OptionField::EnemyHpWave
+            | OptionField::EnemySpeed
+            | OptionField::EnemySpeedWave
+            | OptionField::TowerCost
+            | OptionField::TowerDamage
+            | OptionField::TowerRange
+            | OptionField::TowerRate
+    ) {
+        format!("{value}%")
+    } else {
+        value.to_string()
+    }
+}
+
+fn popup_height(paths: usize) -> f32 {
+    170.0 + 32.0 * paths as f32
+}
+fn popup_caption_y(paths: usize) -> f32 {
+    80.0 + 32.0 * paths as f32
+}
+fn popup_aim_y(paths: usize) -> f32 {
+    94.0 + 32.0 * paths as f32
+}
+fn popup_sell_y(paths: usize) -> f32 {
+    126.0 + 32.0 * paths as f32
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Act {
     PickMap(usize),
     PickLevel(usize),
@@ -133,6 +359,18 @@ enum Act {
     Sell,
     Aim,
     Endless,
+    Options,
+    CloseOptions,
+    ToggleUnlockAll,
+    ToggleTuning,
+    Tab(SettingsPage),
+    Adjust(OptionField, i32),
+    TowerPick(i32),
+    AutoStart,
+    ResetConfig,
+    Bestiary,
+    CloseBestiary,
+    BestiaryPick(i32),
 }
 
 enum Flash {
@@ -174,10 +412,22 @@ pub struct Tower {
     new_record: bool,
     recorded: bool,
     waiting: bool,
+    config: GameConfig,
+    options_open: bool,
+    options_page: SettingsPage,
+    settings_tower: usize,
+    bestiary_open: bool,
+    bestiary_index: usize,
     rng: Rng,
 }
 
-fn new_choices(rng: &mut Rng, length: PathLength) -> Vec<Map> {
+fn new_choices(rng: &mut Rng, length: PathLength, map_theme: u8) -> Vec<Map> {
+    if (1..=4).contains(&map_theme) {
+        let theme = Theme::ALL[(map_theme - 1) as usize];
+        return (0..3)
+            .map(|_| Map::generate_with(rng.next(), theme, length))
+            .collect();
+    }
     let mut themes = Theme::ALL;
     rng.shuffle(&mut themes);
     themes[..3]
@@ -212,11 +462,17 @@ fn plant(map: &Map) -> Vec<(f32, f32, usize, f32)> {
     woods
 }
 
+impl Default for Tower {
+    fn default() -> Self {
+        Self::new(GameConfig::default())
+    }
+}
+
 impl Tower {
-    pub fn new() -> Self {
+    pub fn new(config: GameConfig) -> Self {
         let mut rng = Rng::new(Rng::seed_now());
         let length = PathLength::Medium;
-        let choices = new_choices(&mut rng, length);
+        let choices = new_choices(&mut rng, length, config.map_theme);
         let woods = plant(&choices[0]);
         Self {
             choices,
@@ -241,6 +497,12 @@ impl Tower {
             new_record: false,
             recorded: false,
             waiting: true,
+            config,
+            options_open: false,
+            options_page: SettingsPage::Game,
+            settings_tower: 0,
+            bestiary_open: false,
+            bestiary_index: 0,
             rng,
         }
     }
@@ -303,17 +565,197 @@ impl Tower {
 
     fn popup(&self) -> Option<Rect> {
         let cell = self.selected?;
+        let paths = self
+            .sim
+            .as_ref()
+            .and_then(|sim| sim.tower_at(cell).map(|i| sim.towers[i].path_count()))
+            .unwrap_or(3);
+        let height = popup_height(paths);
         let (x, y) = (
             ORIGIN.0 + (cell.0 as f32 + 0.5) * CELL,
             ORIGIN.1 + cell.1 as f32 * CELL * SQUASH,
         );
         let left = if x > 860.0 { x - 300.0 } else { x + 50.0 };
-        Some(rect(left, (y - 80.0).clamp(70.0, 360.0), 250.0, 270.0))
+        Some(rect(
+            left,
+            (y - 80.0).clamp(70.0, (680.0 - height).max(70.0)),
+            250.0,
+            height,
+        ))
+    }
+
+    fn persist_config(&self, records: &mut Records) {
+        records.set_config(self.config);
+        records.save();
+    }
+
+    fn option_buttons(&self, tr: Translate) -> Vec<Button<Act>> {
+        let mut out = Vec::new();
+        for (i, page) in [
+            SettingsPage::Game,
+            SettingsPage::Enemies,
+            SettingsPage::Towers,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let label = match page {
+                SettingsPage::Game => "Gioco",
+                SettingsPage::Enemies => "Nemici",
+                SettingsPage::Towers => "Torri",
+            };
+            let b = Button::new(
+                Act::Tab(page),
+                rect(280.0 + 190.0 * i as f32, 124.0, 170.0, 40.0),
+                tr(label),
+            );
+            out.push(if page == self.options_page {
+                b.primary()
+            } else {
+                b
+            });
+        }
+        let row = |out: &mut Vec<Button<Act>>, field: OptionField, y: f32| {
+            let step = option_step(field);
+            let (min, max) = option_bounds(field);
+            let value = option_value(&self.config, self.settings_tower, field);
+            out.push(
+                Button::new(
+                    Act::Adjust(field, -step),
+                    rect(740.0, y - 17.0, 44.0, 34.0),
+                    "−",
+                )
+                .enabled(value > min),
+            );
+            out.push(
+                Button::new(
+                    Act::Adjust(field, step),
+                    rect(966.0, y - 17.0, 44.0, 34.0),
+                    "+",
+                )
+                .enabled(value < max),
+            );
+        };
+        match self.options_page {
+            SettingsPage::Game => {
+                let fields = [
+                    OptionField::StartingGold,
+                    OptionField::Lives,
+                    OptionField::WaveBonus,
+                    OptionField::EarlyBonus,
+                    OptionField::KillReward,
+                    OptionField::WavesToWin,
+                    OptionField::MapTheme,
+                ];
+                for (i, field) in fields.into_iter().enumerate() {
+                    row(&mut out, field, 210.0 + 54.0 * i as f32);
+                }
+            }
+            SettingsPage::Enemies => {
+                let fields = [
+                    OptionField::EnemyHp,
+                    OptionField::EnemyHpWave,
+                    OptionField::EnemySpeed,
+                    OptionField::EnemySpeedWave,
+                ];
+                for (i, field) in fields.into_iter().enumerate() {
+                    row(&mut out, field, 210.0 + 58.0 * i as f32);
+                }
+            }
+            SettingsPage::Towers => {
+                let unlock = Button::new(
+                    Act::ToggleUnlockAll,
+                    rect(300.0, 196.0, 700.0, 42.0),
+                    format!(
+                        "{}: {}",
+                        tr("Sblocca tutte le vie (5/5)"),
+                        if self.config.unlock_all_paths {
+                            tr("SÌ")
+                        } else {
+                            tr("NO")
+                        }
+                    ),
+                );
+                out.push(if self.config.unlock_all_paths {
+                    unlock.primary()
+                } else {
+                    unlock
+                });
+                let tuning = Button::new(
+                    Act::ToggleTuning,
+                    rect(300.0, 248.0, 700.0, 42.0),
+                    format!(
+                        "{}: {}",
+                        tr("Abilita tuning torri (avanzato)"),
+                        if self.config.tuning_enabled {
+                            tr("SÌ")
+                        } else {
+                            tr("NO")
+                        }
+                    ),
+                );
+                out.push(if self.config.tuning_enabled {
+                    tuning.primary()
+                } else {
+                    tuning
+                });
+                if self.config.tuning_enabled {
+                    out.push(Button::new(
+                        Act::TowerPick(-1),
+                        rect(300.0, 366.0, 44.0, 36.0),
+                        "<",
+                    ));
+                    out.push(Button::new(
+                        Act::TowerPick(1),
+                        rect(936.0, 366.0, 44.0, 36.0),
+                        ">",
+                    ));
+                    let fields = [
+                        OptionField::TowerCost,
+                        OptionField::TowerDamage,
+                        OptionField::TowerRange,
+                        OptionField::TowerRate,
+                    ];
+                    for (i, field) in fields.into_iter().enumerate() {
+                        row(&mut out, field, 438.0 + 52.0 * i as f32);
+                    }
+                }
+            }
+        }
+        out.push(Button::new(
+            Act::ResetConfig,
+            rect(300.0, 642.0, 260.0, 44.0),
+            tr("Ripristina default"),
+        ));
+        out.push(Button::new(
+            Act::CloseOptions,
+            rect(760.0, 642.0, 240.0, 44.0),
+            tr("Chiudi"),
+        ));
+        out
+    }
+
+    fn bestiary_buttons(&self, tr: Translate) -> Vec<Button<Act>> {
+        vec![
+            Button::new(Act::BestiaryPick(-1), rect(300.0, 176.0, 48.0, 38.0), "<"),
+            Button::new(Act::BestiaryPick(1), rect(932.0, 176.0, 48.0, 38.0), ">"),
+            Button::new(
+                Act::CloseBestiary,
+                rect(520.0, 660.0, 240.0, 44.0),
+                tr("Chiudi"),
+            ),
+        ]
     }
 
     fn buttons(&self, tr: Translate) -> Vec<Button<Act>> {
         let mut out = Vec::new();
         let Some(sim) = &self.sim else {
+            if self.options_open {
+                return self.option_buttons(tr);
+            }
+            if self.bestiary_open {
+                return self.bestiary_buttons(tr);
+            }
             for i in 0..3 {
                 out.push(Button::new(Act::PickMap(i), card(i), ""));
             }
@@ -333,18 +775,28 @@ impl Tower {
             }
             out.push(Button::new(
                 Act::Menu,
-                rect(255.0, 642.0, 200.0, 50.0),
+                rect(135.0, 642.0, 150.0, 50.0),
                 tr("Altri giochi"),
             ));
             out.push(Button::new(
+                Act::Options,
+                rect(300.0, 642.0, 150.0, 50.0),
+                tr("Opzioni"),
+            ));
+            out.push(Button::new(
+                Act::Bestiary,
+                rect(465.0, 642.0, 170.0, 50.0),
+                tr("Bestiario"),
+            ));
+            out.push(Button::new(
                 Act::NewMaps,
-                rect(480.0, 642.0, 220.0, 50.0),
+                rect(650.0, 642.0, 190.0, 50.0),
                 tr("Nuove mappe"),
             ));
             out.push(
                 Button::new(
                     Act::Start,
-                    rect(725.0, 642.0, 300.0, 50.0),
+                    rect(855.0, 642.0, 260.0, 50.0),
                     tr("Alla battaglia!"),
                 )
                 .primary(),
@@ -398,13 +850,16 @@ impl Tower {
         let mut out = Vec::new();
         if let (Some(r), Some(i)) = (self.popup(), self.selected.and_then(|c| sim.tower_at(c))) {
             let tower = &sim.towers[i];
-            for path in 0..3usize {
-                let def = tower.kind.paths()[path];
+            let n = tower.path_count();
+            for path in 0..n {
+                let Some(def) = tower.path_def(path) else {
+                    continue;
+                };
                 let rank = tower.paths[path] as usize;
-                let cost = tower.upgrade_cost_for(path);
+                let cost = tower.upgrade_cost_for(path, sim.config.unlock_all_paths);
                 let label = match cost {
-                    Some(cost) => format!("{} {}/2 · {}", tr(def.name), rank + 1, cost),
-                    None => format!("{} {}/2", tr(def.name), rank),
+                    Some(cost) => format!("{} {}/5 · {}", tr(def.name), rank + 1, cost),
+                    None => format!("{} {}/5", tr(def.name), rank),
                 };
                 let can = cost.is_some_and(|cost| sim.gold >= cost);
                 out.push(
@@ -423,15 +878,21 @@ impl Tower {
             }
             out.push(Button::new(
                 Act::Aim,
-                rect(r.x + 12.0, r.y + 196.0, r.w - 24.0, 28.0),
+                rect(r.x + 12.0, r.y + popup_aim_y(n), r.w - 24.0, 28.0),
                 tr(tower.aim.name()),
             ));
             out.push(Button::new(
                 Act::Sell,
-                rect(r.x + 12.0, r.y + 228.0, r.w - 24.0, 28.0),
+                rect(r.x + 12.0, r.y + popup_sell_y(n), r.w - 24.0, 28.0),
                 trf(tr, "Vendi: +{}", &[&tower.sell_value()]),
             ));
         }
+        let auto = Button::new(Act::AutoStart, rect(1054.0, 16.0, 68.0, 38.0), "AUTO");
+        out.push(if sim.config.auto_start_wave {
+            auto.primary()
+        } else {
+            auto
+        });
         out.push(Button::new(
             Act::Speed,
             rect(1130.0, 16.0, 62.0, 38.0),
@@ -444,7 +905,7 @@ impl Tower {
         ));
         for (i, kind) in TowerKind::ALL.into_iter().enumerate() {
             let b = Button::new(Act::Kind(kind), tower_card(i), "");
-            out.push(b.enabled(sim.gold >= kind.base_cost()));
+            out.push(b.enabled(sim.gold >= tuned_build_cost(kind, &sim.config)));
         }
         out.push(
             Button::new(Act::Meteor, rect(24.0, 698.0, 84.0, 84.0), "")
@@ -478,31 +939,92 @@ impl Tower {
             Act::PickLevel(i) => self.difficulty = Difficulty::ALL[i],
             Act::PickLength(length) => {
                 self.length = length;
-                self.choices = new_choices(&mut self.rng, length);
+                self.choices = new_choices(&mut self.rng, length, self.config.map_theme);
                 self.pick = 0;
                 self.woods = plant(&self.choices[0]);
             }
             Act::NewMaps => {
-                self.choices = new_choices(&mut self.rng, self.length);
+                self.choices = new_choices(&mut self.rng, self.length, self.config.map_theme);
                 self.pick = 0;
                 self.woods = plant(&self.choices[0]);
             }
             Act::Start => {
                 let map = &self.choices[self.pick];
-                self.sim = Some(Sim::with_length(
+                self.sim = Some(Sim::with_options(
                     map.seed,
                     map.theme,
                     map.length,
                     self.difficulty,
+                    self.config,
                 ));
                 self.speed = 1;
                 self.paused = false;
+                self.options_open = false;
                 self.recorded = false;
                 self.new_record = false;
                 self.banner = Some((
                     (ctx.tr)("Costruisci le prime torri, poi chiama l'ondata"),
                     0.0,
                 ));
+            }
+            Act::Options => {
+                self.options_open = true;
+                self.bestiary_open = false;
+            }
+            Act::CloseOptions => self.options_open = false,
+            Act::Bestiary => {
+                self.bestiary_open = true;
+                self.options_open = false;
+            }
+            Act::CloseBestiary => self.bestiary_open = false,
+            Act::BestiaryPick(delta) => {
+                let n = EnemyKind::ALL.len() as i32;
+                self.bestiary_index = (self.bestiary_index as i32 + delta).rem_euclid(n) as usize;
+            }
+            Act::ToggleUnlockAll => {
+                self.config.unlock_all_paths = !self.config.unlock_all_paths;
+                self.persist_config(ctx.records);
+            }
+            Act::ToggleTuning => {
+                self.config.tuning_enabled = !self.config.tuning_enabled;
+                self.persist_config(ctx.records);
+            }
+            Act::Tab(page) => self.options_page = page,
+            Act::TowerPick(delta) => {
+                let n = TowerKind::ALL.len() as i32;
+                self.settings_tower = (self.settings_tower as i32 + delta).rem_euclid(n) as usize;
+            }
+            Act::Adjust(field, delta) => {
+                adjust_option(&mut self.config, self.settings_tower, field, delta);
+                if field == OptionField::MapTheme && self.sim.is_none() {
+                    self.choices = new_choices(&mut self.rng, self.length, self.config.map_theme);
+                    self.pick = 0;
+                    self.woods = plant(&self.choices[0]);
+                }
+                self.persist_config(ctx.records);
+            }
+            Act::ResetConfig => {
+                self.config = GameConfig::default();
+                if self.sim.is_none() {
+                    self.choices = new_choices(&mut self.rng, self.length, self.config.map_theme);
+                    self.pick = 0;
+                    self.woods = plant(&self.choices[0]);
+                }
+                self.persist_config(ctx.records);
+            }
+            Act::AutoStart => {
+                self.config.auto_start_wave = !self.config.auto_start_wave;
+                if let Some(sim) = &mut self.sim {
+                    sim.config.auto_start_wave = self.config.auto_start_wave;
+                    if sim.config.auto_start_wave
+                        && sim.wave_ready()
+                        && sim.countdown.is_finite()
+                        && sim.countdown > 1.0
+                    {
+                        sim.countdown = 1.0;
+                    }
+                }
+                self.persist_config(ctx.records);
             }
             Act::Kind(kind) => {
                 self.placing = (self.placing != Some(kind)).then_some(kind);
@@ -576,6 +1098,9 @@ impl Tower {
 
     fn record(&mut self, records: &mut Records) {
         let Some(sim) = &self.sim else { return };
+        if self.config.sandbox() {
+            return;
+        }
         let score = records.raise(|r| &mut r.tower_score, sim.score);
         let wave = records.raise(|r| &mut r.tower_wave, sim.wave);
         let d = self.difficulty as usize;
@@ -693,10 +1218,22 @@ impl Tower {
             Fx::Died(kind, pos, bounty) => {
                 let z = if kind.stats().flies { FLIGHT } else { 0.3 };
                 let glow = match kind {
-                    EnemyKind::Slime | EnemyKind::Slimelet | EnemyKind::Troll => Glow::Green,
-                    EnemyKind::Wyrm => Glow::Fire,
-                    EnemyKind::Shaman | EnemyKind::Bat => Glow::Arcane,
-                    EnemyKind::Guardian => Glow::Bolt,
+                    EnemyKind::Slime
+                    | EnemyKind::Slimelet
+                    | EnemyKind::Troll
+                    | EnemyKind::Necromancer
+                    | EnemyKind::Necrocolossus => Glow::Green,
+                    EnemyKind::Wyrm
+                    | EnemyKind::Dreadnought
+                    | EnemyKind::Leviathan
+                    | EnemyKind::Harpy => Glow::Fire,
+                    EnemyKind::Shaman
+                    | EnemyKind::Bat
+                    | EnemyKind::Cluster
+                    | EnemyKind::Shard
+                    | EnemyKind::Wraith => Glow::Arcane,
+                    EnemyKind::Guardian | EnemyKind::Herald => Glow::Bolt,
+                    EnemyKind::Golem => Glow::Smoke,
                     _ => Glow::White,
                 };
                 let n = if kind.boss() { 40 } else { 8 };
@@ -756,6 +1293,12 @@ impl Tower {
                 self.sparks
                     .burst(rng, Glow::Arcane, center, 16, 170.0, 13.0);
                 self.shake = self.shake.max(0.22);
+            }
+            Fx::Shock(pos, radius) => {
+                self.flashes
+                    .push((Flash::Ring(pos, radius, 0x90_D0_FF), 0.0));
+                let center = at(pos, 0.4);
+                self.sparks.burst(rng, Glow::Bolt, center, 8, 120.0, 10.0);
             }
             Fx::Poison(pos, radius) => {
                 self.flashes
@@ -1035,10 +1578,11 @@ impl Game for Tower {
             self.placing = None;
             self.selected = None;
             self.aiming_meteor = false;
-            if self
-                .sim
-                .as_ref()
-                .is_some_and(|sim| sim.outcome == Outcome::Won)
+            if !self.config.sandbox()
+                && self
+                    .sim
+                    .as_ref()
+                    .is_some_and(|sim| sim.outcome == Outcome::Won)
             {
                 ctx.records.win(self.difficulty as usize);
             }
@@ -1083,7 +1627,7 @@ impl Game for Tower {
                     }
                 } else if let Some(kind) = self.placing {
                     // Resta in mano finché c'è oro: si costruisce in serie.
-                    if sim.build(kind, cell) && sim.gold < kind.base_cost() {
+                    if sim.build(kind, cell) && sim.gold < tuned_build_cost(kind, &sim.config) {
                         self.placing = None;
                     } else if tower.is_some() {
                         self.placing = None;
@@ -1104,11 +1648,16 @@ impl Game for Tower {
                     Key::Char('f') if self.playing() => Some(Act::Speed),
                     Key::Char('u') if self.playing() => Some(Act::Upgrade(0)),
                     Key::Char('v') if self.playing() => Some(Act::Sell),
+                    Key::Char('a') if self.playing() => Some(Act::AutoStart),
                     Key::Char('p') if self.paused => Some(Act::Resume),
                     Key::Char('p') if self.playing() => Some(Act::Pause),
                     Key::Space | Key::Enter if self.playing() => Some(Act::Wave),
                     Key::Space | Key::Enter if self.paused => Some(Act::Resume),
-                    Key::Space | Key::Enter if self.sim.is_none() => Some(Act::Start),
+                    Key::Space | Key::Enter
+                        if self.sim.is_none() && !self.options_open && !self.bestiary_open =>
+                    {
+                        Some(Act::Start)
+                    }
                     _ => None,
                 };
                 let ready = act.is_some_and(|act| {
@@ -1126,6 +1675,14 @@ impl Game for Tower {
     }
 
     fn escape(&mut self) -> bool {
+        if self.options_open {
+            self.options_open = false;
+            return true;
+        }
+        if self.bestiary_open {
+            self.bestiary_open = false;
+            return true;
+        }
         if self.placing.is_some() || self.aiming_meteor || self.selected.is_some() {
             self.placing = None;
             self.aiming_meteor = false;
@@ -1191,7 +1748,7 @@ impl Game for Tower {
                 None => self.draw_setup(p, tr, mouse, records),
             },
             Layer::Dialog => {
-                if self.sim.is_none() {
+                if self.sim.is_none() && !self.options_open && !self.bestiary_open {
                     // Miniature dei temi, sopra i pannelli della scelta.
                     for (i, map) in self.choices.iter().enumerate() {
                         let r = card(i);
@@ -1334,6 +1891,7 @@ impl Tower {
         pos: (f32, f32),
         frame: usize,
         fade: f32,
+        alpha: f32,
     ) {
         let (sheet, scale) = enemy_sheet(kind);
         let bob = 0.05 * (self.clock * 5.0 + pos.0).sin();
@@ -1349,7 +1907,7 @@ impl Tower {
             frame,
             c,
             CELL * scale * (1.0 - 0.35 * fade),
-            1.0 - fade,
+            (1.0 - fade) * alpha,
         );
     }
 
@@ -1449,10 +2007,24 @@ impl Tower {
                     }
                 }
                 Item::Enemy(e) => {
-                    self.draw_enemy(p, e.kind, e.pos, frame_of(e), 0.0);
+                    let camo_alpha = if e.traits.camo {
+                        0.52 + 0.12 * (self.clock * 7.0 + e.pos.0).sin().abs()
+                    } else {
+                        1.0
+                    };
+                    self.draw_enemy(p, e.kind, e.pos, frame_of(e), 0.0, camo_alpha);
+                    let z = if e.kind.stats().flies { FLIGHT } else { 0.35 };
+                    let r = e.kind.stats().size * CELL * 1.3;
+                    if e.traits.camo {
+                        p.glow(
+                            Glow::Violet,
+                            self.at(e.pos.0, e.pos.1, z),
+                            r * 0.9,
+                            r * 0.9,
+                            0.20,
+                        );
+                    }
                     if e.hurt > 0.3 {
-                        let z = if e.kind.stats().flies { FLIGHT } else { 0.35 };
-                        let r = e.kind.stats().size * CELL * 1.3;
                         let glow = if e.shield > 0.0 {
                             Glow::Bolt
                         } else {
@@ -1460,12 +2032,20 @@ impl Tower {
                         };
                         p.glow(glow, self.at(e.pos.0, e.pos.1, z), r, r, e.hurt * 0.45);
                     }
-                    if e.kind == EnemyKind::Troll && e.hp < e.max_hp && e.hp > 0.0 {
+                    if e.traits.regrow && e.hp < e.max_hp && e.hp > 0.0 {
                         let c = self.at(e.pos.0, e.pos.1, 0.25);
                         p.glow(Glow::Green, c, 24.0, 24.0, 0.35);
                     }
+                    if e.traits.enraged && e.hp / e.max_hp.max(0.01) < 0.35 {
+                        let c = self.at(e.pos.0, e.pos.1, 0.25);
+                        p.glow(Glow::Red, c, 26.0, 26.0, 0.40);
+                    }
+                    if e.kind == EnemyKind::Herald {
+                        let c = self.at(e.pos.0, e.pos.1, 0.15);
+                        p.glow(Glow::Amber, c, 30.0, 30.0, 0.25);
+                    }
                 }
-                Item::Corpse(b) => self.draw_enemy(p, b.kind, b.pos, b.frame, b.age),
+                Item::Corpse(b) => self.draw_enemy(p, b.kind, b.pos, b.frame, b.age, 1.0),
             }
         }
         // Anteprima della torre in mano.
@@ -1578,9 +2158,6 @@ impl Tower {
             }
         }
         for e in &sim.enemies {
-            if e.hp >= e.max_hp && e.shield <= 0.0 {
-                continue;
-            }
             let boss = e.kind.boss();
             let w = if boss { 74.0 } else { 34.0 };
             let h = if boss { 7.0 } else { 4.5 };
@@ -1605,6 +2182,10 @@ impl Tower {
                     hex(0x4A_F0_FF),
                 );
             }
+            if e.traits.any() {
+                let c = self.at(e.pos.0, e.pos.1, bar_height(e.kind) + 0.55);
+                draw_trait_pips(p, c.0, c.1 - 12.0, e.traits);
+            }
             if e.poison_time > 0.0 {
                 let c = self.at(e.pos.0, e.pos.1, 0.3);
                 p.glow(Glow::Green, c, 24.0, 24.0, 0.45);
@@ -1623,13 +2204,14 @@ impl Tower {
 
     fn draw_hud(&self, p: &mut Painter, tr: Translate, mouse: (f32, f32), sim: &Sim) {
         p.panel(rect(16.0, 12.0, 640.0, 46.0), 14.0);
+        let waves_to_win = sim.config.waves_to_win;
         let shown = trf(
             tr,
             "Ondata {}",
-            &[&if sim.wave > WAVES || sim.endless {
+            &[&if sim.wave > waves_to_win || sim.endless {
                 sim.wave.to_string()
             } else {
-                format!("{}/{WAVES}", sim.wave)
+                format!("{}/{}", sim.wave, waves_to_win)
             }],
         );
         let slots = [
@@ -1683,21 +2265,24 @@ impl Tower {
                         mouse,
                     );
                 }
-                Act::Speed | Act::Pause | Act::Wave => b.draw(p, mouse),
+                Act::Speed | Act::Pause | Act::Wave | Act::AutoStart => b.draw(p, mouse),
                 _ => {}
             }
         }
 
         // Prossima ondata: chi arriva e quanti.
         p.panel(rect(1022.0, 684.0, 240.0, 56.0), 10.0);
-        let mut squads: Vec<(EnemyKind, usize)> = Vec::new();
-        for (_, kind) in wave_enemies(sim.map.seed, sim.wave + 1) {
-            match squads.iter_mut().find(|(k, _)| *k == kind) {
-                Some((_, n)) => *n += 1,
-                None => squads.push((kind, 1)),
+        let mut squads: Vec<(EnemyKind, EnemyTraits, usize)> = Vec::new();
+        for entry in wave_enemies(sim.map.seed, sim.wave + 1) {
+            match squads
+                .iter_mut()
+                .find(|(k, t, _)| *k == entry.kind && *t == entry.traits)
+            {
+                Some((_, _, n)) => *n += 1,
+                None => squads.push((entry.kind, entry.traits, 1)),
             }
         }
-        for (i, (kind, n)) in squads.iter().take(4).enumerate() {
+        for (i, (kind, traits, n)) in squads.iter().take(4).enumerate() {
             let x = 1052.0 + 58.0 * i as f32;
             let (sheet, _) = enemy_sheet(*kind);
             let unit = if kind.boss() { 22.0 } else { 42.0 };
@@ -1710,6 +2295,19 @@ impl Tower {
                 Align::Left,
                 true,
                 n.to_string(),
+            );
+            if traits.any() {
+                draw_trait_pips(p, x + 16.0, 735.0, *traits);
+            }
+        }
+        if squads.len() > 4 {
+            p.text(
+                (1236.0, 706.0),
+                11.0,
+                hex(DIM),
+                Align::Center,
+                true,
+                format!("+{}", squads.len() - 4),
             );
         }
 
@@ -1750,27 +2348,29 @@ impl Tower {
                 true,
                 tr(tower.kind.name()),
             );
-            for k in 0..4u8 {
-                let icon = if k < tower.total_ranks() {
-                    "star"
-                } else {
-                    "star_off"
-                };
-                p.sprite(
-                    icon,
-                    0,
-                    (r.x + r.w - 78.0 + 19.0 * f32::from(k), r.y + 42.0),
-                    18.0,
-                    1.0,
-                );
-            }
+            let grade = trf(
+                tr,
+                "Gradi {}/{}",
+                &[
+                    &tower.total_ranks(),
+                    &tower.max_ranks(sim.config.unlock_all_paths),
+                ],
+            );
+            p.text(
+                (r.x + r.w - 12.0, r.y + 20.0),
+                11.0,
+                hex(DIM),
+                Align::Center,
+                true,
+                grade,
+            );
             let dps = s.damage / s.period
                 + if tower.kind == TowerKind::Alchemist {
                     s.poison
                 } else {
                     0.0
                 };
-            let line = if tower.kind.is_support() {
+            let mut line = if tower.kind.is_support() {
                 aura_line(tr, &s)
             } else {
                 trf(
@@ -1779,6 +2379,10 @@ impl Tower {
                     &[&(dps.round() as u32), &format!("{:.1}", s.range)],
                 )
             };
+            if s.detects_camo {
+                line.push_str(" · ");
+                line.push_str(&tr("vede Camo"));
+            }
             p.text(
                 (r.x + 14.0, r.y + 42.0),
                 12.0,
@@ -1795,13 +2399,18 @@ impl Tower {
                 false,
                 trf(tr, "Nemici sconfitti: {}", &[&tower.kills]),
             );
+            let caption = tr(if sim.config.unlock_all_paths {
+                "Tutte le vie sono sbloccate fino a 5/5"
+            } else {
+                "Una sola via può superare il grado 2 (fino a 5/5)"
+            });
             p.text(
-                (r.x + r.w / 2.0, r.y + 181.0),
+                (r.x + r.w / 2.0, r.y + popup_caption_y(tower.path_count())),
                 10.0,
                 hex(DIM),
                 Align::Center,
                 false,
-                tr("Una sola via può arrivare a 2/2"),
+                caption,
             );
             for b in &buttons {
                 if matches!(b.id, Act::Upgrade(_) | Act::Sell | Act::Aim) {
@@ -1819,7 +2428,7 @@ impl Tower {
         {
             let tower = &sim.towers[i];
             let s = tower.stats();
-            let line = if tower.kind.is_support() {
+            let mut line = if tower.kind.is_support() {
                 aura_line(tr, &s)
             } else {
                 let dps = s.damage / s.period
@@ -1834,12 +2443,16 @@ impl Tower {
                     &[&(dps.round() as u32), &format!("{:.1}", s.range)],
                 )
             };
+            if s.detects_camo {
+                line.push_str(" · ");
+                line.push_str(&tr("vede Camo"));
+            }
             let w = 300.0;
             let r = rect(
                 (mouse.0 + 18.0).clamp(12.0, W - w - 12.0),
-                (mouse.1 + 18.0).clamp(70.0, 560.0),
+                (mouse.1 + 18.0).clamp(70.0, 552.0),
                 w,
-                98.0,
+                112.0,
             );
             p.panel(r, 12.0);
             p.text(
@@ -1858,24 +2471,24 @@ impl Tower {
                 false,
                 tr(tower.kind.about()),
             );
-            let active: Vec<String> = (0..3)
+            let active: Vec<String> = (0..tower.path_count())
                 .filter_map(|path| {
                     let rank = tower.paths[path];
-                    (rank > 0).then(|| format!("{} {}/2", tr(tower.kind.paths()[path].name), rank))
+                    (rank > 0).then(|| format!("{} {}/5", tr(tower.kind.paths()[path].name), rank))
                 })
                 .collect();
-            if !active.is_empty() {
+            for (row, chunk) in active.chunks(3).take(2).enumerate() {
                 p.text(
-                    (r.x + 14.0, r.y + 60.0),
-                    9.5,
+                    (r.x + 14.0, r.y + 58.0 + 12.0 * row as f32),
+                    9.0,
                     hex(LEAF),
                     Align::Left,
                     false,
-                    active.join(" · "),
+                    chunk.join(" · "),
                 );
             }
             p.text(
-                (r.x + 14.0, r.y + 80.0),
+                (r.x + 14.0, r.y + 94.0),
                 12.0,
                 hex(DIM),
                 Align::Left,
@@ -1896,7 +2509,7 @@ impl Tower {
                             0.0
                         })
                     .round() as u32;
-                    let extra = if kind.is_support() {
+                    let mut extra = if kind.is_support() {
                         aura_line(tr, &s)
                     } else {
                         trf(
@@ -1905,6 +2518,10 @@ impl Tower {
                             &[&dps, &format!("{:.1}", s.range)],
                         )
                     };
+                    if s.detects_camo {
+                        extra.push_str(" · ");
+                        extra.push_str(&tr("vede Camo"));
+                    }
                     (tr(kind.name()), tr(kind.about()), extra)
                 }
                 Act::Upgrade(path) => {
@@ -1916,11 +2533,13 @@ impl Tower {
                         return;
                     };
                     let path = path as usize;
-                    let def = tower.kind.paths()[path];
+                    let Some(def) = tower.path_def(path) else {
+                        return;
+                    };
                     (
                         tr(def.name),
                         tr(def.about),
-                        format!("{}/2", tower.paths[path]),
+                        format!("{}/5", tower.paths[path]),
                     )
                 }
                 Act::Meteor => (
@@ -2001,7 +2620,7 @@ impl Tower {
                 shade,
             );
         }
-        let cost = kind.base_cost();
+        let cost = tuned_build_cost(kind, &sim.config);
         let color = if sim.gold >= cost { GOLD } else { RED };
         p.sprite("coin", 0, (b.r.x + 64.0, b.r.y + 23.0), 16.0, shade);
         p.text(
@@ -2056,6 +2675,14 @@ impl Tower {
     }
 
     fn draw_setup(&self, p: &mut Painter, tr: Translate, mouse: (f32, f32), records: &Records) {
+        if self.options_open {
+            self.draw_options(p, tr, mouse);
+            return;
+        }
+        if self.bestiary_open {
+            self.draw_bestiary(p, tr, mouse);
+            return;
+        }
         p.flood(hexa(0x0C_0A_14, 0.45));
         p.panel(rect(125.0, 56.0, 1030.0, 682.0), 22.0);
         p.text(
@@ -2148,6 +2775,272 @@ impl Tower {
         }
     }
 
+    fn draw_options(&self, p: &mut Painter, tr: Translate, mouse: (f32, f32)) {
+        p.flood(hexa(0x08_06_10, 0.72));
+        p.panel(rect(220.0, 80.0, 840.0, 640.0), 20.0);
+        p.text(
+            (640.0, 108.0),
+            24.0,
+            hex(GOLD),
+            Align::Center,
+            true,
+            tr("Opzioni"),
+        );
+        match self.options_page {
+            SettingsPage::Game => {
+                let fields = [
+                    OptionField::StartingGold,
+                    OptionField::Lives,
+                    OptionField::WaveBonus,
+                    OptionField::EarlyBonus,
+                    OptionField::KillReward,
+                    OptionField::WavesToWin,
+                    OptionField::MapTheme,
+                ];
+                for (i, field) in fields.into_iter().enumerate() {
+                    let y = 210.0 + 54.0 * i as f32;
+                    p.text(
+                        (300.0, y),
+                        15.0,
+                        hex(INK),
+                        Align::Left,
+                        false,
+                        tr(option_title(field)),
+                    );
+                    p.text(
+                        (875.0, y),
+                        16.0,
+                        hex(GOLD),
+                        Align::Center,
+                        true,
+                        option_display(tr, &self.config, self.settings_tower, field),
+                    );
+                }
+            }
+            SettingsPage::Enemies => {
+                let fields = [
+                    OptionField::EnemyHp,
+                    OptionField::EnemyHpWave,
+                    OptionField::EnemySpeed,
+                    OptionField::EnemySpeedWave,
+                ];
+                for (i, field) in fields.into_iter().enumerate() {
+                    let y = 210.0 + 58.0 * i as f32;
+                    p.text(
+                        (300.0, y),
+                        15.0,
+                        hex(INK),
+                        Align::Left,
+                        false,
+                        tr(option_title(field)),
+                    );
+                    p.text(
+                        (875.0, y),
+                        16.0,
+                        hex(GOLD),
+                        Align::Center,
+                        true,
+                        option_display(tr, &self.config, self.settings_tower, field),
+                    );
+                }
+            }
+            SettingsPage::Towers => {
+                p.text(
+                    (640.0, 320.0),
+                    14.0,
+                    hex(RED),
+                    Align::Center,
+                    true,
+                    tr("⚠ Il tuning manuale può rompere il gioco e i primati."),
+                );
+                p.text(
+                    (640.0, 342.0),
+                    12.0,
+                    hex(DIM),
+                    Align::Center,
+                    false,
+                    tr("Modifica costo, danno, raggio e cadenza di ogni torre."),
+                );
+                if self.config.tuning_enabled {
+                    let tower = TowerKind::ALL[self.settings_tower.min(7)];
+                    p.text(
+                        (640.0, 384.0),
+                        18.0,
+                        hex(GOLD),
+                        Align::Center,
+                        true,
+                        tr(tower.name()),
+                    );
+                    let fields = [
+                        OptionField::TowerCost,
+                        OptionField::TowerDamage,
+                        OptionField::TowerRange,
+                        OptionField::TowerRate,
+                    ];
+                    for (i, field) in fields.into_iter().enumerate() {
+                        let y = 438.0 + 52.0 * i as f32;
+                        p.text(
+                            (300.0, y),
+                            15.0,
+                            hex(INK),
+                            Align::Left,
+                            false,
+                            tr(option_title(field)),
+                        );
+                        p.text(
+                            (875.0, y),
+                            16.0,
+                            hex(GOLD),
+                            Align::Center,
+                            true,
+                            option_display(tr, &self.config, self.settings_tower, field),
+                        );
+                    }
+                } else {
+                    p.text(
+                        (640.0, 400.0),
+                        14.0,
+                        hex(DIM),
+                        Align::Center,
+                        false,
+                        tr("Attiva il tuning per modificare i valori delle singole torri."),
+                    );
+                }
+                p.text(
+                    (640.0, 622.0),
+                    10.0,
+                    hexa(RED, 0.9),
+                    Align::Center,
+                    false,
+                    tr("Le partite con sblocco o tuning attivo non aggiornano i primati."),
+                );
+            }
+        }
+        for b in self.option_buttons(tr) {
+            b.draw(p, mouse);
+        }
+    }
+
+    fn draw_bestiary(&self, p: &mut Painter, tr: Translate, mouse: (f32, f32)) {
+        p.flood(hexa(0x08_06_10, 0.75));
+        p.panel(rect(260.0, 70.0, 760.0, 660.0), 20.0);
+        p.text(
+            (640.0, 108.0),
+            28.0,
+            hex(GOLD),
+            Align::Center,
+            true,
+            tr("Bestiario"),
+        );
+        let idx = self.bestiary_index % EnemyKind::ALL.len();
+        let kind = EnemyKind::ALL[idx];
+        p.text(
+            (640.0, 146.0),
+            12.0,
+            hex(DIM),
+            Align::Center,
+            false,
+            format!("{} / {}", idx + 1, EnemyKind::ALL.len()),
+        );
+        p.text(
+            (640.0, 196.0),
+            22.0,
+            hex(GOLD),
+            Align::Center,
+            true,
+            tr(kind.name()),
+        );
+        let preview = rect(300.0, 230.0, 220.0, 190.0);
+        p.round(preview, 12.0, hex(0x1A_1826));
+        p.outline(preview, 12.0, 1.2, hexa(0xFF_FF_FF, 0.14));
+        let (sheet, scale) = enemy_sheet(kind);
+        let unit = (140.0 * scale).min(190.0);
+        let lift = if kind.stats().flies { -18.0 } else { 0.0 };
+        p.sprite(sheet, 16, (410.0, 350.0 + lift), unit, 1.0);
+        let inherent = kind.inherent_traits();
+        if inherent.any() {
+            draw_trait_pips(p, 410.0, 404.0, inherent);
+        }
+        let s = kind.stats();
+        let rows = [
+            ("Vita", format!("{:.0}", s.hp)),
+            ("Velocità", format!("{:.2}", s.speed)),
+            ("Corazza", format!("{:.0}", s.armor)),
+            ("Ricompensa", format!("{} {}", s.bounty, tr("oro"))),
+            ("Vite perse", s.lives.to_string()),
+            (
+                "Tipo",
+                format!(
+                    "{} · {}",
+                    if s.flies {
+                        tr("Volante")
+                    } else {
+                        tr("Terrestre")
+                    },
+                    if kind.boss() {
+                        tr("Boss")
+                    } else {
+                        tr("Nemico")
+                    }
+                ),
+            ),
+        ];
+        for (i, (label, value)) in rows.into_iter().enumerate() {
+            let y = 258.0 + 29.0 * i as f32;
+            p.text((560.0, y), 14.0, hex(DIM), Align::Left, false, tr(label));
+            p.text((770.0, y), 14.0, hex(GOLD), Align::Left, true, value);
+        }
+        for (i, line) in wrap_text(&tr(kind.about()), 76).into_iter().enumerate() {
+            p.text(
+                (640.0, 456.0 + 20.0 * i as f32),
+                13.0,
+                hex(INK),
+                Align::Center,
+                false,
+                line,
+            );
+        }
+        let legend = [
+            [
+                (0xB8_58_FF, "Camo"),
+                (0xFF_9A_40, "Fortificato"),
+                (0x60_F0_70, "Rigenerante"),
+            ],
+            [
+                (0x4A_F0_FF, "Scudato"),
+                (0xF0_D0_40, "Sdoppiante"),
+                (0xFF_40_40, "Infuriato"),
+            ],
+        ];
+        for (row, items) in legend.into_iter().enumerate() {
+            for (col, (color, label)) in items.into_iter().enumerate() {
+                let x = 336.0 + 230.0 * col as f32;
+                let y = 520.0 + 30.0 * row as f32;
+                p.disc(x, y, 6.0, hex(color));
+                p.text((x + 14.0, y), 13.0, hex(INK), Align::Left, false, tr(label));
+            }
+        }
+        for (i, line) in wrap_text(
+            &tr("I tratti possono combinarsi tra loro nelle ondate avanzate; le torri con rilevamento vedono i nemici Camo."),
+            82,
+        )
+        .into_iter()
+        .enumerate()
+        {
+            p.text(
+                (640.0, 592.0 + 19.0 * i as f32),
+                11.5,
+                hex(DIM),
+                Align::Center,
+                false,
+                line,
+            );
+        }
+        for b in self.bestiary_buttons(tr) {
+            b.draw(p, mouse);
+        }
+    }
+
     fn draw_dialog(&self, p: &mut Painter, tr: Translate, mouse: (f32, f32), records: &Records) {
         let Some(sim) = &self.sim else { return };
         let (title, color) = match sim.outcome {
@@ -2213,6 +3106,24 @@ impl Tower {
             b.draw(p, mouse);
         }
     }
+}
+
+fn wrap_text(text: &str, max_chars: usize) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut line = String::new();
+    for word in text.split_whitespace() {
+        if !line.is_empty() && line.chars().count() + 1 + word.chars().count() > max_chars {
+            lines.push(std::mem::take(&mut line));
+        }
+        if !line.is_empty() {
+            line.push(' ');
+        }
+        line.push_str(word);
+    }
+    if !line.is_empty() {
+        lines.push(line);
+    }
+    lines
 }
 
 /// Mappa in miniatura per la scelta.

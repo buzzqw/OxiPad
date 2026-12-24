@@ -2,10 +2,12 @@
 //! dal seme. La vista legge lo stato e consuma gli eventi in `fx`.
 
 use super::map::{Cell, Map, PathLength, Theme, Tile};
+use crate::config::{GameConfig, TowerTuning};
 use crate::rng::Rng;
 
 pub const STEP: f32 = 1.0 / 60.0;
 /// Ondate da superare per vincere; poi si continua a oltranza.
+#[cfg(test)]
 pub const WAVES: u32 = 30;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -39,27 +41,340 @@ pub struct Stats {
     pub aura_damage: f32,
     pub aura_rate: f32,
     pub hits_air: bool,
+    /// Dardi aggiuntivi della Balista (Raffica).
+    pub volley: u8,
+    /// Raggio della scarica statica della Tempesta.
+    pub arc: f32,
+    /// Danno extra contro nemici rallentati (Risonanza arcana).
+    pub slowed_bonus: f32,
+    /// Danno extra contro nemici sotto il 40% di vita (Collasso).
+    pub execute: f32,
+    /// Vero se la torre (o l'aura) rileva i nemici Camo.
+    pub detects_camo: bool,
 }
 
-/// Una delle tre vie di potenziamento di una torre (due gradi l'una).
+impl Default for Stats {
+    fn default() -> Self {
+        Self {
+            damage: 0.0,
+            period: 1.0,
+            range: 0.0,
+            splash: 0.0,
+            pierce: 0.0,
+            burn: 0.0,
+            burn_time: 0.0,
+            poison: 0.0,
+            poison_time: 0.0,
+            jumps: 0,
+            stun: 0.0,
+            cone: 0.0,
+            slow: 0.0,
+            aura_damage: 0.0,
+            aura_rate: 0.0,
+            hits_air: true,
+            volley: 0,
+            arc: 0.0,
+            slowed_bonus: 0.0,
+            execute: 0.0,
+            detects_camo: false,
+        }
+    }
+}
+
+/// Una via di potenziamento di una torre, con cinque gradi.
 #[derive(Debug, Clone, Copy)]
 pub struct PathDef {
     pub name: &'static str,
     pub about: &'static str,
-    /// Costo del primo e del secondo grado.
-    pub costs: [u32; 2],
+    pub costs: [u32; 5],
 }
 
-pub const PATHS: usize = 3;
-pub const PATH_RANKS: u8 = 2;
+pub const MAX_PATHS: usize = 5;
+pub const PATH_RANKS: u8 = 5;
 
-const fn path(name: &'static str, about: &'static str, first: u32, second: u32) -> PathDef {
+const fn path(
+    name: &'static str,
+    about: &'static str,
+    c1: u32,
+    c2: u32,
+    c3: u32,
+    c4: u32,
+    c5: u32,
+) -> PathDef {
     PathDef {
         name,
         about,
-        costs: [first, second],
+        costs: [c1, c2, c3, c4, c5],
     }
 }
+
+const BALLISTA_PATHS: [PathDef; 4] = [
+    path(
+        "A ripetizione",
+        "Cadenza di tiro altissima",
+        55,
+        95,
+        150,
+        230,
+        340,
+    ),
+    path(
+        "Perforante",
+        "Dardi lunghi che ignorano la corazza",
+        60,
+        110,
+        175,
+        270,
+        400,
+    ),
+    path(
+        "Balestra lunga",
+        "Più gittata e danno pesante",
+        55,
+        100,
+        160,
+        250,
+        370,
+    ),
+    path(
+        "Raffica",
+        "Colpisce bersagli aggiuntivi con altri dardi",
+        70,
+        130,
+        210,
+        330,
+        500,
+    ),
+];
+
+const CANNON_PATHS: [PathDef; 3] = [
+    path(
+        "Bombardamento",
+        "Esplosioni molto più ampie",
+        85,
+        150,
+        240,
+        370,
+        560,
+    ),
+    path(
+        "Incendiaria",
+        "Le esplosioni incendiano i nemici",
+        80,
+        140,
+        225,
+        350,
+        530,
+    ),
+    path(
+        "Flak",
+        "Colpisce anche i volanti e aumenta il danno",
+        90,
+        160,
+        255,
+        390,
+        590,
+    ),
+];
+
+const FROST_PATHS: [PathDef; 3] = [
+    path(
+        "Bufera",
+        "Rallentamento più forte e ampio",
+        70,
+        120,
+        195,
+        300,
+        460,
+    ),
+    path(
+        "Prigione",
+        "Gela i nemici fermandoli per un attimo",
+        80,
+        130,
+        210,
+        320,
+        490,
+    ),
+    path(
+        "Lama glaciale",
+        "Più danno e raggio d'azione",
+        65,
+        110,
+        180,
+        280,
+        430,
+    ),
+];
+
+const STORM_PATHS: [PathDef; 4] = [
+    path(
+        "Catena",
+        "Salti più numerosi tra i nemici",
+        95,
+        170,
+        275,
+        420,
+        640,
+    ),
+    path(
+        "Fulmine pesante",
+        "Danno alto e stordimento",
+        100,
+        180,
+        290,
+        440,
+        670,
+    ),
+    path(
+        "Sovraccarico",
+        "Ricarica più rapida e ignora la corazza",
+        90,
+        160,
+        260,
+        400,
+        610,
+    ),
+    path(
+        "Scarica statica",
+        "I fulmini danneggiano anche i nemici vicini",
+        85,
+        150,
+        240,
+        370,
+        560,
+    ),
+];
+
+const ARCANE_PATHS: [PathDef; 5] = [
+    path(
+        "Obelisco",
+        "Danno singolo e gittata enormi",
+        110,
+        210,
+        340,
+        510,
+        760,
+    ),
+    path("Nova", "Esplosione arcana ad area", 120, 220, 350, 520, 770),
+    path(
+        "Flusso arcano",
+        "Ricarica molto più rapida",
+        105,
+        190,
+        310,
+        470,
+        700,
+    ),
+    path(
+        "Risonanza",
+        "Danno extra ai nemici rallentati",
+        100,
+        180,
+        290,
+        440,
+        660,
+    ),
+    path(
+        "Collasso",
+        "Danno extra ai nemici con poca vita",
+        130,
+        240,
+        390,
+        580,
+        850,
+    ),
+];
+
+const DRAGON_PATHS: [PathDef; 4] = [
+    path(
+        "Fiamma lunga",
+        "Cono di fuoco più lungo e ampio",
+        100,
+        180,
+        290,
+        440,
+        660,
+    ),
+    path(
+        "Incendio",
+        "Bruciatura più forte e lunga",
+        95,
+        170,
+        275,
+        420,
+        640,
+    ),
+    path(
+        "Fiamma azzurra",
+        "Più danno per lingua di fuoco",
+        90,
+        160,
+        260,
+        400,
+        610,
+    ),
+    path(
+        "Lingua di lava",
+        "Ogni fiammata esplode in una pozza incandescente",
+        110,
+        200,
+        320,
+        490,
+        730,
+    ),
+];
+
+const SUPPORT_PATHS: [PathDef; 2] = [
+    path(
+        "Baluardo",
+        "Aura di danno più potente",
+        75,
+        130,
+        210,
+        320,
+        480,
+    ),
+    path(
+        "Celerità",
+        "Aura che accelera la ricarica",
+        75,
+        130,
+        210,
+        320,
+        480,
+    ),
+];
+
+const ALCHEMIST_PATHS: [PathDef; 3] = [
+    path(
+        "Tossina",
+        "Veleno concentrato su un bersaglio",
+        85,
+        150,
+        240,
+        370,
+        560,
+    ),
+    path(
+        "Nube",
+        "Veleno ad area su più nemici",
+        85,
+        150,
+        240,
+        370,
+        560,
+    ),
+    path(
+        "Acido",
+        "Danno diretto maggiore e ignora la corazza",
+        90,
+        160,
+        255,
+        390,
+        590,
+    ),
+];
 
 impl TowerKind {
     pub const ALL: [TowerKind; 8] = [
@@ -116,222 +431,178 @@ impl TowerKind {
         }
     }
 
-    /// Le tre vie di miglioramento, ispirate a Bloons TD 6: si possono
-    /// combinare fra loro, ma una sola via può arrivare al grado 2.
-    pub fn paths(self) -> [PathDef; PATHS] {
+    /// Le vie di miglioramento, da 2 a 5 a seconda della torre.
+    pub fn paths(self) -> &'static [PathDef] {
         match self {
-            TowerKind::Ballista => [
-                path("A ripetizione", "Cadenza di tiro altissima", 55, 95),
-                path(
-                    "Perforante",
-                    "Dardi lunghi che ignorano la corazza",
-                    60,
-                    110,
-                ),
-                path("Balestra lunga", "Più gittata e danno pesante", 55, 100),
-            ],
-            TowerKind::Cannon => [
-                path("Bombardamento", "Esplosioni molto più ampie", 85, 150),
-                path("Incendiaria", "Le esplosioni incendiano i nemici", 80, 140),
-                path(
-                    "Flak",
-                    "Colpisce anche i volanti e aumenta il danno",
-                    90,
-                    160,
-                ),
-            ],
-            TowerKind::Frost => [
-                path("Bufera", "Rallentamento più forte e ampio", 70, 120),
-                path(
-                    "Prigione",
-                    "Gela i nemici fermandoli per un attimo",
-                    80,
-                    130,
-                ),
-                path("Lama glaciale", "Più danno e raggio d'azione", 65, 110),
-            ],
-            TowerKind::Storm => [
-                path("Catena", "Salti più numerosi tra i nemici", 95, 170),
-                path("Fulmine pesante", "Danno alto e stordimento", 100, 180),
-                path(
-                    "Sovraccarico",
-                    "Ricarica più rapida e ignora la corazza",
-                    90,
-                    160,
-                ),
-            ],
-            TowerKind::Arcane => [
-                path("Obelisco", "Danno singolo e gittata enormi", 110, 210),
-                path("Nova", "Esplosione arcana ad area", 120, 220),
-                path("Flusso arcano", "Ricarica molto più rapida", 105, 190),
-            ],
-            TowerKind::Dragon => [
-                path("Fiamma lunga", "Cono di fuoco più lungo e ampio", 100, 180),
-                path("Incendio", "Bruciatura più forte e lunga", 95, 170),
-                path("Fiamma azzurra", "Più danno per lingua di fuoco", 90, 160),
-            ],
-            TowerKind::Support => [
-                path("Baluardo", "Aura di danno più potente", 75, 130),
-                path("Celerità", "Aura che accelera la ricarica", 75, 130),
-                path(
-                    "Risonanza",
-                    "Aura più ampia e leggermente più forte",
-                    70,
-                    120,
-                ),
-            ],
-            TowerKind::Alchemist => [
-                path("Tossina", "Veleno concentrato su un bersaglio", 85, 150),
-                path("Nube", "Veleno ad area su più nemici", 85, 150),
-                path(
-                    "Acido",
-                    "Danno diretto maggiore e ignora la corazza",
-                    90,
-                    160,
-                ),
-            ],
+            TowerKind::Ballista => &BALLISTA_PATHS,
+            TowerKind::Cannon => &CANNON_PATHS,
+            TowerKind::Frost => &FROST_PATHS,
+            TowerKind::Storm => &STORM_PATHS,
+            TowerKind::Arcane => &ARCANE_PATHS,
+            TowerKind::Dragon => &DRAGON_PATHS,
+            TowerKind::Support => &SUPPORT_PATHS,
+            TowerKind::Alchemist => &ALCHEMIST_PATHS,
         }
     }
 
     pub fn base_stats(self) -> Stats {
-        let s = |damage,
-                 period,
-                 range,
-                 splash,
-                 pierce,
-                 burn,
-                 burn_time,
-                 poison,
-                 poison_time,
-                 jumps,
-                 stun,
-                 cone,
-                 slow,
-                 aura_damage,
-                 aura_rate,
-                 hits_air| Stats {
-            damage,
-            period,
-            range,
-            splash,
-            pierce,
-            burn,
-            burn_time,
-            poison,
-            poison_time,
-            jumps,
-            stun,
-            cone,
-            slow,
-            aura_damage,
-            aura_rate,
-            hits_air,
-        };
         match self {
-            TowerKind::Ballista => s(
-                15.0, 0.55, 2.8, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0, 0.0, 0.0, 0.0, 0.0, 0.0, true,
-            ),
-            TowerKind::Cannon => s(
-                30.0, 1.50, 2.6, 0.95, 0.0, 0.0, 0.0, 0.0, 0.0, 0, 0.0, 0.0, 0.0, 0.0, 0.0, false,
-            ),
-            TowerKind::Frost => s(
-                6.0, 1.0, 1.9, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0, 0.0, 0.0, 0.35, 0.0, 0.0, true,
-            ),
-            TowerKind::Storm => s(
-                24.0, 1.10, 2.3, 0.0, 0.5, 0.0, 0.0, 0.0, 0.0, 4, 0.0, 0.0, 0.0, 0.0, 0.0, true,
-            ),
-            TowerKind::Arcane => s(
-                80.0, 2.20, 4.2, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0, 0.0, 0.0, 0.0, 0.0, 0.0, true,
-            ),
-            TowerKind::Dragon => s(
-                5.0, 0.125, 1.9, 0.0, 0.6, 8.0, 2.0, 0.0, 0.0, 0, 0.0, 0.5, 0.0, 0.0, 0.0, true,
-            ),
-            TowerKind::Support => s(
-                0.0, 1.0, 2.6, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0, 0.0, 0.0, 0.0, 0.15, 0.0, true,
-            ),
-            TowerKind::Alchemist => s(
-                8.0, 0.90, 3.0, 0.0, 1.0, 0.0, 0.0, 12.0, 4.0, 0, 0.0, 0.0, 0.0, 0.0, 0.0, true,
-            ),
+            TowerKind::Ballista => Stats {
+                damage: 15.0,
+                period: 0.55,
+                range: 2.8,
+                ..Default::default()
+            },
+            TowerKind::Cannon => Stats {
+                damage: 30.0,
+                period: 1.50,
+                range: 2.6,
+                splash: 0.95,
+                hits_air: false,
+                ..Default::default()
+            },
+            TowerKind::Frost => Stats {
+                damage: 6.0,
+                period: 1.0,
+                range: 1.9,
+                slow: 0.35,
+                ..Default::default()
+            },
+            TowerKind::Storm => Stats {
+                damage: 24.0,
+                period: 1.10,
+                range: 2.3,
+                pierce: 0.5,
+                jumps: 4,
+                ..Default::default()
+            },
+            TowerKind::Arcane => Stats {
+                damage: 80.0,
+                period: 2.20,
+                range: 4.2,
+                pierce: 1.0,
+                detects_camo: true,
+                ..Default::default()
+            },
+            TowerKind::Dragon => Stats {
+                damage: 5.0,
+                period: 0.125,
+                range: 1.9,
+                pierce: 0.6,
+                burn: 8.0,
+                burn_time: 2.0,
+                cone: 0.5,
+                ..Default::default()
+            },
+            TowerKind::Support => Stats {
+                damage: 0.0,
+                period: 1.0,
+                range: 2.6,
+                aura_damage: 0.15,
+                detects_camo: true,
+                ..Default::default()
+            },
+            TowerKind::Alchemist => Stats {
+                damage: 8.0,
+                period: 0.90,
+                range: 3.0,
+                pierce: 1.0,
+                poison: 12.0,
+                poison_time: 4.0,
+                detects_camo: true,
+                ..Default::default()
+            },
         }
     }
 
-    /// Statistiche combinate dei gradi acquistati nelle tre vie.
-    pub fn stats(self, paths: [u8; PATHS]) -> Stats {
-        let r = paths.map(|v| v.min(PATH_RANKS) as usize);
+    /// Statistiche combinate di tutte le vie acquistate.
+    pub fn stats(self, paths: [u8; MAX_PATHS]) -> Stats {
+        let r = |i: usize| -> usize { paths.get(i).copied().unwrap_or(0).min(PATH_RANKS) as usize };
         let mut s = self.base_stats();
         match self {
             TowerKind::Ballista => {
-                s.period *= [1.0, 0.65, 0.38][r[0]];
-                s.damage *= [1.0, 1.25, 1.55][r[1]];
-                s.pierce += [0.0, 0.5, 1.0][r[1]];
-                s.range += [0.0, 0.3, 0.6][r[1]];
-                s.damage *= [1.0, 1.20, 1.45][r[2]];
-                s.range += [0.0, 0.4, 0.8][r[2]];
+                s.period *= [1.0, 0.68, 0.48, 0.36, 0.27, 0.20][r(0)];
+                s.pierce += [0.0, 0.3, 0.5, 0.7, 0.85, 1.0][r(1)];
+                s.damage *= [1.0, 1.35, 1.75, 2.20, 2.80, 3.60][r(1)];
+                s.range += [0.0, 0.15, 0.3, 0.45, 0.6, 0.8][r(1)];
+                s.range += [0.0, 0.4, 0.8, 1.2, 1.6, 2.0][r(2)];
+                s.damage *= [1.0, 1.20, 1.45, 1.75, 2.10, 2.50][r(2)];
+                s.detects_camo |= r(2) >= 3;
+                s.volley = [0, 1, 1, 2, 2, 3][r(3)];
             }
             TowerKind::Cannon => {
-                s.splash += [0.0, 0.30, 0.65][r[0]];
-                s.damage *= [1.0, 1.45, 2.05][r[0]];
-                s.burn = [0.0, 24.0, 42.0][r[1]];
-                s.burn_time = [0.0, 2.0, 2.8][r[1]];
-                s.hits_air |= r[2] >= 1;
-                s.damage *= [1.0, 1.25, 1.65][r[2]];
-                s.splash += [0.0, 0.0, 0.15][r[2]];
+                s.damage *= [1.0, 1.50, 2.10, 2.80, 3.60, 4.60][r(0)];
+                s.splash += [0.0, 0.25, 0.45, 0.65, 0.85, 1.05][r(0)];
+                s.burn = [0.0, 28.0, 48.0, 70.0, 95.0, 125.0][r(1)];
+                s.burn_time = [0.0, 2.0, 2.4, 2.8, 3.2, 3.8][r(1)];
+                s.damage *= [1.0, 1.10, 1.20, 1.32, 1.45, 1.60][r(1)];
+                s.hits_air |= r(2) >= 1;
+                s.damage *= [1.0, 1.30, 1.65, 2.05, 2.50, 3.00][r(2)];
+                s.splash += [0.0, 0.0, 0.10, 0.18, 0.26, 0.34][r(2)];
+                s.period *= [1.0, 0.95, 0.90, 0.85, 0.80, 0.74][r(2)];
+                s.detects_camo |= r(2) >= 2;
             }
             TowerKind::Frost => {
-                s.slow += [0.0, 0.10, 0.22][r[0]];
-                s.range += [0.0, 0.2, 0.5][r[0]];
-                s.damage *= [1.0, 1.20, 1.45][r[0]];
-                s.stun = [0.0, 0.45, 0.80][r[1]];
-                s.damage *= [1.0, 1.15, 1.35][r[1]];
-                s.damage *= [1.0, 1.80, 3.0][r[2]];
-                s.range += [0.0, 0.4, 0.8][r[2]];
+                s.slow += [0.0, 0.10, 0.20, 0.30, 0.40, 0.50][r(0)];
+                s.range += [0.0, 0.2, 0.4, 0.6, 0.8, 1.0][r(0)];
+                s.damage *= [1.0, 1.25, 1.55, 1.90, 2.30, 2.80][r(0)];
+                s.stun = [0.0, 0.30, 0.50, 0.70, 0.85, 1.0][r(1)];
+                s.damage *= [1.0, 1.25, 1.55, 1.90, 2.30, 2.80][r(1)];
+                s.damage *= [1.0, 1.70, 2.60, 3.80, 5.40, 7.50][r(2)];
+                s.range += [0.0, 0.4, 0.8, 1.2, 1.6, 2.0][r(2)];
+                s.period *= [1.0, 0.94, 0.88, 0.82, 0.75, 0.68][r(2)];
+                s.detects_camo |= r(2) >= 3;
             }
             TowerKind::Storm => {
-                s.jumps += [0, 2, 4][r[0]];
-                s.damage *= [1.0, 1.10, 1.20][r[0]];
-                s.damage *= [1.0, 1.50, 2.20][r[1]];
-                s.stun = [0.0, 0.40, 0.70][r[1]];
-                s.range += [0.0, 0.2, 0.4][r[1]];
-                s.period *= [1.0, 0.80, 0.62][r[2]];
-                s.pierce = [0.5, 0.75, 1.0][r[2]];
-                s.range += [0.0, 0.2, 0.4][r[2]];
+                s.jumps += [0, 1, 2, 3, 4, 6][r(0)];
+                s.damage *= [1.0, 1.08, 1.16, 1.25, 1.35, 1.45][r(0)];
+                s.damage *= [1.0, 1.50, 2.10, 2.90, 3.90, 5.20][r(1)];
+                s.stun = [0.0, 0.25, 0.45, 0.62, 0.80, 1.0][r(1)];
+                s.range += [0.0, 0.1, 0.2, 0.3, 0.4, 0.6][r(1)];
+                s.period *= [1.0, 0.84, 0.70, 0.58, 0.48, 0.40][r(2)];
+                s.pierce = [0.5, 0.62, 0.74, 0.86, 0.95, 1.0][r(2)];
+                s.arc = [0.0, 1.0, 1.25, 1.5, 1.8, 2.1][r(3)];
+                s.detects_camo |= r(3) >= 2;
             }
             TowerKind::Arcane => {
-                s.damage *= [1.0, 1.70, 2.60][r[0]];
-                s.range += [0.0, 0.5, 1.2][r[0]];
-                s.splash = [0.0, 1.25, 1.80][r[1]];
-                s.damage *= [1.0, 1.0, 1.05][r[1]];
-                s.period *= [1.0, 0.75, 0.55][r[2]];
+                s.damage *= [1.0, 1.60, 2.30, 3.30, 4.60, 6.20][r(0)];
+                s.range += [0.0, 0.5, 1.0, 1.5, 2.0, 2.5][r(0)];
+                s.splash = [0.0, 1.0, 1.3, 1.6, 1.9, 2.2][r(1)];
+                s.damage *= [1.0, 1.05, 1.10, 1.16, 1.22, 1.30][r(1)];
+                s.period *= [1.0, 0.78, 0.61, 0.48, 0.38, 0.30][r(2)];
+                s.slowed_bonus = [0.0, 0.25, 0.50, 0.75, 1.0, 1.25][r(3)];
+                s.execute = [0.0, 0.25, 0.50, 0.75, 1.0, 1.35][r(4)];
             }
             TowerKind::Dragon => {
-                s.cone = [0.5, 0.75, 1.0][r[0]];
-                s.range += [0.0, 0.5, 1.0][r[0]];
-                s.damage *= [1.0, 1.05, 1.10][r[0]];
-                s.burn += [0.0, 10.0, 22.0][r[1]];
-                s.burn_time += [0.0, 1.0, 2.0][r[1]];
-                s.damage *= [1.0, 1.50, 2.20][r[2]];
-                s.period *= [1.0, 0.95, 0.90][r[2]];
+                s.cone = [0.5, 0.62, 0.76, 0.92, 1.1, 1.3][r(0)];
+                s.range += [0.0, 0.4, 0.8, 1.2, 1.6, 2.0][r(0)];
+                s.damage *= [1.0, 1.08, 1.16, 1.25, 1.35, 1.45][r(0)];
+                s.burn = [8.0, 28.0, 50.0, 75.0, 105.0, 140.0][r(1)];
+                s.burn_time = [2.0, 2.8, 3.5, 4.2, 5.0, 6.0][r(1)];
+                s.damage *= [1.0, 1.08, 1.16, 1.25, 1.35, 1.45][r(1)];
+                s.damage *= [1.0, 1.55, 2.20, 3.00, 4.00, 5.20][r(2)];
+                s.period *= [1.0, 0.93, 0.86, 0.78, 0.70, 0.62][r(2)];
+                s.splash = [0.0, 0.8, 1.05, 1.3, 1.55, 1.85][r(3)];
+                s.detects_camo |= r(0) >= 2;
             }
             TowerKind::Support => {
-                s.aura_damage += [0.0, 0.12, 0.28][r[0]];
-                s.aura_rate = [0.0, 0.18, 0.35][r[1]];
-                s.range += [0.0, 0.5, 1.1][r[2]];
-                s.aura_damage += [0.0, 0.04, 0.08][r[2]];
+                s.aura_damage += [0.0, 0.15, 0.30, 0.48, 0.68, 0.90][r(0)];
+                s.aura_rate = [0.0, 0.15, 0.30, 0.45, 0.58, 0.70][r(1)];
             }
             TowerKind::Alchemist => {
-                s.poison += [0.0, 12.0, 26.0][r[0]];
-                s.poison_time += [0.0, 0.5, 1.0][r[0]];
-                s.splash = [0.0, 1.0, 1.45][r[1]];
-                s.poison += [0.0, 4.0, 8.0][r[1]];
-                s.damage *= [1.0, 1.50, 2.30][r[2]];
-                s.period *= [1.0, 0.90, 0.78][r[2]];
-                s.range += [0.0, 0.2, 0.4][r[2]];
+                s.poison += [0.0, 16.0, 34.0, 55.0, 80.0, 110.0][r(0)];
+                s.poison_time += [0.0, 0.4, 0.8, 1.2, 1.6, 2.0][r(0)];
+                s.damage *= [1.0, 1.08, 1.16, 1.25, 1.35, 1.45][r(0)];
+                s.splash = [0.0, 0.9, 1.2, 1.5, 1.8, 2.1][r(1)];
+                s.poison += [0.0, 4.0, 8.0, 12.0, 16.0, 20.0][r(1)];
+                s.damage *= [1.0, 1.50, 2.10, 2.85, 3.80, 5.00][r(2)];
+                s.period *= [1.0, 0.93, 0.86, 0.79, 0.72, 0.64][r(2)];
+                s.range += [0.0, 0.2, 0.4, 0.6, 0.8, 1.0][r(2)];
             }
         }
         s
     }
 }
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Aim {
     First,
@@ -363,8 +634,9 @@ impl Aim {
 pub struct Tower {
     pub kind: TowerKind,
     pub cell: Cell,
-    /// Gradi acquistati nelle tre vie, ciascuno da 0 a 2.
-    pub paths: [u8; PATHS],
+    /// Gradi acquistati nelle vie della torre (da 0 a 5).
+    pub paths: [u8; MAX_PATHS],
+    pub tuning: TowerTuning,
     pub aim: Aim,
     /// Direzione della testa, in radianti sul piano.
     pub angle: f32,
@@ -381,39 +653,102 @@ impl Tower {
         (self.cell.0 as f32 + 0.5, self.cell.1 as f32 + 0.5)
     }
     pub fn stats(&self) -> Stats {
-        self.kind.stats(self.paths)
+        let mut s = self.kind.stats(self.paths);
+        let t = self.tuning;
+        s.damage *= t.damage_pct as f32 / 100.0;
+        s.range *= t.range_pct as f32 / 100.0;
+        s.period = (s.period * 100.0 / t.rate_pct.max(1) as f32).max(0.01);
+        if self.kind.is_support() {
+            s.aura_damage *= t.damage_pct as f32 / 100.0;
+        }
+        s
+    }
+    pub fn path_count(&self) -> usize {
+        self.kind.paths().len()
+    }
+    pub fn path_def(&self, path: usize) -> Option<PathDef> {
+        self.kind.paths().get(path).copied()
     }
     pub fn total_ranks(&self) -> u8 {
-        self.paths.iter().sum()
+        self.paths[..self.path_count()].iter().sum()
+    }
+    pub fn max_ranks(&self, unlock_all: bool) -> u8 {
+        let n = self.path_count() as u8;
+        if unlock_all {
+            n * PATH_RANKS
+        } else {
+            n + 2 * (n.saturating_sub(1))
+        }
     }
     /// Livello visivo (sprite): 1, 2 o 3 in base ai potenziamenti.
     pub fn display_level(&self) -> u8 {
-        (1 + self.total_ranks().div_ceil(2)).min(3)
+        (1 + self.total_ranks().div_ceil(4)).min(3)
     }
     pub fn sell_value(&self) -> u32 {
         self.spent * 7 / 10
     }
     /// Costo del prossimo grado di `path`, o `None` se bloccato/massimo.
-    /// Come in Bloons TD 6, una sola via può superare il grado 1.
-    pub fn upgrade_cost_for(&self, path: usize) -> Option<u32> {
-        let path = path.min(PATHS - 1);
+    /// Di norma una sola via può superare il grado 2 (fino a 5/5); con
+    /// `unlock_all` ogni via arriva a 5/5.
+    pub fn upgrade_cost_for(&self, path: usize, unlock_all: bool) -> Option<u32> {
+        let def = *self.kind.paths().get(path)?;
         let rank = self.paths[path];
         if rank >= PATH_RANKS {
             return None;
         }
-        if rank == 1 && (0..PATHS).any(|other| other != path && self.paths[other] >= PATH_RANKS) {
+        if !unlock_all
+            && rank >= 2
+            && (0..self.path_count()).any(|other| other != path && self.paths[other] > 2)
+        {
             return None;
         }
-        Some(self.kind.paths()[path].costs[rank as usize])
+        let base = def.costs[rank as usize];
+        Some((base * self.tuning.cost_pct + 50) / 100)
     }
     /// Costo del potenziamento più economico, per l'autoplay dei test.
     #[cfg(test)]
-    pub fn upgrade_cost(&self) -> Option<u32> {
-        (0..PATHS)
-            .filter_map(|path| self.upgrade_cost_for(path))
+    pub fn upgrade_cost(&self, unlock_all: bool) -> Option<u32> {
+        (0..self.path_count())
+            .filter_map(|path| self.upgrade_cost_for(path, unlock_all))
             .min()
     }
 }
+/// Tratti combinabili dei nemici, ispirati a Bloons TD 6.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct EnemyTraits {
+    pub camo: bool,
+    pub fortified: bool,
+    pub regrow: bool,
+    pub shielded: bool,
+    pub splitter: bool,
+    pub enraged: bool,
+}
+
+impl EnemyTraits {
+    pub fn merge(self, other: Self) -> Self {
+        Self {
+            camo: self.camo || other.camo,
+            fortified: self.fortified || other.fortified,
+            regrow: self.regrow || other.regrow,
+            shielded: self.shielded || other.shielded,
+            splitter: self.splitter || other.splitter,
+            enraged: self.enraged || other.enraged,
+        }
+    }
+
+    pub fn any(self) -> bool {
+        self.camo || self.fortified || self.regrow || self.shielded || self.splitter || self.enraged
+    }
+}
+
+/// Una voce di ondata: ritardo, tipo e tratti.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WaveEntry {
+    pub delay: f32,
+    pub kind: EnemyKind,
+    pub traits: EnemyTraits,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum EnemyKind {
     Skeleton,
@@ -428,6 +763,18 @@ pub enum EnemyKind {
     Wyrm,
     Guardian,
     Troll,
+    Hound,
+    Herald,
+    Necromancer,
+    Golem,
+    Harpy,
+    Berserker,
+    Cluster,
+    Shard,
+    Wraith,
+    Dreadnought,
+    Necrocolossus,
+    Leviathan,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -443,8 +790,122 @@ pub struct EnemyStats {
 }
 
 impl EnemyKind {
+    pub const ALL: [EnemyKind; 24] = [
+        EnemyKind::Skeleton,
+        EnemyKind::Raider,
+        EnemyKind::Brute,
+        EnemyKind::Knight,
+        EnemyKind::Bat,
+        EnemyKind::Shaman,
+        EnemyKind::Slime,
+        EnemyKind::Slimelet,
+        EnemyKind::Warlord,
+        EnemyKind::Wyrm,
+        EnemyKind::Guardian,
+        EnemyKind::Troll,
+        EnemyKind::Hound,
+        EnemyKind::Herald,
+        EnemyKind::Necromancer,
+        EnemyKind::Golem,
+        EnemyKind::Harpy,
+        EnemyKind::Berserker,
+        EnemyKind::Cluster,
+        EnemyKind::Shard,
+        EnemyKind::Wraith,
+        EnemyKind::Dreadnought,
+        EnemyKind::Necrocolossus,
+        EnemyKind::Leviathan,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            EnemyKind::Skeleton => "Scheletro",
+            EnemyKind::Raider => "Predone",
+            EnemyKind::Brute => "Bruto",
+            EnemyKind::Knight => "Cavaliere",
+            EnemyKind::Bat => "Pipistrello",
+            EnemyKind::Shaman => "Sciamano",
+            EnemyKind::Slime => "Slime",
+            EnemyKind::Slimelet => "Slimelet",
+            EnemyKind::Warlord => "Signore della guerra",
+            EnemyKind::Wyrm => "Wyrm",
+            EnemyKind::Guardian => "Guardiano",
+            EnemyKind::Troll => "Troll",
+            EnemyKind::Hound => "Segugio",
+            EnemyKind::Herald => "Araldo",
+            EnemyKind::Necromancer => "Necromante",
+            EnemyKind::Golem => "Golem di pietra",
+            EnemyKind::Harpy => "Arpia",
+            EnemyKind::Berserker => "Berserker",
+            EnemyKind::Cluster => "Grappolo di cristallo",
+            EnemyKind::Shard => "Scheggia",
+            EnemyKind::Wraith => "Spettro",
+            EnemyKind::Dreadnought => "Corazzata volante",
+            EnemyKind::Necrocolossus => "Necrocolosso",
+            EnemyKind::Leviathan => "Leviatano",
+        }
+    }
+
+    pub fn about(self) -> &'static str {
+        match self {
+            EnemyKind::Skeleton => "Fanteria base, economica e numerosa",
+            EnemyKind::Raider => "Veloce e fragile, corre in gruppo",
+            EnemyKind::Brute => "Robusto e corazzato, lento",
+            EnemyKind::Knight => "Corazza pesante, difficile per i colpi fisici",
+            EnemyKind::Bat => "Volante, veloce, ignora i cannoni",
+            EnemyKind::Shaman => "Cura periodicamente i nemici vicini",
+            EnemyKind::Slime => "Alla morte si divide in tre Slimelet",
+            EnemyKind::Slimelet => "Frammento veloce e debole dello Slime",
+            EnemyKind::Warlord => "Boss: evoca scheletri e uno scudo a metà vita",
+            EnemyKind::Wyrm => "Boss volante: evoca pipistrelli e si scuda",
+            EnemyKind::Guardian => "Scudo ciano che assorbe i colpi diretti",
+            EnemyKind::Troll => "Si rigenera se non viene abbattuto in fretta",
+            EnemyKind::Hound => "Segugio leggero, sciame velocissimo",
+            EnemyKind::Herald => "Aura che accelera i nemici vicini",
+            EnemyKind::Necromancer => "Evoca scheletri mentre avanza",
+            EnemyKind::Golem => "Fortificato: molta vita e corazza, lentissimo",
+            EnemyKind::Harpy => "Volante rapida e fragile",
+            EnemyKind::Berserker => "Si infuria sotto il 35% di vita e accelera",
+            EnemyKind::Cluster => "Alla morte si divide in due Schegge",
+            EnemyKind::Shard => "Frammento veloce del Grappolo",
+            EnemyKind::Wraith => "Camo: richiede una torre con rilevamento",
+            EnemyKind::Dreadnought => "Boss volante: evoca pipistrelli e si scuda",
+            EnemyKind::Necrocolossus => "Boss: evoca scheletri e spettri",
+            EnemyKind::Leviathan => "Boss finale a tre fasi",
+        }
+    }
+
     pub fn boss(self) -> bool {
-        matches!(self, EnemyKind::Warlord | EnemyKind::Wyrm)
+        matches!(
+            self,
+            EnemyKind::Warlord
+                | EnemyKind::Wyrm
+                | EnemyKind::Dreadnought
+                | EnemyKind::Necrocolossus
+                | EnemyKind::Leviathan
+        )
+    }
+
+    pub fn inherent_traits(self) -> EnemyTraits {
+        let mut t = EnemyTraits::default();
+        match self {
+            EnemyKind::Guardian => t.shielded = true,
+            EnemyKind::Troll => t.regrow = true,
+            EnemyKind::Slime | EnemyKind::Cluster => t.splitter = true,
+            EnemyKind::Wraith => t.camo = true,
+            EnemyKind::Golem => t.fortified = true,
+            EnemyKind::Berserker => t.enraged = true,
+            _ => {}
+        }
+        t
+    }
+
+    /// Traiti che possono essere assegnati a questo tipo nelle ondate.
+    pub fn can_take_traits(self) -> bool {
+        !matches!(
+            self,
+            EnemyKind::Slimelet | EnemyKind::Shard | EnemyKind::Leviathan
+        )
     }
 
     pub fn stats(self) -> EnemyStats {
@@ -470,6 +931,18 @@ impl EnemyKind {
             EnemyKind::Wyrm => e(1600.0, 0.65, 4.0, 150, 5, true, 0.5),
             EnemyKind::Guardian => e(230.0, 0.72, 4.0, 16, 2, false, 0.30),
             EnemyKind::Troll => e(300.0, 0.65, 2.0, 18, 2, false, 0.34),
+            EnemyKind::Hound => e(40.0, 2.1, 0.0, 5, 1, false, 0.22),
+            EnemyKind::Herald => e(110.0, 1.0, 1.0, 14, 1, false, 0.28),
+            EnemyKind::Necromancer => e(180.0, 0.80, 2.0, 20, 2, false, 0.32),
+            EnemyKind::Golem => e(230.0, 0.5, 5.0, 24, 3, false, 0.40),
+            EnemyKind::Harpy => e(90.0, 1.7, 0.0, 10, 1, true, 0.28),
+            EnemyKind::Berserker => e(180.0, 1.0, 1.0, 15, 2, false, 0.30),
+            EnemyKind::Cluster => e(200.0, 0.75, 1.0, 14, 2, false, 0.34),
+            EnemyKind::Shard => e(50.0, 1.25, 0.0, 4, 1, false, 0.20),
+            EnemyKind::Wraith => e(150.0, 1.1, 0.0, 18, 2, false, 0.28),
+            EnemyKind::Dreadnought => e(1850.0, 0.55, 10.0, 230, 8, true, 0.55),
+            EnemyKind::Necrocolossus => e(2600.0, 0.42, 14.0, 260, 10, false, 0.62),
+            EnemyKind::Leviathan => e(4200.0, 0.35, 16.0, 420, 15, false, 0.75),
         }
     }
 }
@@ -478,6 +951,7 @@ impl EnemyKind {
 pub struct Enemy {
     pub id: u32,
     pub kind: EnemyKind,
+    pub traits: EnemyTraits,
     pub hp: f32,
     pub max_hp: f32,
     /// Distanza percorsa lungo la linea.
@@ -498,8 +972,14 @@ pub struct Enemy {
     /// Scudo del Guardiano: assorbe i colpi diretti prima della vita.
     pub shield: f32,
     pub shield_max: f32,
-    /// Conto alla rovescia della rigenerazione del Troll.
+    /// Conto alla rovescia della rigenerazione (Troll/Regrow).
     pub regen_timer: f32,
+    /// Corazza extra da Fortificato.
+    pub armor_bonus: f32,
+    /// Fase corrente dei boss.
+    pub phase: u8,
+    /// Timer dell'abilità (Necromante evoca, boss azioni periodiche).
+    pub ability_timer: f32,
     pub walk: f32,
 }
 
@@ -545,6 +1025,7 @@ pub enum Fx {
     Nova((f32, f32), f32),
     Poison((f32, f32), f32),
     Frozen,
+    Shock((f32, f32), f32),
     WaveStart(u32),
     WaveDone(u32),
 }
@@ -603,6 +1084,7 @@ pub const METEOR_RADIUS: f32 = 1.6;
 
 pub struct Sim {
     pub map: Map,
+    pub config: GameConfig,
     pub difficulty: Difficulty,
     pub gold: u32,
     pub lives: u32,
@@ -622,8 +1104,8 @@ pub struct Sim {
     pub freeze_wait: f32,
     pub freeze_time: f32,
     meteors: Vec<((f32, f32), f32)>,
-    /// Nemici ancora da far entrare: `(ritardo, tipo)`.
-    queue: std::collections::VecDeque<(f32, EnemyKind)>,
+    /// Nemici ancora da far entrare.
+    queue: std::collections::VecDeque<WaveEntry>,
     rng: Rng,
     next_id: u32,
 }
@@ -634,68 +1116,148 @@ fn dist(a: (f32, f32), b: (f32, f32)) -> f32 {
 
 /// Composizione dell'ondata `n` (da 1): dipende solo da seme e numero,
 /// così l'anteprima è sempre fedele.
-pub fn wave_enemies(seed: u64, n: u32) -> Vec<(f32, EnemyKind)> {
+pub fn wave_enemies(seed: u64, n: u32) -> Vec<WaveEntry> {
     let mut rng = Rng::new(seed ^ (u64::from(n) << 32));
     let mut out = Vec::new();
-    let mut squad = |kind: EnemyKind, count: u32, gap: f32| {
+    let mut squad = |kind: EnemyKind, count: u32, gap: f32, traits: EnemyTraits| {
         for i in 0..count {
             let pause = if i == 0 { 1.4 } else { gap };
-            out.push((pause, kind));
+            out.push(WaveEntry {
+                delay: pause,
+                kind,
+                traits,
+            });
         }
     };
     let k = n.min(60);
-    match n {
-        1 => squad(EnemyKind::Skeleton, 8, 0.9),
-        2 => squad(EnemyKind::Skeleton, 13, 0.75),
-        3 => squad(EnemyKind::Raider, 10, 0.6),
-        4 => {
-            squad(EnemyKind::Skeleton, 10, 0.55);
-            squad(EnemyKind::Brute, 3, 1.3);
+    let base = EnemyTraits::default();
+    if n.is_multiple_of(10) {
+        let tier = ((n / 10).saturating_sub(1)) % 5;
+        let boss = match tier {
+            0 => EnemyKind::Warlord,
+            1 => EnemyKind::Wyrm,
+            2 => EnemyKind::Dreadnought,
+            3 => EnemyKind::Necrocolossus,
+            _ => EnemyKind::Leviathan,
+        };
+        let count = 1 + (n / 60).min(2);
+        let mut boss_traits = EnemyTraits::default();
+        if n >= 40 {
+            boss_traits.fortified = true;
         }
-        5 => squad(EnemyKind::Bat, 10, 0.7),
-        11 => {
-            squad(EnemyKind::Skeleton, 12 + k / 2, 0.4);
-            squad(EnemyKind::Guardian, 4 + k / 8, 1.1);
+        if n >= 50 {
+            boss_traits.shielded = true;
+            boss_traits.regrow = true;
         }
-        13 => {
-            squad(EnemyKind::Raider, 12 + k / 2, 0.42);
-            squad(EnemyKind::Troll, 3 + k / 10, 1.2);
-        }
-        _ => {
-            if n.is_multiple_of(10) {
-                let boss = if (n / 10) % 2 == 1 {
-                    EnemyKind::Warlord
-                } else {
-                    EnemyKind::Wyrm
-                };
-                squad(EnemyKind::Skeleton, 8 + k / 3, 0.4);
-                squad(boss, 1 + n / 30, 4.0);
-                squad(EnemyKind::Shaman, 1 + k / 10, 0.8);
-            } else {
-                // Due o tre squadre diverse; quelle dure compaiono dopo.
-                let mut pool = vec![
+        squad(EnemyKind::Skeleton, 8 + k / 3, 0.4, base);
+        squad(boss, count, 4.0, boss_traits);
+        squad(EnemyKind::Shaman, 1 + k / 10, 0.8, base);
+    } else {
+        match n {
+            1 => squad(EnemyKind::Skeleton, 8, 0.9, base),
+            2 => {
+                squad(EnemyKind::Skeleton, 12, 0.7, base);
+                squad(EnemyKind::Hound, 4, 0.5, base);
+            }
+            3 => {
+                squad(EnemyKind::Raider, 8, 0.6, base);
+                squad(EnemyKind::Hound, 6, 0.5, base);
+            }
+            4 => {
+                squad(EnemyKind::Skeleton, 10, 0.55, base);
+                squad(EnemyKind::Brute, 3, 1.3, base);
+            }
+            5 => {
+                squad(EnemyKind::Bat, 10, 0.7, base);
+                squad(EnemyKind::Harpy, 4, 0.8, base);
+            }
+            6 => {
+                squad(EnemyKind::Hound, 12, 0.4, base);
+                squad(EnemyKind::Slime, 3, 1.0, base);
+            }
+            11 => {
+                squad(EnemyKind::Skeleton, 12 + k / 2, 0.4, base);
+                squad(EnemyKind::Guardian, 4 + k / 8, 1.1, base);
+            }
+            13 => {
+                squad(EnemyKind::Raider, 12 + k / 2, 0.42, base);
+                squad(EnemyKind::Troll, 3 + k / 10, 1.2, base);
+            }
+            _ => {
+                let mut pool: Vec<(EnemyKind, u32, f32)> = vec![
                     (EnemyKind::Skeleton, 12 + k / 2, 0.4),
                     (EnemyKind::Raider, 9 + k / 2, 0.42),
+                    (EnemyKind::Hound, 10 + k / 2, 0.35),
                     (EnemyKind::Brute, 4 + k / 3, 0.9),
                     (EnemyKind::Bat, 7 + k / 3, 0.55),
                 ];
-                if n >= 7 {
-                    pool.push((EnemyKind::Knight, 3 + k / 3, 0.8));
+                if n >= 6 {
                     pool.push((EnemyKind::Slime, 3 + k / 4, 1.0));
+                    pool.push((EnemyKind::Harpy, 4 + k / 4, 0.6));
+                }
+                if n >= 8 {
+                    pool.push((EnemyKind::Knight, 3 + k / 4, 0.8));
+                    pool.push((EnemyKind::Berserker, 2 + k / 5, 0.8));
                 }
                 if n >= 9 {
-                    pool.push((EnemyKind::Shaman, 2 + k / 8, 1.0));
+                    pool.push((EnemyKind::Cluster, 2 + k / 6, 1.0));
+                }
+                if n >= 10 {
+                    pool.push((EnemyKind::Shaman, 2 + k / 10, 1.0));
+                    pool.push((EnemyKind::Herald, 1 + k / 10, 1.0));
                 }
                 if n >= 11 {
-                    pool.push((EnemyKind::Guardian, 2 + k / 6, 1.1));
+                    pool.push((EnemyKind::Guardian, 2 + k / 7, 1.1));
                 }
                 if n >= 13 {
-                    pool.push((EnemyKind::Troll, 2 + k / 7, 1.2));
+                    pool.push((EnemyKind::Necromancer, 1 + k / 15, 1.3));
+                    pool.push((EnemyKind::Troll, 2 + k / 8, 1.2));
+                }
+                if n >= 16 {
+                    pool.push((EnemyKind::Golem, 1 + k / 20, 1.4));
+                }
+                if n >= 18 {
+                    pool.push((EnemyKind::Wraith, 1 + k / 10, 1.0));
                 }
                 rng.shuffle(&mut pool);
                 let squads = if n >= 14 { 3 } else { 2 };
                 for (kind, count, gap) in pool.into_iter().take(squads) {
-                    squad(kind, count, gap);
+                    let mut traits = EnemyTraits::default();
+                    if kind.can_take_traits() {
+                        if n >= 16 && rng.unit() < ((n - 14) as f32 * 0.010).min(0.15) {
+                            traits.fortified = true;
+                        }
+                        if n >= 22 && rng.unit() < 0.08 {
+                            traits.regrow = true;
+                        }
+                        if n >= 24 && rng.unit() < 0.08 {
+                            traits.shielded = true;
+                        }
+                        if n >= 26 && rng.unit() < 0.10 {
+                            traits.camo = true;
+                        }
+                        if n >= 28 && rng.unit() < 0.08 {
+                            traits.splitter = true;
+                        }
+                        if n >= 29 && rng.unit() < 0.08 {
+                            traits.enraged = true;
+                        }
+                        if n >= 32 && rng.unit() < 0.10 {
+                            match rng.below(5) {
+                                0 => traits.fortified = true,
+                                1 => traits.regrow = true,
+                                2 => traits.camo = true,
+                                3 => traits.shielded = true,
+                                _ => traits.splitter = true,
+                            }
+                        }
+                    }
+                    let count = if matches!(kind, EnemyKind::Hound | EnemyKind::Harpy) {
+                        count.max(5)
+                    } else {
+                        count
+                    };
+                    squad(kind, count, gap, traits);
                 }
             }
         }
@@ -703,10 +1265,10 @@ pub fn wave_enemies(seed: u64, n: u32) -> Vec<(f32, EnemyKind)> {
     out
 }
 
-/// Moltiplicatore di vita dell'ondata.
-fn wave_hp(n: u32) -> f32 {
-    let w = n.saturating_sub(1) as f32;
-    (1.0 + 0.10 * w) * 1.085f32.powf(w)
+/// Costo di costruzione di una torre con il tuning corrente.
+pub fn tuned_build_cost(kind: TowerKind, config: &GameConfig) -> u32 {
+    let tuning = config.tuning(kind as usize);
+    (kind.base_cost() * tuning.cost_pct + 50) / 100
 }
 
 impl Sim {
@@ -715,17 +1277,29 @@ impl Sim {
         Self::with_length(seed, theme, PathLength::Medium, difficulty)
     }
 
+    #[cfg(test)]
     pub fn with_length(
         seed: u64,
         theme: Theme,
         length: PathLength,
         difficulty: Difficulty,
     ) -> Self {
+        Self::with_options(seed, theme, length, difficulty, GameConfig::default())
+    }
+
+    pub fn with_options(
+        seed: u64,
+        theme: Theme,
+        length: PathLength,
+        difficulty: Difficulty,
+        config: GameConfig,
+    ) -> Self {
         Self {
             map: Map::generate_with(seed, theme, length),
+            config,
             difficulty,
-            gold: difficulty.gold(),
-            lives: 20,
+            gold: (difficulty.gold() * config.starting_gold_pct + 50) / 100,
+            lives: config.lives.max(1),
             score: 0,
             wave: 0,
             towers: Vec::new(),
@@ -745,6 +1319,12 @@ impl Sim {
         }
     }
 
+    fn wave_hp(&self, n: u32) -> f32 {
+        let w = n.saturating_sub(1) as f32;
+        let k = self.config.enemy_hp_wave_pct as f32 / 100.0;
+        (1.0 + 0.10 * k * w) * (1.0 + 0.085 * k).powf(w)
+    }
+
     pub fn tower_at(&self, cell: Cell) -> Option<usize> {
         self.towers.iter().position(|t| t.cell == cell)
     }
@@ -754,7 +1334,7 @@ impl Sim {
     }
 
     pub fn build(&mut self, kind: TowerKind, cell: Cell) -> bool {
-        let cost = kind.base_cost();
+        let cost = tuned_build_cost(kind, &self.config);
         if self.outcome != Outcome::Playing || !self.can_build(cell) || self.gold < cost {
             return false;
         }
@@ -762,7 +1342,8 @@ impl Sim {
         let tower = Tower {
             kind,
             cell,
-            paths: [0; PATHS],
+            paths: [0; MAX_PATHS],
+            tuning: self.config.tuning(kind as usize),
             aim: Aim::First,
             angle: std::f32::consts::FRAC_PI_2,
             cooldown: 0.25,
@@ -782,8 +1363,13 @@ impl Sim {
         let Some(tower) = self.towers.get(index) else {
             return false;
         };
-        let Some(path) = (0..PATHS)
-            .filter_map(|path| tower.upgrade_cost_for(path).map(|cost| (cost, path)))
+        let unlock = self.config.unlock_all_paths;
+        let Some(path) = (0..tower.path_count())
+            .filter_map(|path| {
+                tower
+                    .upgrade_cost_for(path, unlock)
+                    .map(|cost| (cost, path))
+            })
             .min_by_key(|(cost, path)| (*cost, *path))
             .map(|(_, path)| path)
         else {
@@ -792,14 +1378,14 @@ impl Sim {
         self.upgrade_path(index, path)
     }
 
-    /// Acquista il prossimo grado di `path` (0..3). Le vie sono combinabili,
-    /// ma una sola può arrivare al grado 2.
+    /// Acquista il prossimo grado di `path`. Di norma una sola via può
+    /// superare il grado 2 (fino a 5/5); con `unlock_all_paths` tutte.
     pub fn upgrade_path(&mut self, index: usize, path: usize) -> bool {
         let Some(tower) = self.towers.get(index) else {
             return false;
         };
-        let path = path.min(PATHS - 1);
-        let Some(cost) = tower.upgrade_cost_for(path) else {
+        let path = path.min(tower.path_count().saturating_sub(1));
+        let Some(cost) = tower.upgrade_cost_for(path, self.config.unlock_all_paths) else {
             return false;
         };
         if self.gold < cost {
@@ -825,7 +1411,7 @@ impl Sim {
     /// Premio per chi chiama l'ondata prima del tempo.
     pub fn early_bonus(&self) -> u32 {
         if self.countdown.is_finite() {
-            (self.countdown * 2.0) as u32
+            (self.countdown * 2.0) as u32 * self.config.early_bonus_pct / 100
         } else {
             0
         }
@@ -868,7 +1454,18 @@ impl Sim {
     }
 
     fn spawn(&mut self, kind: EnemyKind, s: f32) {
-        let hp = kind.stats().hp * wave_hp(self.wave) * self.difficulty.hp();
+        self.spawn_with(kind, s, EnemyTraits::default());
+    }
+
+    fn spawn_with(&mut self, kind: EnemyKind, s: f32, traits: EnemyTraits) {
+        let traits = traits.merge(kind.inherent_traits());
+        let base_hp = kind.stats().hp
+            * self.wave_hp(self.wave)
+            * self.difficulty.hp()
+            * self.config.enemy_hp_pct as f32
+            / 100.0;
+        let hp = base_hp * if traits.fortified { 1.4 } else { 1.0 };
+        let armor_bonus = if traits.fortified { 2.0 } else { 0.0 };
         let lane = if kind.boss() {
             0.0
         } else {
@@ -876,14 +1473,15 @@ impl Sim {
         };
         let id = self.next_id;
         self.next_id += 1;
-        let shield_max = if kind == EnemyKind::Guardian {
-            hp * 0.4
+        let shield_max = if traits.shielded {
+            hp * if traits.fortified { 0.4 } else { 0.35 }
         } else {
             0.0
         };
         let mut enemy = Enemy {
             id,
             kind,
+            traits,
             hp,
             max_hp: hp,
             s,
@@ -901,7 +1499,10 @@ impl Sim {
             stun: 0.0,
             shield: shield_max,
             shield_max,
-            regen_timer: 3.0,
+            regen_timer: if traits.regrow { 2.5 } else { 3.0 },
+            armor_bonus,
+            phase: 0,
+            ability_timer: 4.0,
             walk: self.rng.unit(),
         };
         place(&self.map, &mut enemy);
@@ -917,6 +1518,9 @@ impl Sim {
         self.meteor_wait = (self.meteor_wait - dt).max(0.0);
         self.freeze_wait = (self.freeze_wait - dt).max(0.0);
         self.freeze_time = (self.freeze_time - dt).max(0.0);
+        if self.config.auto_start_wave && self.countdown.is_infinite() && self.wave_ready() {
+            self.countdown = 1.5;
+        }
         if self.countdown.is_finite() {
             self.countdown -= dt;
             if self.countdown <= 0.0 {
@@ -925,10 +1529,10 @@ impl Sim {
             }
         }
         if let Some(first) = self.queue.front_mut() {
-            first.0 -= dt;
-            if first.0 <= 0.0 {
-                let (_, kind) = self.queue.pop_front().expect("appena letto");
-                self.spawn(kind, 0.0);
+            first.delay -= dt;
+            if first.delay <= 0.0 {
+                let entry = self.queue.pop_front().expect("appena letto");
+                self.spawn_with(entry.kind, 0.0, entry.traits);
             }
         }
         self.move_enemies(dt);
@@ -939,12 +1543,16 @@ impl Sim {
         if self.lives == 0 {
             self.outcome = Outcome::Lost;
         } else if self.wave > 0 && self.countdown.is_infinite() && self.wave_ready() {
-            let bonus = 30 + 5 * self.wave.min(40);
+            let bonus = ((30 + 5 * self.wave.min(40)) * self.config.wave_bonus_pct + 50) / 100;
             self.gold += bonus;
             self.score += self.wave * 25 * self.difficulty.score();
             self.fx.push(Fx::WaveDone(bonus));
-            self.countdown = 20.0;
-            if self.wave == WAVES && !self.endless {
+            self.countdown = if self.config.auto_start_wave {
+                1.0
+            } else {
+                20.0
+            };
+            if self.wave == self.config.waves_to_win && !self.endless {
                 self.score += self.lives * 100 * self.difficulty.score();
                 self.outcome = Outcome::Won;
             }
@@ -962,8 +1570,18 @@ impl Sim {
     fn move_enemies(&mut self, dt: f32) {
         let frozen = if self.freeze_time > 0.0 { 0.25 } else { 1.0 };
         let length = self.map.length();
+        let speed_scale = self.config.enemy_speed_pct as f32 / 100.0
+            * (1.0 + self.config.enemy_speed_wave_pct as f32 / 100.0 * self.wave as f32);
+        let heralds: Vec<(f32, f32)> = self
+            .enemies
+            .iter()
+            .filter(|e| e.kind == EnemyKind::Herald && e.hp > 0.0)
+            .map(|e| e.pos)
+            .collect();
         let mut healed = Vec::new();
         let mut regened = Vec::new();
+        let mut summoned = Vec::new();
+        let mut roars = Vec::new();
         for enemy in &mut self.enemies {
             let stats = enemy.kind.stats();
             enemy.slow_time -= dt;
@@ -974,10 +1592,18 @@ impl Sim {
             } else {
                 1.0
             };
+            let mut speed_mult = 1.0;
+            if enemy.kind != EnemyKind::Herald && heralds.iter().any(|h| dist(enemy.pos, *h) < 2.5)
+            {
+                speed_mult *= 1.15;
+            }
+            if enemy.traits.enraged && enemy.hp > 0.0 && enemy.hp / enemy.max_hp.max(0.01) < 0.35 {
+                speed_mult *= 1.5;
+            }
             let speed = if enemy.stun > 0.0 {
                 0.0
             } else {
-                stats.speed * slow * frozen
+                stats.speed * slow * frozen * speed_scale * speed_mult
             };
             enemy.s += speed * dt;
             enemy.walk += speed * dt * 1.6;
@@ -997,12 +1623,98 @@ impl Sim {
                     healed.push(enemy.pos);
                 }
             }
-            if enemy.kind == EnemyKind::Troll && enemy.hp > 0.0 && enemy.hp < enemy.max_hp {
+            if enemy.kind == EnemyKind::Necromancer && enemy.hp > 0.0 {
+                enemy.ability_timer -= dt;
+                if enemy.ability_timer <= 0.0 {
+                    enemy.ability_timer = 5.5;
+                    summoned.push((EnemyKind::Skeleton, (enemy.s - 0.25).max(0.0)));
+                    roars.push((enemy.pos.0, enemy.pos.1, 0.9));
+                }
+            }
+            if enemy.traits.regrow && enemy.hp > 0.0 && enemy.hp < enemy.max_hp {
                 enemy.regen_timer -= dt;
                 if enemy.regen_timer <= 0.0 {
                     enemy.regen_timer = 3.0;
-                    enemy.hp = (enemy.hp + enemy.max_hp * 0.05).min(enemy.max_hp);
+                    let pct = if enemy.kind == EnemyKind::Troll {
+                        0.08
+                    } else {
+                        0.04
+                    };
+                    enemy.hp = (enemy.hp + enemy.max_hp * pct).min(enemy.max_hp);
                     regened.push(enemy.pos);
+                }
+            }
+            if enemy.kind.boss() && enemy.hp > 0.0 {
+                let max_phases = if enemy.kind == EnemyKind::Leviathan {
+                    3
+                } else {
+                    2
+                };
+                if enemy.phase < max_phases {
+                    let ratio = enemy.hp / enemy.max_hp.max(0.01);
+                    let threshold = if enemy.kind == EnemyKind::Leviathan {
+                        [0.75, 0.5, 0.25][usize::from(enemy.phase)]
+                    } else {
+                        [0.66, 0.33][usize::from(enemy.phase)]
+                    };
+                    if ratio <= threshold {
+                        enemy.phase += 1;
+                        roars.push((enemy.pos.0, enemy.pos.1, 1.6));
+                        let s = enemy.s;
+                        match (enemy.kind, enemy.phase) {
+                            (EnemyKind::Warlord, 1) => {
+                                for offset in [-0.3, 0.0, 0.3] {
+                                    summoned.push((EnemyKind::Skeleton, (s + offset).max(0.0)));
+                                }
+                            }
+                            (EnemyKind::Warlord, 2) => {
+                                let add = enemy.max_hp * 0.20;
+                                enemy.shield = (enemy.shield + add).min(enemy.max_hp);
+                                enemy.shield_max = enemy.shield_max.max(enemy.shield);
+                            }
+                            (EnemyKind::Wyrm, 1) | (EnemyKind::Dreadnought, 1) => {
+                                for offset in [-0.25, 0.0, 0.25] {
+                                    summoned.push((EnemyKind::Bat, (s + offset).max(0.0)));
+                                }
+                            }
+                            (EnemyKind::Wyrm, 2) => {
+                                let add = enemy.max_hp * 0.15;
+                                enemy.shield = (enemy.shield + add).min(enemy.max_hp);
+                                enemy.shield_max = enemy.shield_max.max(enemy.shield);
+                            }
+                            (EnemyKind::Dreadnought, 2) => {
+                                let add = enemy.max_hp * 0.20;
+                                enemy.shield = (enemy.shield + add).min(enemy.max_hp);
+                                enemy.shield_max = enemy.shield_max.max(enemy.shield);
+                            }
+                            (EnemyKind::Necrocolossus, 1) => {
+                                for offset in [-0.4, -0.1, 0.2, 0.5] {
+                                    summoned.push((EnemyKind::Skeleton, (s + offset).max(0.0)));
+                                }
+                            }
+                            (EnemyKind::Necrocolossus, 2) => {
+                                for offset in [-0.2, 0.2] {
+                                    summoned.push((EnemyKind::Wraith, (s + offset).max(0.0)));
+                                }
+                            }
+                            (EnemyKind::Leviathan, 1) => {
+                                for offset in [-0.4, 0.0, 0.4] {
+                                    summoned.push((EnemyKind::Skeleton, (s + offset).max(0.0)));
+                                }
+                            }
+                            (EnemyKind::Leviathan, 2) => {
+                                for offset in [-0.3, 0.3] {
+                                    summoned.push((EnemyKind::Troll, (s + offset).max(0.0)));
+                                }
+                            }
+                            (EnemyKind::Leviathan, 3) => {
+                                let add = enemy.max_hp * 0.25;
+                                enemy.shield = (enemy.shield + add).min(enemy.max_hp);
+                                enemy.shield_max = enemy.shield_max.max(enemy.shield);
+                            }
+                            _ => {}
+                        }
+                    }
                 }
             }
             place(&self.map, enemy);
@@ -1017,6 +1729,12 @@ impl Sim {
         }
         for at in regened {
             self.fx.push(Fx::Healed(at));
+        }
+        for (kind, s) in summoned {
+            self.spawn(kind, s);
+        }
+        for (x, y, radius) in roars {
+            self.fx.push(Fx::Shock((x, y), radius));
         }
         let (lives, fx) = (&mut self.lives, &mut self.fx);
         self.enemies.retain(|enemy| {
@@ -1041,8 +1759,8 @@ impl Sim {
             .map(|(at, _)| *at)
             .collect();
         self.meteors.retain(|(_, time)| *time > 0.0);
+        let damage = 180.0 * self.wave_hp(self.wave).powf(0.85);
         for at in landed {
-            let damage = 180.0 * wave_hp(self.wave).powf(0.85);
             for enemy in &mut self.enemies {
                 if dist(enemy.pos, at) <= METEOR_RADIUS {
                     hurt(enemy, damage, 1.0);
@@ -1052,13 +1770,14 @@ impl Sim {
         }
     }
 
-    /// Moltiplicatori di danno e cadenza dati dagli stendardi vicini.
-    fn support_bonus(&self, index: usize) -> (f32, f32) {
+    /// Moltiplicatori di danno e cadenza e rilevamento Camo dati dagli
+    /// stendardi vicini.
+    fn support_bonus(&self, index: usize) -> (f32, f32, bool) {
         let Some(tower) = self.towers.get(index) else {
-            return (1.0, 1.0);
+            return (1.0, 1.0, false);
         };
         let pos = tower.pos();
-        let (mut damage, mut rate) = (1.0f32, 1.0f32);
+        let (mut damage, mut rate, mut detect) = (1.0f32, 1.0f32, false);
         for support in &self.towers {
             if !support.kind.is_support() {
                 continue;
@@ -1073,17 +1792,18 @@ impl Sim {
             if stats.aura_rate > 0.0 {
                 rate *= (1.0 - stats.aura_rate).max(0.5);
             }
+            detect |= stats.detects_camo;
         }
-        (damage.min(3.0), rate.max(0.35))
+        (damage.min(3.0), rate.max(0.35), detect)
     }
 
     fn fire_towers(&mut self, dt: f32) {
         // Aura dello stendardo: si calcola una volta per torre prima di
         // sparare, così ogni torre vede il bonus delle torri di supporto.
-        let auras: Vec<(f32, f32)> = (0..self.towers.len())
+        let auras: Vec<(f32, f32, bool)> = (0..self.towers.len())
             .map(|i| self.support_bonus(i))
             .collect();
-        for (i, (damage_mult, rate_mult)) in auras.iter().copied().enumerate() {
+        for (i, (damage_mult, rate_mult, detect_aura)) in auras.iter().copied().enumerate() {
             let tower = &mut self.towers[i];
             tower.cooldown -= dt;
             tower.age += dt;
@@ -1094,6 +1814,7 @@ impl Sim {
             let mut stats = tower.stats();
             stats.damage *= damage_mult;
             stats.period = (stats.period * rate_mult).max(0.04);
+            stats.detects_camo |= detect_aura;
             let (kind, level, pos, aim, cell) = (
                 tower.kind,
                 tower.display_level(),
@@ -1105,6 +1826,7 @@ impl Sim {
                 e.hp > 0.0
                     && dist(e.pos, pos) <= stats.range + e.kind.stats().size * 0.5
                     && (stats.hits_air || !e.kind.stats().flies)
+                    && (!e.traits.camo || stats.detects_camo)
             };
             let rank = |e: &Enemy| match aim {
                 Aim::First => e.s,
@@ -1145,7 +1867,7 @@ impl Sim {
                         TowerKind::Cannon => 6.5,
                         _ => 9.0,
                     };
-                    self.shots.push(Shot {
+                    let shot = Shot {
                         kind,
                         level,
                         from: pos,
@@ -1163,7 +1885,38 @@ impl Sim {
                         t: 0.0,
                         speed,
                         tower: cell,
-                    });
+                    };
+                    let mut extras = Vec::new();
+                    if kind == TowerKind::Ballista && stats.volley > 0 {
+                        let mut used = vec![id];
+                        for _ in 0..stats.volley {
+                            let Some((eid, epos)) = self
+                                .enemies
+                                .iter()
+                                .filter(|e| {
+                                    e.hp > 0.0
+                                        && !used.contains(&e.id)
+                                        && dist(e.pos, pos)
+                                            <= stats.range + e.kind.stats().size * 0.5
+                                        && (stats.hits_air || !e.kind.stats().flies)
+                                        && (!e.traits.camo || stats.detects_camo)
+                                })
+                                .min_by(|a, b| dist(a.pos, at).total_cmp(&dist(b.pos, at)))
+                                .map(|e| (e.id, e.pos))
+                            else {
+                                break;
+                            };
+                            used.push(eid);
+                            extras.push((eid, epos));
+                        }
+                    }
+                    self.shots.push(shot.clone());
+                    for (eid, epos) in extras {
+                        let mut extra = shot.clone();
+                        extra.target = eid;
+                        extra.aim_at = epos;
+                        self.shots.push(extra);
+                    }
                     self.fx.push(Fx::Fired(kind, pos, angle));
                 }
                 TowerKind::Frost => {
@@ -1205,6 +1958,29 @@ impl Sim {
                             .map(|(j, _)| j);
                     }
                     self.fx.push(Fx::Bolt(points));
+                    if stats.arc > 0.0 && !struck.is_empty() {
+                        let centers: Vec<(f32, f32)> = struck
+                            .iter()
+                            .map(|&index| self.enemies[index].pos)
+                            .collect();
+                        let arc_damage = stats.damage * 0.35;
+                        for j in 0..self.enemies.len() {
+                            if struck.contains(&j) || self.enemies[j].hp <= 0.0 {
+                                continue;
+                            }
+                            let pos_j = self.enemies[j].pos;
+                            if centers.iter().any(|c| dist(pos_j, *c) <= stats.arc) {
+                                hurt(&mut self.enemies[j], arc_damage, stats.pierce);
+                                if stats.stun > 0.0 {
+                                    self.enemies[j].stun =
+                                        self.enemies[j].stun.max(stats.stun * 0.5);
+                                }
+                            }
+                        }
+                        for c in centers.iter().take(3) {
+                            self.fx.push(Fx::Shock(*c, stats.arc));
+                        }
+                    }
                 }
                 TowerKind::Arcane => {
                     if stats.splash > 0.0 {
@@ -1212,18 +1988,16 @@ impl Sim {
                         let target_id = self.enemies[target].id;
                         for e in &mut self.enemies {
                             if e.hp > 0.0 && dist(e.pos, at) <= radius {
-                                let damage = if e.id == target_id {
-                                    stats.damage
-                                } else {
-                                    stats.damage * 0.6
-                                };
+                                let damage = damage_against(&stats, e)
+                                    * if e.id == target_id { 1.0 } else { 0.6 };
                                 hurt(e, damage, stats.pierce);
                             }
                         }
                         self.fx.push(Fx::Beam(pos, at));
                         self.fx.push(Fx::Nova(at, radius));
                     } else {
-                        hurt(&mut self.enemies[target], stats.damage, stats.pierce);
+                        let damage = damage_against(&stats, &self.enemies[target]);
+                        hurt(&mut self.enemies[target], damage, stats.pierce);
                         self.fx.push(Fx::Beam(pos, at));
                     }
                 }
@@ -1237,6 +2011,18 @@ impl Sim {
                         }
                     }
                     self.fx.push(Fx::Flame(pos, angle, stats.range));
+                    if stats.splash > 0.0 {
+                        let target_id = self.enemies[target].id;
+                        let radius = stats.splash;
+                        for e in &mut self.enemies {
+                            if e.id != target_id && e.hp > 0.0 && dist(e.pos, at) <= radius {
+                                hurt(e, stats.damage * 0.4, stats.pierce);
+                                e.burn = e.burn.max(stats.burn);
+                                e.burn_time = e.burn_time.max(stats.burn_time);
+                            }
+                        }
+                        self.fx.push(Fx::Blast(at, radius));
+                    }
                 }
                 TowerKind::Support => {}
             }
@@ -1319,26 +2105,43 @@ impl Sim {
     }
 
     fn bury(&mut self) {
-        let mut split = Vec::new();
+        let mut split: Vec<(EnemyKind, f32)> = Vec::new();
+        let kill_pct = self.config.kill_reward_pct;
         let (gold, score, fx) = (&mut self.gold, &mut self.score, &mut self.fx);
         let factor = self.difficulty.score();
         self.enemies.retain(|e| {
             if e.hp > 0.0 {
                 return true;
             }
-            let bounty = e.kind.stats().bounty;
+            let mut bounty = (e.kind.stats().bounty * kill_pct + 50) / 100;
+            if e.traits.fortified {
+                bounty = (bounty * 5 + 2) / 4;
+            }
             *gold += bounty;
             *score += bounty * factor;
             fx.push(Fx::Died(e.kind, e.pos, bounty));
-            if e.kind == EnemyKind::Slime {
-                split.push(e.s);
+            match e.kind {
+                EnemyKind::Slime => {
+                    for offset in [-0.25, 0.0, 0.25] {
+                        split.push((EnemyKind::Slimelet, (e.s + offset).max(0.0)));
+                    }
+                }
+                EnemyKind::Cluster => {
+                    for offset in [-0.15, 0.15] {
+                        split.push((EnemyKind::Shard, (e.s + offset).max(0.0)));
+                    }
+                }
+                _ if e.traits.splitter => {
+                    for offset in [-0.15, 0.15] {
+                        split.push((EnemyKind::Shard, (e.s + offset).max(0.0)));
+                    }
+                }
+                _ => {}
             }
             false
         });
-        for s in split {
-            for offset in [-0.25, 0.0, 0.25] {
-                self.spawn(EnemyKind::Slimelet, (s + offset).max(0.0));
-            }
+        for (kind, s) in split {
+            self.spawn(kind, s);
         }
     }
 }
@@ -1348,6 +2151,18 @@ fn place(map: &Map, enemy: &mut Enemy) {
     enemy.pos = (x - dir.sin() * enemy.lane, y + dir.cos() * enemy.lane);
     // La direzione segue la curva senza scatti fra un tratto e l'altro.
     enemy.dir = wrap(enemy.dir + wrap(dir - enemy.dir) * 0.25);
+}
+
+/// Danno effettivo dell'Arcano, con i bonus Risonanza e Collasso.
+fn damage_against(stats: &Stats, enemy: &Enemy) -> f32 {
+    let mut damage = stats.damage;
+    if enemy.slow_time > 0.0 {
+        damage *= 1.0 + stats.slowed_bonus;
+    }
+    if enemy.max_hp > 0.0 && enemy.hp / enemy.max_hp < 0.4 {
+        damage *= 1.0 + stats.execute;
+    }
+    damage
 }
 
 /// `pierce` è la quota di corazza ignorata; un colpo toglie sempre
@@ -1364,7 +2179,7 @@ fn hurt(enemy: &mut Enemy, damage: f32, pierce: f32) {
             return;
         }
     }
-    let armor = enemy.kind.stats().armor * (1.0 - pierce);
+    let armor = (enemy.kind.stats().armor + enemy.armor_bonus) * (1.0 - pierce);
     enemy.hp -= (damage - armor).max(damage * 0.25);
     enemy.hurt = 1.0;
 }
@@ -1418,11 +2233,12 @@ mod tests {
             steps += 1;
             if steps % 30 == 1 {
                 let kind = order[sim.towers.len() % order.len()];
+                let unlock = sim.config.unlock_all_paths;
                 let cheapest = sim
                     .towers
                     .iter()
                     .enumerate()
-                    .filter_map(|(i, t)| t.upgrade_cost().map(|cost| (cost, i)))
+                    .filter_map(|(i, t)| t.upgrade_cost(unlock).map(|cost| (cost, i)))
                     .min();
                 match cheapest {
                     Some((_, i)) if sim.towers.len() >= 6 && steps % 60 == 1 => {
@@ -1511,9 +2327,28 @@ mod tests {
         assert!(
             wave_enemies(9, 10)
                 .iter()
-                .any(|e| e.1 == EnemyKind::Warlord)
+                .any(|e| e.kind == EnemyKind::Warlord)
         );
-        assert!(wave_enemies(9, 20).iter().any(|e| e.1 == EnemyKind::Wyrm));
+        assert!(
+            wave_enemies(9, 20)
+                .iter()
+                .any(|e| e.kind == EnemyKind::Wyrm)
+        );
+        assert!(
+            wave_enemies(9, 30)
+                .iter()
+                .any(|e| e.kind == EnemyKind::Dreadnought)
+        );
+        assert!(
+            wave_enemies(9, 40)
+                .iter()
+                .any(|e| e.kind == EnemyKind::Necrocolossus)
+        );
+        assert!(
+            wave_enemies(9, 50)
+                .iter()
+                .any(|e| e.kind == EnemyKind::Leviathan)
+        );
         assert!((1..80).all(|n| !wave_enemies(9, n).is_empty()));
     }
 
@@ -1543,29 +2378,51 @@ mod tests {
     }
 
     #[test]
-    fn three_paths_combine_and_only_one_can_master() {
+    fn variable_paths_combine_with_five_rank_rule_and_unlock() {
         let mut sim = Sim::new(3, Theme::Meadow, Difficulty::Normal);
-        sim.gold = 10_000;
+        sim.gold = 100_000;
         let spots = free_spots(&sim);
         assert!(sim.build(TowerKind::Ballista, spots[0]));
+        assert_eq!(sim.towers[0].path_count(), 4);
         assert!(sim.upgrade_path(0, 1));
-        assert_eq!(sim.towers[0].paths, [0, 1, 0]);
-        assert!(sim.towers[0].stats().pierce >= 0.4, "perforazione");
-        assert!(sim.upgrade_path(0, 1), "la via scelta può arrivare a 2/2");
-        assert_eq!(sim.towers[0].paths, [0, 2, 0]);
-        assert!(!sim.upgrade_path(0, 1), "oltre 2/2 non si sale");
-        assert!(sim.upgrade_path(0, 0), "le altre vie si combinano a 1/2");
-        assert!(sim.upgrade_path(0, 2));
-        assert_eq!(sim.towers[0].paths, [1, 2, 1]);
-        assert_eq!(sim.towers[0].total_ranks(), 4);
-        assert_eq!(sim.towers[0].display_level(), 3);
-        assert!(!sim.upgrade_path(0, 0), "una sola via può arrivare a 2/2");
-        assert!(!sim.upgrade_path(0, 2));
-        let stats = sim.towers[0].stats();
-        assert!(stats.period < 0.55 && stats.pierce >= 0.4 && stats.range > 3.0);
+        assert!(sim.upgrade_path(0, 1));
+        assert_eq!(sim.towers[0].paths[1], 2);
+        assert!(sim.towers[0].stats().pierce >= 0.3, "perforazione");
+        assert!(sim.upgrade_path(0, 0), "altra via a 1/5");
+        assert!(sim.upgrade_path(0, 2), "altra via a 1/5");
+        assert!(sim.upgrade_path(0, 3), "quarta via a 1/5");
+        assert!(sim.upgrade_path(0, 1), "la via scelta può superare 2/5");
+        assert_eq!(sim.towers[0].paths[1], 3);
+        assert!(
+            sim.upgrade_path(0, 0),
+            "le altre vie possono arrivare a 2/5"
+        );
+        assert_eq!(sim.towers[0].paths[0], 2);
+        assert!(
+            !sim.upgrade_path(0, 0),
+            "una seconda via non può superare 2/5"
+        );
+        assert!(sim.upgrade_path(0, 1));
+        assert!(sim.upgrade_path(0, 1));
+        assert_eq!(sim.towers[0].paths[1], 5, "la via maestra arriva a 5/5");
+        assert!(!sim.upgrade_path(0, 1), "oltre 5/5 non si sale");
+        assert!(sim.towers[0].stats().volley >= 1, "Raffica acquistata");
+        sim.config.unlock_all_paths = true;
+        assert!(
+            sim.upgrade_path(0, 0),
+            "con sblocco tutte le vie vanno oltre 2/5"
+        );
+        assert!(sim.upgrade_path(0, 3), "e anche la quarta via");
+        assert_eq!(sim.towers[0].paths[0], 3);
+        assert_eq!(sim.towers[0].paths[3], 2);
+
+        assert_eq!(TowerKind::Support.paths().len(), 2);
+        assert_eq!(TowerKind::Arcane.paths().len(), 5);
+        assert_eq!(TowerKind::Cannon.paths().len(), 3);
+        assert_eq!(TowerKind::Dragon.paths().len(), 4);
 
         let mut sim = Sim::new(3, Theme::Meadow, Difficulty::Normal);
-        sim.gold = 10_000;
+        sim.gold = 100_000;
         let spots = free_spots(&sim);
         let tower = spots[0];
         let support = spots
@@ -1582,11 +2439,11 @@ mod tests {
         assert!(sim.build(TowerKind::Support, support));
         assert!(sim.support_bonus(0).0 > 1.05, "aura di danno");
         assert!(sim.upgrade_path(1, 0), "Baluardo");
-        assert!(sim.support_bonus(0).0 > 1.20, "aura di danno potenziata");
+        assert!(sim.support_bonus(0).0 > 1.15, "aura di danno potenziata");
         assert!(sim.upgrade_path(1, 1), "Celerità combinata con Baluardo");
         assert!(sim.support_bonus(0).1 < 0.95, "aura di ricarica");
-        assert!(sim.support_bonus(0).0 > 1.20, "le due aure si sommano");
-        assert_eq!(sim.towers[1].paths, [1, 1, 0]);
+        assert!(sim.support_bonus(0).0 > 1.15, "le due aure si sommano");
+        assert_eq!(sim.towers[1].paths[..2], [1, 1]);
     }
 
     #[test]
@@ -1619,21 +2476,23 @@ mod tests {
             .any(|e| e.poison_time > 0.0 && e.poison > 0.0);
         assert!(poisoned, "nessun nemico avvelenato");
 
-        let base = TowerKind::Alchemist.stats([0; 3]);
-        let toxin = TowerKind::Alchemist.stats([2, 0, 0]);
-        let cloud = TowerKind::Alchemist.stats([0, 2, 0]);
+        let base = TowerKind::Alchemist.stats([0; MAX_PATHS]);
+        let toxin = TowerKind::Alchemist.stats([2, 0, 0, 0, 0]);
+        let cloud = TowerKind::Alchemist.stats([0, 2, 0, 0, 0]);
         assert!(toxin.poison > cloud.poison);
         assert!(cloud.splash > 0.0);
         assert_eq!(base.poison, 12.0);
-        let acid = TowerKind::Alchemist.stats([0, 0, 2]);
+        let acid = TowerKind::Alchemist.stats([0, 0, 2, 0, 0]);
         assert!(acid.damage > base.damage);
-        let support = TowerKind::Support.stats([0; 3]);
-        let bulwark = TowerKind::Support.stats([1, 0, 0]);
-        let haste = TowerKind::Support.stats([0, 1, 0]);
+        let support = TowerKind::Support.stats([0; MAX_PATHS]);
+        let bulwark = TowerKind::Support.stats([1, 0, 0, 0, 0]);
+        let haste = TowerKind::Support.stats([0, 1, 0, 0, 0]);
         assert!(bulwark.aura_damage > support.aura_damage);
         assert!(haste.aura_rate > 0.0);
         assert!(!TowerKind::Cannon.base_stats().hits_air);
-        assert!(TowerKind::Cannon.stats([0, 0, 1]).hits_air);
+        assert!(TowerKind::Cannon.stats([0, 0, 1, 0, 0]).hits_air);
+        let arcane = TowerKind::Arcane.stats([0, 0, 0, 3, 3]);
+        assert!(arcane.slowed_bonus > 0.4 && arcane.execute > 0.4);
     }
 
     #[test]
@@ -1665,12 +2524,222 @@ mod tests {
         assert!(
             wave_enemies(7, 11)
                 .iter()
-                .any(|(_, k)| *k == EnemyKind::Guardian)
+                .any(|e| e.kind == EnemyKind::Guardian)
         );
         assert!(
             wave_enemies(7, 13)
                 .iter()
-                .any(|(_, k)| *k == EnemyKind::Troll)
+                .any(|e| e.kind == EnemyKind::Troll)
         );
+    }
+
+    #[test]
+    fn options_customize_start_and_tuning_and_auto_start_waves() {
+        let mut config = GameConfig {
+            starting_gold_pct: 200,
+            lives: 35,
+            waves_to_win: 3,
+            auto_start_wave: true,
+            enemy_hp_pct: 50,
+            tuning_enabled: true,
+            ..Default::default()
+        };
+        config.tower_tuning[0] = TowerTuning {
+            cost_pct: 50,
+            damage_pct: 200,
+            range_pct: 150,
+            rate_pct: 200,
+        };
+        let mut sim = Sim::with_options(
+            1,
+            Theme::Meadow,
+            PathLength::Medium,
+            Difficulty::Normal,
+            config,
+        );
+        assert_eq!(sim.gold, 560);
+        assert_eq!(sim.lives, 35);
+        assert_eq!(tuned_build_cost(TowerKind::Ballista, &sim.config), 35);
+        sim.gold = 1000;
+        let spot = free_spots(&sim)[0];
+        assert!(sim.build(TowerKind::Ballista, spot));
+        let stats = sim.towers[0].stats();
+        assert!((stats.damage - 30.0).abs() < 0.01);
+        assert!((stats.range - 4.2).abs() < 0.01);
+        assert!((stats.period - 0.275).abs() < 0.01);
+        assert_eq!(sim.wave, 0);
+        for _ in 0..120 {
+            sim.step();
+            sim.fx.clear();
+        }
+        assert!(sim.wave >= 1, "l'autostart deve chiamare la prima ondata");
+        assert_eq!(sim.config.waves_to_win, 3);
+    }
+
+    #[test]
+    fn camo_requires_detection_and_support_aura_grants_it() {
+        let mut sim = Sim::new(1, Theme::Meadow, Difficulty::Normal);
+        sim.gold = 100_000;
+        sim.wave = 1;
+        let spot = free_spots(&sim)[0];
+        assert!(sim.build(TowerKind::Ballista, spot));
+        let near = (0..400)
+            .map(|i| i as f32 * 0.1)
+            .find(|s| dist(sim.map.at(*s).0, (spot.0 as f32 + 0.5, spot.1 as f32 + 0.5)) < 1.8)
+            .expect("percorso a tiro");
+        sim.spawn(EnemyKind::Wraith, near);
+        assert!(sim.enemies[0].traits.camo);
+        for _ in 0..120 {
+            sim.fire_towers(STEP);
+        }
+        assert!(sim.shots.is_empty(), "la balista base non vede i Camo");
+        assert!(!TowerKind::Ballista.base_stats().detects_camo);
+        assert!(TowerKind::Arcane.base_stats().detects_camo);
+        assert!(TowerKind::Support.base_stats().detects_camo);
+        assert!(TowerKind::Cannon.stats([0, 0, 2, 0, 0]).detects_camo);
+        assert!(TowerKind::Ballista.stats([0, 0, 3, 0, 0]).detects_camo);
+        while !sim.towers[0].stats().detects_camo {
+            assert!(sim.upgrade_path(0, 2));
+        }
+        for _ in 0..120 {
+            sim.fire_towers(STEP);
+            if !sim.shots.is_empty() {
+                break;
+            }
+        }
+        assert!(!sim.shots.is_empty(), "con rilevamento la balista spara");
+
+        let mut sim = Sim::new(1, Theme::Meadow, Difficulty::Normal);
+        sim.gold = 100_000;
+        sim.wave = 1;
+        let spots = free_spots(&sim);
+        let tower = spots[0];
+        let support = spots
+            .into_iter()
+            .find(|c| {
+                c != &tower
+                    && dist(
+                        (c.0 as f32 + 0.5, c.1 as f32 + 0.5),
+                        (tower.0 as f32 + 0.5, tower.1 as f32 + 0.5),
+                    ) < 2.0
+            })
+            .expect("postazione vicina");
+        assert!(sim.build(TowerKind::Ballista, tower));
+        assert!(sim.build(TowerKind::Support, support));
+        assert!(sim.support_bonus(0).2, "lo stendardo rileva i Camo");
+        let near = (0..400)
+            .map(|i| i as f32 * 0.1)
+            .find(|s| {
+                dist(
+                    sim.map.at(*s).0,
+                    (tower.0 as f32 + 0.5, tower.1 as f32 + 0.5),
+                ) < 1.8
+            })
+            .expect("percorso a tiro");
+        sim.spawn(EnemyKind::Wraith, near);
+        for _ in 0..120 {
+            sim.fire_towers(STEP);
+        }
+        assert!(
+            !sim.shots.is_empty(),
+            "l'aura dello stendardo dà rilevamento"
+        );
+    }
+
+    #[test]
+    fn combined_traits_modify_stats_and_split_on_death() {
+        let mut sim = Sim::new(1, Theme::Meadow, Difficulty::Normal);
+        sim.wave = 1;
+        let traits = EnemyTraits {
+            camo: true,
+            fortified: true,
+            regrow: true,
+            shielded: true,
+            splitter: true,
+            enraged: false,
+        };
+        sim.spawn_with(EnemyKind::Skeleton, 2.0, traits);
+        let e = &sim.enemies[0];
+        assert!(e.traits.camo && e.traits.fortified && e.traits.regrow);
+        assert!(e.traits.shielded && e.traits.splitter);
+        assert!(e.shield > 0.0 && e.shield_max > 0.0);
+        assert!(e.armor_bonus > 0.0);
+        assert!((e.max_hp - 62.0 * 1.4).abs() < 0.05);
+        let before = e.hp;
+        let armor = e.kind.stats().armor + e.armor_bonus;
+        sim.enemies[0].shield = 0.0;
+        hurt(&mut sim.enemies[0], armor + 10.0, 0.0);
+        assert!((sim.enemies[0].hp - (before - 10.0)).abs() < 0.05);
+        sim.enemies[0].hp = 0.0;
+        sim.bury();
+        assert_eq!(
+            sim.enemies
+                .iter()
+                .filter(|e| e.kind == EnemyKind::Shard)
+                .count(),
+            2
+        );
+        let mut sim = Sim::new(1, Theme::Meadow, Difficulty::Normal);
+        sim.wave = 1;
+        sim.spawn(EnemyKind::Cluster, 2.0);
+        sim.enemies[0].hp = 0.0;
+        sim.bury();
+        assert_eq!(
+            sim.enemies
+                .iter()
+                .filter(|e| e.kind == EnemyKind::Shard)
+                .count(),
+            2
+        );
+    }
+
+    #[test]
+    fn abilities_summon_and_boss_phases_trigger() {
+        let mut sim = Sim::new(1, Theme::Meadow, Difficulty::Normal);
+        sim.wave = 5;
+        sim.spawn(EnemyKind::Necromancer, 2.0);
+        sim.enemies[0].ability_timer = 0.0;
+        sim.move_enemies(STEP);
+        assert!(sim.enemies.iter().any(|e| e.kind == EnemyKind::Skeleton));
+        assert!(sim.fx.iter().any(|fx| matches!(fx, Fx::Shock(..))));
+
+        let mut sim = Sim::new(1, Theme::Meadow, Difficulty::Normal);
+        sim.wave = 10;
+        sim.spawn(EnemyKind::Warlord, 2.0);
+        let max = sim.enemies[0].max_hp;
+        sim.enemies[0].hp = max * 0.60;
+        sim.move_enemies(STEP);
+        assert_eq!(sim.enemies[0].phase, 1);
+        assert!(sim.enemies.iter().any(|e| e.kind == EnemyKind::Skeleton));
+        sim.enemies[0].hp = max * 0.30;
+        sim.move_enemies(STEP);
+        assert_eq!(sim.enemies[0].phase, 2);
+        assert!(sim.enemies[0].shield > 0.0);
+
+        let mut sim = Sim::new(1, Theme::Meadow, Difficulty::Normal);
+        sim.wave = 10;
+        sim.spawn(EnemyKind::Leviathan, 2.0);
+        sim.enemies[0].hp = sim.enemies[0].max_hp * 0.5;
+        sim.move_enemies(STEP);
+        assert_eq!(sim.enemies[0].phase, 1);
+        sim.enemies[0].hp = sim.enemies[0].max_hp * 0.2;
+        sim.move_enemies(STEP);
+        assert_eq!(sim.enemies[0].phase, 2);
+    }
+
+    #[test]
+    fn roster_has_24_distinct_enemies_and_all_have_rules() {
+        use std::collections::HashSet;
+        assert_eq!(EnemyKind::ALL.len(), 24);
+        let names: HashSet<&str> = EnemyKind::ALL.iter().map(|k| k.name()).collect();
+        assert_eq!(names.len(), 24);
+        for kind in EnemyKind::ALL {
+            assert!(!kind.name().is_empty());
+            assert!(!kind.about().is_empty());
+            let stats = kind.stats();
+            assert!(stats.hp > 0.0 && stats.speed > 0.0 && stats.lives > 0);
+            assert!(stats.size > 0.0);
+        }
+        assert_eq!(EnemyKind::ALL.iter().filter(|k| k.boss()).count(), 5);
     }
 }

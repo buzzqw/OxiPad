@@ -7,6 +7,7 @@
 
 mod assets;
 mod blocks;
+mod config;
 mod g2048;
 mod game;
 mod menu;

@@ -1,5 +1,6 @@
 //! Primati, in un piccolo JSON nella cartella dei dati.
 
+use crate::config::GameConfig;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -24,6 +25,8 @@ pub struct Records {
     pub blocks_best_level: u32,
     pub g2048_best: u32,
     pub g2048_tile: u32,
+    /// Opzioni di partita e tuning torri del Tower Defense.
+    pub config: GameConfig,
 }
 
 impl Records {
@@ -72,6 +75,13 @@ impl Records {
     pub fn win(&mut self, difficulty: usize) {
         self.tower_wins[difficulty.min(2)] += 1;
         self.changed = true;
+    }
+
+    pub fn set_config(&mut self, config: GameConfig) {
+        if self.config != config {
+            self.config = config;
+            self.changed = true;
+        }
     }
 
     /// Scrive solo se qualcosa è cambiato; un disco pieno non ferma il
