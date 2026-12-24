@@ -3717,3 +3717,5 @@ strings:
   "Veleno concentrato su un bersaglio": "集中作用于单个目标的毒"
   "Nube": "毒云"
   "Veleno ad area su più nemici": "对多个敌人的范围毒"
+  "Primato: {} punti, ondata {} · vittorie {}": "最高：{} 分，第 {} 波 · 胜利 {}"
+  "Primato: {} · livello {}": "最高：{} · 等级 {}"

@@ -3719,3 +3719,5 @@ strings:
   "Veleno concentrato su un bersaglio": "Veneno concentrado en un objetivo"
   "Nube": "Nube"
   "Veleno ad area su più nemici": "Veneno en área a varios enemigos"
+  "Primato: {} punti, ondata {} · vittorie {}": "Mejor: {} puntos, oleada {} · victorias {}"
+  "Primato: {} · livello {}": "Mejor: {} · nivel {}"

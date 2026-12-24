@@ -498,7 +498,15 @@ impl Blocks {
             .primary()
             .draw(p, mouse);
         if records.blocks_best > 0 {
-            let line = trf(tr, "Primato: {}", &[&grouped(records.blocks_best)]);
+            let line = if records.blocks_best_level > 0 {
+                trf(
+                    tr,
+                    "Primato: {} · livello {}",
+                    &[&grouped(records.blocks_best), &records.blocks_best_level],
+                )
+            } else {
+                trf(tr, "Primato: {}", &[&grouped(records.blocks_best)])
+            };
             p.text((640.0, 516.0), 14.0, hex(GOLD), Align::Center, true, line);
         }
     }
@@ -583,7 +591,7 @@ impl Blocks {
     fn stop(&mut self, act: Stop, ctx: &mut Ctx) {
         match act {
             Stop::Resume => self.paused = false,
-            Stop::Again => *self = Self::new_state(self.start_level, false),
+            Stop::Again => *self = Self::new_state(self.start_level, true),
             Stop::Menu => ctx.next = Next::Menu,
             Stop::Close => ctx.next = Next::Close,
         }
@@ -1043,5 +1051,26 @@ mod tests {
         rules.lines = 10;
         assert_eq!(rules.level(), 6);
         assert!(Rules::with_level(2, 99).level() <= MAX_START_LEVEL);
+    }
+
+    #[test]
+    fn new_game_asks_the_starting_level_again() {
+        fn tr(text: &'static str) -> String {
+            text.to_string()
+        }
+        let mut records = Records::default();
+        let mut ctx = Ctx::idle(tr, &mut records);
+        let mut blocks = Blocks::new_state(7, false);
+        assert!(!blocks.setup);
+        blocks.stop(Stop::Again, &mut ctx);
+        assert!(
+            blocks.setup,
+            "nuova partita deve riaprire la scelta del livello"
+        );
+        assert_eq!(
+            blocks.start_level, 7,
+            "il livello precedente resta preselezionato"
+        );
+        assert!(!blocks.paused);
     }
 }

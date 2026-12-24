@@ -325,6 +325,8 @@ pub enum EnemyKind {
     Slimelet,
     Warlord,
     Wyrm,
+    Guardian,
+    Troll,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -365,6 +367,8 @@ impl EnemyKind {
             EnemyKind::Slimelet => e(45.0, 1.2, 0.0, 3, 1, false, 0.20),
             EnemyKind::Warlord => e(1900.0, 0.5, 12.0, 120, 5, false, 0.5),
             EnemyKind::Wyrm => e(1600.0, 0.65, 4.0, 150, 5, true, 0.5),
+            EnemyKind::Guardian => e(230.0, 0.72, 4.0, 16, 2, false, 0.30),
+            EnemyKind::Troll => e(300.0, 0.65, 2.0, 18, 2, false, 0.34),
         }
     }
 }
@@ -390,6 +394,11 @@ pub struct Enemy {
     pub poison: f32,
     pub poison_time: f32,
     pub stun: f32,
+    /// Scudo del Guardiano: assorbe i colpi diretti prima della vita.
+    pub shield: f32,
+    pub shield_max: f32,
+    /// Conto alla rovescia della rigenerazione del Troll.
+    pub regen_timer: f32,
     pub walk: f32,
 }
 
@@ -540,6 +549,14 @@ pub fn wave_enemies(seed: u64, n: u32) -> Vec<(f32, EnemyKind)> {
             squad(EnemyKind::Brute, 3, 1.3);
         }
         5 => squad(EnemyKind::Bat, 10, 0.7),
+        11 => {
+            squad(EnemyKind::Skeleton, 12 + k / 2, 0.4);
+            squad(EnemyKind::Guardian, 4 + k / 8, 1.1);
+        }
+        13 => {
+            squad(EnemyKind::Raider, 12 + k / 2, 0.42);
+            squad(EnemyKind::Troll, 3 + k / 10, 1.2);
+        }
         _ => {
             if n.is_multiple_of(10) {
                 let boss = if (n / 10) % 2 == 1 {
@@ -564,6 +581,12 @@ pub fn wave_enemies(seed: u64, n: u32) -> Vec<(f32, EnemyKind)> {
                 }
                 if n >= 9 {
                     pool.push((EnemyKind::Shaman, 2 + k / 8, 1.0));
+                }
+                if n >= 11 {
+                    pool.push((EnemyKind::Guardian, 2 + k / 6, 1.1));
+                }
+                if n >= 13 {
+                    pool.push((EnemyKind::Troll, 2 + k / 7, 1.2));
                 }
                 rng.shuffle(&mut pool);
                 let squads = if n >= 14 { 3 } else { 2 };
@@ -746,6 +769,11 @@ impl Sim {
         };
         let id = self.next_id;
         self.next_id += 1;
+        let shield_max = if kind == EnemyKind::Guardian {
+            hp * 0.4
+        } else {
+            0.0
+        };
         let mut enemy = Enemy {
             id,
             kind,
@@ -764,6 +792,9 @@ impl Sim {
             poison: 0.0,
             poison_time: 0.0,
             stun: 0.0,
+            shield: shield_max,
+            shield_max,
+            regen_timer: 3.0,
             walk: self.rng.unit(),
         };
         place(&self.map, &mut enemy);
@@ -825,6 +856,7 @@ impl Sim {
         let frozen = if self.freeze_time > 0.0 { 0.25 } else { 1.0 };
         let length = self.map.length();
         let mut healed = Vec::new();
+        let mut regened = Vec::new();
         for enemy in &mut self.enemies {
             let stats = enemy.kind.stats();
             enemy.slow_time -= dt;
@@ -858,6 +890,14 @@ impl Sim {
                     healed.push(enemy.pos);
                 }
             }
+            if enemy.kind == EnemyKind::Troll && enemy.hp > 0.0 && enemy.hp < enemy.max_hp {
+                enemy.regen_timer -= dt;
+                if enemy.regen_timer <= 0.0 {
+                    enemy.regen_timer = 3.0;
+                    enemy.hp = (enemy.hp + enemy.max_hp * 0.05).min(enemy.max_hp);
+                    regened.push(enemy.pos);
+                }
+            }
             place(&self.map, enemy);
         }
         for at in healed {
@@ -866,6 +906,9 @@ impl Sim {
                     enemy.hp = (enemy.hp + enemy.max_hp * 0.12).min(enemy.max_hp);
                 }
             }
+            self.fx.push(Fx::Healed(at));
+        }
+        for at in regened {
             self.fx.push(Fx::Healed(at));
         }
         let (lives, fx) = (&mut self.lives, &mut self.fx);
@@ -895,8 +938,7 @@ impl Sim {
             let damage = 180.0 * wave_hp(self.wave).powf(0.85);
             for enemy in &mut self.enemies {
                 if dist(enemy.pos, at) <= METEOR_RADIUS {
-                    enemy.hp -= damage;
-                    enemy.hurt = 1.0;
+                    hurt(enemy, damage, 1.0);
                 }
             }
             self.fx.push(Fx::Blast(at, METEOR_RADIUS));
@@ -1237,8 +1279,19 @@ fn place(map: &Map, enemy: &mut Enemy) {
 }
 
 /// `pierce` è la quota di corazza ignorata; un colpo toglie sempre
-/// almeno un quarto del suo danno.
+/// almeno un quarto del suo danno. Lo scudo del Guardiano assorbe prima
+/// della vita e della corazza.
 fn hurt(enemy: &mut Enemy, damage: f32, pierce: f32) {
+    let mut damage = damage;
+    if enemy.shield > 0.0 {
+        let absorbed = enemy.shield.min(damage);
+        enemy.shield -= absorbed;
+        damage -= absorbed;
+        if damage <= 0.0 {
+            enemy.hurt = 0.6;
+            return;
+        }
+    }
     let armor = enemy.kind.stats().armor * (1.0 - pierce);
     enemy.hp -= (damage - armor).max(damage * 0.25);
     enemy.hurt = 1.0;
@@ -1488,6 +1541,44 @@ mod tests {
         assert!(
             TowerKind::Support.stats_branch(3, 0).extra
                 > TowerKind::Support.stats_branch(3, 1).extra
+        );
+    }
+
+    #[test]
+    fn guardians_absorb_hits_with_a_shield_and_trolls_regenerate() {
+        let mut sim = Sim::new(1, Theme::Meadow, Difficulty::Normal);
+        sim.wave = 12;
+        sim.spawn(EnemyKind::Guardian, 2.0);
+        let guardian = &mut sim.enemies[0];
+        let hp = guardian.hp;
+        let shield = guardian.shield;
+        assert!(shield > 0.0 && (guardian.shield_max - shield).abs() < 0.01);
+        hurt(guardian, shield * 0.5, 0.0);
+        assert!((guardian.shield - shield * 0.5).abs() < 0.01);
+        assert!((guardian.hp - hp).abs() < 0.01, "lo scudo non ha assorbito");
+        hurt(guardian, shield, 1.0);
+        assert_eq!(guardian.shield, 0.0);
+        assert!(guardian.hp < hp, "oltre lo scudo la vita deve calare");
+
+        sim.enemies.clear();
+        sim.spawn(EnemyKind::Troll, 1.0);
+        let max = sim.enemies[0].max_hp;
+        sim.enemies[0].hp = max * 0.5;
+        sim.move_enemies(3.1);
+        assert!(sim.enemies[0].hp > max * 0.5, "il troll non si rigenera");
+        assert!(
+            sim.fx.iter().any(|fx| matches!(fx, Fx::Healed(_))),
+            "manca l'effetto di rigenerazione"
+        );
+        assert!(
+            wave_enemies(7, 11)
+                .iter()
+                .any(|(_, k)| *k == EnemyKind::Guardian)
+        );
+        assert!(
+            wave_enemies(7, 13)
+                .iter()
+                .any(|(_, k)| *k == EnemyKind::Troll)
         );
     }
 }

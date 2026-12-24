@@ -755,7 +755,7 @@ notes = "screen readers blocked by iced 0.14 without AccessKit"
 
 [[feature]]
 id = "ui.arcade"
-title = "Hidden arcade (tower defence with map lengths, eight towers and branching upgrades, snake, blocks with starting level, 2048) behind Ctrl+Shift+click on the cursor position"
+title = "Hidden arcade (tower defence with map lengths, eight towers, branching upgrades, shielded guardians and regenerating trolls, per-difficulty records; snake; blocks with starting level; 2048) behind Ctrl+Shift+click on the cursor position"
 area = "ui"
 source = ["crates/oxi-arcade/src/lib.rs", "crates/oxi-desktop/src/arcade.rs"]
 crate = "oxi-arcade"

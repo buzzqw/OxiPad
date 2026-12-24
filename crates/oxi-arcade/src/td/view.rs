@@ -70,6 +70,8 @@ fn enemy_sheet(kind: EnemyKind) -> (&'static str, f32) {
         EnemyKind::Slimelet => ("slime", 0.62),
         EnemyKind::Warlord => ("warlord", 1.0),
         EnemyKind::Wyrm => ("wyrm", 1.15),
+        EnemyKind::Guardian => ("knight", 1.12),
+        EnemyKind::Troll => ("brute", 1.12),
     }
 }
 
@@ -83,6 +85,8 @@ fn bar_height(kind: EnemyKind) -> f32 {
         EnemyKind::Bat => 1.25,
         EnemyKind::Wyrm => 1.6,
         EnemyKind::Shaman => 1.05,
+        EnemyKind::Guardian => 1.12,
+        EnemyKind::Troll => 1.25,
         _ => 0.92,
     }
 }
@@ -577,7 +581,10 @@ impl Tower {
         let Some(sim) = &self.sim else { return };
         let score = records.raise(|r| &mut r.tower_score, sim.score);
         let wave = records.raise(|r| &mut r.tower_wave, sim.wave);
-        self.new_record |= score || wave;
+        let d = self.difficulty as usize;
+        let level_score = records.raise(|r| &mut r.tower_best_score[d], sim.score);
+        let level_wave = records.raise(|r| &mut r.tower_best_wave[d], sim.wave);
+        self.new_record |= score || wave || level_score || level_wave;
     }
 
     /// Trasforma gli eventi della partita in luci e particelle.
@@ -689,9 +696,10 @@ impl Tower {
             Fx::Died(kind, pos, bounty) => {
                 let z = if kind.stats().flies { FLIGHT } else { 0.3 };
                 let glow = match kind {
-                    EnemyKind::Slime | EnemyKind::Slimelet => Glow::Green,
+                    EnemyKind::Slime | EnemyKind::Slimelet | EnemyKind::Troll => Glow::Green,
                     EnemyKind::Wyrm => Glow::Fire,
                     EnemyKind::Shaman | EnemyKind::Bat => Glow::Arcane,
+                    EnemyKind::Guardian => Glow::Bolt,
                     _ => Glow::White,
                 };
                 let n = if kind.boss() { 40 } else { 8 };
@@ -1439,13 +1447,16 @@ impl Tower {
                     if e.hurt > 0.3 {
                         let z = if e.kind.stats().flies { FLIGHT } else { 0.35 };
                         let r = e.kind.stats().size * CELL * 1.3;
-                        p.glow(
-                            Glow::White,
-                            self.at(e.pos.0, e.pos.1, z),
-                            r,
-                            r,
-                            e.hurt * 0.45,
-                        );
+                        let glow = if e.shield > 0.0 {
+                            Glow::Bolt
+                        } else {
+                            Glow::White
+                        };
+                        p.glow(glow, self.at(e.pos.0, e.pos.1, z), r, r, e.hurt * 0.45);
+                    }
+                    if e.kind == EnemyKind::Troll && e.hp < e.max_hp && e.hp > 0.0 {
+                        let c = self.at(e.pos.0, e.pos.1, 0.25);
+                        p.glow(Glow::Green, c, 24.0, 24.0, 0.35);
                     }
                 }
                 Item::Corpse(b) => self.draw_enemy(p, b.kind, b.pos, b.frame, b.age),
@@ -1561,22 +1572,33 @@ impl Tower {
             }
         }
         for e in &sim.enemies {
-            if e.hp >= e.max_hp {
+            if e.hp >= e.max_hp && e.shield <= 0.0 {
                 continue;
             }
             let boss = e.kind.boss();
             let w = if boss { 74.0 } else { 34.0 };
-            let c = self.at(e.pos.0, e.pos.1, bar_height(e.kind));
-            let part = e.hp / e.max_hp;
-            let color = if part > 0.6 {
-                0x6C_DC_50
-            } else if part > 0.3 {
-                0xF4_C0_38
-            } else {
-                0xF0_50_40
-            };
             let h = if boss { 7.0 } else { 4.5 };
-            p.bar(rect(c.0 - w / 2.0, c.1 - 12.0, w, h), part, hex(color));
+            if e.hp < e.max_hp || e.shield > 0.0 {
+                let c = self.at(e.pos.0, e.pos.1, bar_height(e.kind));
+                let part = e.hp / e.max_hp;
+                let color = if part > 0.6 {
+                    0x6C_DC_50
+                } else if part > 0.3 {
+                    0xF4_C0_38
+                } else {
+                    0xF0_50_40
+                };
+                p.bar(rect(c.0 - w / 2.0, c.1 - 12.0, w, h), part, hex(color));
+            }
+            if e.shield_max > 0.0 && e.shield > 0.0 {
+                let c = self.at(e.pos.0, e.pos.1, bar_height(e.kind) + 0.26);
+                let part = e.shield / e.shield_max;
+                p.bar(
+                    rect(c.0 - w / 2.0, c.1 - 12.0, w, h * 0.8),
+                    part,
+                    hex(0x4A_F0_FF),
+                );
+            }
             if e.poison_time > 0.0 {
                 let c = self.at(e.pos.0, e.pos.1, 0.3);
                 p.glow(Glow::Green, c, 24.0, 24.0, 0.45);
@@ -2105,11 +2127,16 @@ impl Tower {
                 b.draw(p, mouse);
             }
         }
-        if records.tower_score > 0 {
+        let d = self.difficulty as usize;
+        if records.tower_best_score[d] > 0 || records.tower_wins[d] > 0 {
             let best = trf(
                 tr,
-                "Primato: {} punti, ondata {}",
-                &[&grouped(records.tower_score), &records.tower_wave],
+                "Primato: {} punti, ondata {} · vittorie {}",
+                &[
+                    &grouped(records.tower_best_score[d]),
+                    &records.tower_best_wave[d],
+                    &records.tower_wins[d],
+                ],
             );
             p.text((640.0, 616.0), 14.0, hex(LEAF), Align::Center, false, best);
         }
@@ -2168,13 +2195,11 @@ impl Tower {
                 &[&grouped(sim.score), &sim.wave],
             );
             p.text((640.0, 322.0), 20.0, hex(INK), Align::Center, true, line);
+            let best = records.tower_best_score[self.difficulty as usize];
             let (text, color) = if self.new_record {
                 (tr("Nuovo primato!"), LEAF)
             } else {
-                (
-                    trf(tr, "Primato: {}", &[&grouped(records.tower_score)]),
-                    DIM,
-                )
+                (trf(tr, "Primato: {}", &[&grouped(best)]), DIM)
             };
             p.text((640.0, 352.0), 15.0, hex(color), Align::Center, false, text);
         }

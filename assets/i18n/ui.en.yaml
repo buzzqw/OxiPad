@@ -3717,3 +3717,5 @@ strings:
   "Veleno concentrato su un bersaglio": "Concentrated poison on one target"
   "Nube": "Cloud"
   "Veleno ad area su più nemici": "Area poison on multiple enemies"
+  "Primato: {} punti, ondata {} · vittorie {}": "Best: {} points, wave {} · wins {}"
+  "Primato: {} · livello {}": "Best: {} · level {}"

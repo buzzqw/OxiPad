@@ -3717,3 +3717,5 @@ strings:
   "Veleno concentrato su un bersaglio": "Концентрированный яд на одну цель"
   "Nube": "Облако"
   "Veleno ad area su più nemici": "Яд по площади на нескольких врагов"
+  "Primato: {} punti, ondata {} · vittorie {}": "Рекорд: {} очков, волна {} · побед {}"
+  "Primato: {} · livello {}": "Рекорд: {} · уровень {}"

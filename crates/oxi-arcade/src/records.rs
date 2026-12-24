@@ -12,8 +12,10 @@ pub struct Records {
     changed: bool,
     pub tower_score: u32,
     pub tower_wave: u32,
-    /// Vittorie a Facile, Normale, Difficile.
+    /// Vittorie e primati per Facile, Normale, Difficile.
     pub tower_wins: [u32; 3],
+    pub tower_best_score: [u32; 3],
+    pub tower_best_wave: [u32; 3],
     pub snake_best: u32,
     pub blocks_best: u32,
     pub blocks_lines: u32,
@@ -31,6 +33,13 @@ impl Records {
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or_default();
         records.path = Some(path);
+        // I primati salvati prima dei record per difficoltà restano sul
+        // livello Normale, che era quello predefinito.
+        if records.tower_score > 0 && records.tower_best_score == [0; 3] {
+            records.tower_best_score[1] = records.tower_score;
+            records.tower_best_wave[1] = records.tower_wave;
+            records.changed = true;
+        }
         records
     }
 
@@ -97,6 +106,26 @@ mod tests {
         assert!(!records.raise(|r| &mut r.snake_best, 30));
         records.save();
         assert_eq!(Records::load(path).snake_best, 40);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn old_global_tower_records_migrate_to_normal_and_per_difficulty_records_are_separate() {
+        let dir = std::env::temp_dir().join(format!("oxi-arcade-{}-b", std::process::id()));
+        let path = dir.join("arcade.json");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            &path,
+            r#"{"tower_score": 1200, "tower_wave": 15, "tower_wins": [0, 0, 0]}"#,
+        )
+        .unwrap();
+        let mut records = Records::load(path.clone());
+        assert_eq!(records.tower_best_score, [0, 1200, 0]);
+        assert_eq!(records.tower_best_wave, [0, 15, 0]);
+        records.win(2);
+        assert!(records.raise(|r| &mut r.tower_best_score[0], 300));
+        assert_eq!(records.tower_best_score, [300, 1200, 0]);
+        assert_eq!(records.tower_wins, [0, 0, 1]);
         let _ = std::fs::remove_dir_all(dir);
     }
 }

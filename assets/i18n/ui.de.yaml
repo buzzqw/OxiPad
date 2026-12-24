@@ -3719,3 +3719,5 @@ strings:
   "Veleno concentrato su un bersaglio": "Konzentriertes Gift auf ein Ziel"
   "Nube": "Giftwolke"
   "Veleno ad area su più nemici": "Flächengift auf mehrere Feinde"
+  "Primato: {} punti, ondata {} · vittorie {}": "Rekord: {} Punkte, Welle {} · Siege {}"
+  "Primato: {} · livello {}": "Rekord: {} · Level {}"
