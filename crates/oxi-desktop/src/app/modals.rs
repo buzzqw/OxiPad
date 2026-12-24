@@ -58,11 +58,12 @@ pub(crate) enum Modal {
     History,
     Recovery,
     ExternalChange,
+    Arcade,
 }
 
 impl Modal {
     /// Ordine di disegno di dialoghi aperti nello stesso messaggio.
-    pub(crate) const ALL: [Modal; 50] = [
+    pub(crate) const ALL: [Modal; 51] = [
         Modal::Sort,
         Modal::Prompt,
         Modal::Crypto,
@@ -113,6 +114,7 @@ impl Modal {
         Modal::History,
         Modal::Recovery,
         Modal::ExternalChange,
+        Modal::Arcade,
     ];
 }
 
@@ -120,6 +122,7 @@ impl State {
     pub(crate) fn modal_is_open(&self, modal: Modal) -> bool {
         match modal {
             Modal::Sort => self.sort_dialog,
+            Modal::Arcade => self.arcade_open,
             Modal::Prompt => self.prompt.is_some() || self.bib_wizard.is_some(),
             Modal::Crypto => self.crypto.is_some(),
             Modal::Help => self.help.is_some(),
@@ -203,6 +206,13 @@ impl State {
     /// Chiude un dialogo come il suo «Annulla» (Esc, ADR 0020).
     pub(crate) fn close_modal(&mut self, modal: Modal) -> Task<Msg> {
         match modal {
+            // Il primo Esc mette in pausa, il secondo torna al testo.
+            Modal::Arcade => {
+                if arcade::escape(self) {
+                    return Task::none();
+                }
+                arcade::close(self);
+            }
             Modal::Sort => {
                 self.sort_dialog = false;
                 self.set_editor_keyboard(true);
@@ -454,6 +464,7 @@ impl State {
     pub(crate) fn modal_view(&self, modal: Modal) -> Element<'_, Msg> {
         match modal {
             Modal::Sort => sort_dialog::view(self),
+            Modal::Arcade => arcade::view(self),
             Modal::Prompt => {
                 if self.prompt.is_some() {
                     prompt_overlay(self)

@@ -752,3 +752,12 @@ crate = "oxi-desktop"
 state = "done"
 tests = ["crates/oxi-desktop/src/menu_audit.rs", "crates/oxi-desktop/src/themes.rs"]
 notes = "screen readers blocked by iced 0.14 without AccessKit"
+
+[[feature]]
+id = "ui.arcade"
+title = "Hidden arcade (tower defence, snake, blocks, 2048) behind Ctrl+Shift+click on the cursor position"
+area = "ui"
+source = ["crates/oxi-arcade/src/lib.rs", "crates/oxi-desktop/src/arcade.rs"]
+crate = "oxi-arcade"
+state = "done"
+tests = ["crates/oxi-arcade/src/td/map.rs", "crates/oxi-arcade/src/td/sim.rs", "crates/oxi-arcade/src/snake.rs", "crates/oxi-arcade/src/blocks.rs", "crates/oxi-arcade/src/g2048.rs", "crates/oxi-desktop/src/arcade.rs"]

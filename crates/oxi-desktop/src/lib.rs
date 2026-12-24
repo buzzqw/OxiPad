@@ -50,6 +50,7 @@ mod acp;
 mod ai_form;
 mod ai_panel;
 mod app;
+mod arcade;
 mod bar_dialogs;
 mod bib_editor;
 mod build_panel;
@@ -1088,6 +1089,9 @@ pub(crate) enum ExternalEdit {
 enum Msg {
     /// Dialogo `preferences` (A-04 fase 2).
     Preferences(preferences::Edit),
+    /// Clic sulla posizione del cursore: con Ctrl+Maiusc apre i giochi.
+    PositionClicked,
+    ArcadeClose,
     /// Dialogo `sort_dialog` (A-04 fase 2).
     Sort(sort_dialog::Edit),
     /// Dialogo `crypto_dialog` (A-04 fase 2).
@@ -2090,6 +2094,9 @@ struct State {
     goto_cache_generation: u64,
     /// Dialogo «Ordina righe…» e criterio scelto.
     sort_dialog: bool,
+    /// Sala giochi nascosta (`arcade.rs`): resta in pausa quando è chiusa.
+    arcade: Option<oxi_arcade::Arcade>,
+    arcade_open: bool,
     sort_choice: SortChoice,
     /// Richiesta numerica/testuale («Rimuovi ogni N-esima», ecc.).
     prompt: Option<Prompt>,

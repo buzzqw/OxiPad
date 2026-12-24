@@ -1315,6 +1315,7 @@ mod tests {
         let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
         let mut files = Vec::new();
         collect(&root.join("src"), &mut files);
+        collect(&root.join("../oxi-arcade/src"), &mut files);
         files.sort();
         let mut missing: std::collections::BTreeMap<String, String> =
             std::collections::BTreeMap::new();

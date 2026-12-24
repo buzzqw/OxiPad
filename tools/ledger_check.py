@@ -25,7 +25,7 @@ AREAS = {"latex", "editor", "build", "ui", "plugin", "data", "platform"}
 ID_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*\.[a-z0-9]+(?:-[a-z0-9]+)*$")
 PLANNED_CRATES = {
     "oxi-text", "oxi-encoding", "oxi-regex", "oxi-latex", "oxi-latex-lexer",
-    "oxi-bibtex", "oxi-cwl", "oxi-syntax", "oxi-config", "oxi-session",
+    "oxi-arcade", "oxi-bibtex", "oxi-cwl", "oxi-syntax", "oxi-config", "oxi-session",
     "oxi-build", "oxi-search", "oxi-crypto", "oxi-platform", "oxi-tui",
     "oxi-ui", "oxi-ui-model", "oxi-plugin-host", "oxi-preview", "oxi-pdf",
     "oxi-terminal", "oxi-lsp", "oxi-git", "oxi-spell", "oxi-compare",

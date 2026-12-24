@@ -38,6 +38,7 @@
 29. [Themes, Languages, Accessibility](#29-themes-languages-accessibility)
 30. [Known Limitations](#30-known-limitations)
 31. [User-defined Languages, Hex Editor, Crash Recovery](#31-user-defined-languages-hex-editor-crash-recovery)
+32. [A Hidden Break](#32-a-hidden-break)
 
 ---
 
@@ -3182,6 +3183,22 @@ The Hex Viewer dock (Plugins → Hex Viewer, `Ctrl+Alt+H`; left tab 8) edits fil
 
 ### Crash recovery
 See [section 14](#14-sessions-and-restore): 30-second atomic snapshots to `<data>/recovery.json`, restore/discard dialog on the next start.
+
+---
+
+## 32. A Hidden Break
+
+The status bar shows where the cursor is. Hold **Ctrl+Shift** and click that **line/column** field: a small arcade covers the window. A plain click does nothing.
+
+The text underneath is not touched. **Esc** first cancels or pauses, and pressed again goes back to the editor with everything as it was. A game left halfway stays paused in memory until OxiPad closes: the same click brings it back.
+
+- **Castle Defence** — tower defence on generated maps (meadow, desert, frozen land, volcano). Choose one of three maps and a difficulty, build beside the path, survive 30 waves, then continue endlessly if you wish. Six towers with three levels each; cannons cannot hit flyers, frost slows, arcane beams ignore armour. The box at the bottom right shows who comes next.
+  Keys: `1`–`6` towers, `Space` call the wave, `F` speed, `P` pause, `M` meteor, `G` frost, `U` upgrade and `V` sell the selected tower; right click cancels.
+- **The Snake** — arrows or `WASD`, `Space` pauses. Golden apples are worth more, mushrooms shorten, gems let you pass through yourself and the rocks, grapes double the points.
+- **The Gem Well** — falling blocks: arrows move and rotate, `Z` rotates back, `Space` drops, `C` holds a piece.
+- **2048** — arrows or `WASD`, `U` undoes up to five moves.
+
+Best scores are kept in `<data>/arcade.json`; delete the file to start over.
 
 ---
 

@@ -32,6 +32,7 @@ iced = { version = "=0.14.0", default-features = false, features = [
     "canvas",
     "svg",
 ] }
+oxi-arcade = { path = "../oxi-arcade" }
 oxi-ui-model = { path = "../oxi-ui-model" }
 oxi-fuzzy = { path = "../oxi-fuzzy" }
 oxi-editor = { path = "../oxi-editor", features = ["view"] }

@@ -1,5 +1,6 @@
 [workspace]
 members = [
+  "crates/oxi-arcade",
   "crates/oxi-bibtex",
   "crates/oxi-build",
   "crates/oxi-config",
@@ -36,7 +37,7 @@ members = [
 # Spike non cablati nell'app, fuori dal workspace (ogni build `--workspace`
 # li compilava; `syntect` portava un secondo `fancy-regex`). I sorgenti
 # restano per riferimento: per riprenderli, rimetterli in `members`.
-exclude = ["crates/oxi-editor-view", "crates/oxi-syntect", "vendor"]
+exclude = ["tools/arcade-bake", "crates/oxi-editor-view", "crates/oxi-syntect", "vendor"]
 # oxi-desktop (iced) resta fuori dalla build di default:
 # la CI dei kernel e la build normale non pagano iced. Si compilano con
 # `-p oxi-desktop` / `-p oxi-editor-view`.
@@ -82,6 +83,11 @@ authors = ["Andres Zanzani <azanzani@gmail.com>"]
 
 [profile.dev]
 debug = 0
+
+# I giochi nascosti generano i terreni e decodificano gli sprite
+# all'apertura: senza ottimizzazione si aspetterebbe a lungo in debug.
+[profile.dev.package.oxi-arcade]
+opt-level = 3
 
 [profile.release]
 lto = true

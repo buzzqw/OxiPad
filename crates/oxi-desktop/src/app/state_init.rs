@@ -150,6 +150,8 @@ impl State {
             goto_cache: RefCell::new(None),
             goto_cache_generation: 0,
             sort_dialog: false,
+            arcade: None,
+            arcade_open: false,
             sort_choice: SortChoice::default(),
             prompt: None,
             crypto: None,

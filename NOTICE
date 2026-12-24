@@ -28,3 +28,11 @@ iced_tiny_skia (https://github.com/iced-rs/iced), licenza MIT,
 Copyright 2019 Héctor Ramón, Iced contributors. Copia modificata in
 vendor/iced_tiny_skia: le modifiche sono descritte in OXIPAD.md, la licenza
 è nel file LICENSE della stessa cartella.
+
+---------------------------------------------------------------------------
+Sprite dei giochi (crates/oxi-arcade/assets)
+---------------------------------------------------------------------------
+Immagini calcolate da tools/arcade-bake. Torri, castello, vegetazione,
+rocce e personaggi usano modelli 3D di KayKit (Kay Lousberg,
+https://kaylousberg.com), pacchetti Medieval Hexagon, Forest Nature,
+Skeletons e Adventurers, licenza CC0 1.0. Gli altri modelli sono di OxiPad.

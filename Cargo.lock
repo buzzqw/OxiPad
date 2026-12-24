@@ -4755,6 +4755,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxi-arcade"
+version = "1.0.0"
+dependencies = [
+ "iced",
+ "image",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "oxi-bibtex"
 version = "1.0.0"
 dependencies = [
@@ -4849,6 +4859,7 @@ dependencies = [
  "libc",
  "memchr",
  "oxi-ai",
+ "oxi-arcade",
  "oxi-bibtex",
  "oxi-build",
  "oxi-config",

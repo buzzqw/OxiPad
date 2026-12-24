@@ -1,0 +1,23 @@
+[package]
+name = "oxi-arcade"
+version = "1.0.0"
+description = "Giochi nascosti di OxiPad: logica pura e resa 3D su canvas iced."
+edition.workspace = true
+rust-version = "1.88"
+license.workspace = true
+authors.workspace = true
+publish = false
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+image = { version = "0.25", default-features = false, features = ["webp"] }
+iced = { version = "=0.14.0", default-features = false, features = [
+    "wgpu",
+    "tiny-skia",
+    "x11",
+    "wayland",
+    "image",
+    "canvas",
+] }
+

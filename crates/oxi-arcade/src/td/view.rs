@@ -1,0 +1,1858 @@
+//! Scena e comandi del Tower Defense.
+
+use super::map::{COLS, Cell, Map, ROWS, Theme, Tile};
+use super::sim::{
+    Difficulty, Enemy, EnemyKind, FREEZE_COOLDOWN, Fx, METEOR_COOLDOWN, METEOR_RADIUS, Outcome,
+    STEP, Sim, TowerKind, WAVES, wave_enemies,
+};
+use crate::Translate;
+use crate::assets::{Assets, Glow};
+use crate::game::{Ctx, Game, Input, Key, Next, grouped, trf};
+use crate::paint::{
+    Align, Button, DIM, Floaters, GOLD, INK, LEAF, Layer, Painter, RED, Rect, Spark, Sparks, W,
+    hex, hexa, rect,
+};
+use crate::records::Records;
+use crate::rng::Rng;
+use crate::terrain::{self, Ground, SQUASH};
+use std::f32::consts::TAU;
+
+/// Punti virtuali per cella, e angolo del campo.
+const CELL: f32 = 64.0;
+const ORIGIN: (f32, f32) = (64.0, 86.0);
+/// Quanto sale sullo schermo un'unità di quota.
+const RISE: f32 = 0.559;
+
+fn sheet_of(kind: TowerKind, level: u8) -> &'static str {
+    let names = match kind {
+        TowerKind::Ballista => ["ballista1", "ballista2", "ballista3"],
+        TowerKind::Cannon => ["cannon1", "cannon2", "cannon3"],
+        TowerKind::Frost => ["frost1", "frost2", "frost3"],
+        TowerKind::Storm => ["storm1", "storm2", "storm3"],
+        TowerKind::Arcane => ["arcane1", "arcane2", "arcane3"],
+        TowerKind::Dragon => ["dragon1", "dragon2", "dragon3"],
+    };
+    names[level.clamp(1, 3) as usize - 1]
+}
+
+fn turret(kind: TowerKind) -> bool {
+    matches!(
+        kind,
+        TowerKind::Ballista | TowerKind::Cannon | TowerKind::Dragon
+    )
+}
+
+/// Quota da cui parte il colpo, in celle.
+fn muzzle(kind: TowerKind, level: u8) -> f32 {
+    let base = match kind {
+        TowerKind::Ballista => 0.80,
+        TowerKind::Cannon => 0.85,
+        TowerKind::Frost => 1.0,
+        TowerKind::Storm => 1.25,
+        TowerKind::Arcane => 1.1,
+        TowerKind::Dragon => 0.98,
+    };
+    base + 0.12 * f32::from(level)
+}
+
+fn enemy_sheet(kind: EnemyKind) -> (&'static str, f32) {
+    match kind {
+        EnemyKind::Skeleton => ("skeleton", 1.0),
+        EnemyKind::Raider => ("raider", 1.0),
+        EnemyKind::Brute => ("brute", 1.0),
+        EnemyKind::Knight => ("knight", 1.0),
+        EnemyKind::Bat => ("bat", 1.0),
+        EnemyKind::Shaman => ("shaman", 1.0),
+        EnemyKind::Slime => ("slime", 1.0),
+        EnemyKind::Slimelet => ("slime", 0.62),
+        EnemyKind::Warlord => ("warlord", 1.0),
+        EnemyKind::Wyrm => ("wyrm", 1.15),
+    }
+}
+
+/// Altezza della barra della vita sopra i piedi, in celle.
+fn bar_height(kind: EnemyKind) -> f32 {
+    match kind {
+        EnemyKind::Slime => 0.68,
+        EnemyKind::Slimelet => 0.45,
+        EnemyKind::Brute => 1.12,
+        EnemyKind::Warlord => 1.85,
+        EnemyKind::Bat => 1.25,
+        EnemyKind::Wyrm => 1.6,
+        EnemyKind::Shaman => 1.05,
+        _ => 0.92,
+    }
+}
+
+const FLIGHT: f32 = 0.75;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Act {
+    PickMap(usize),
+    PickLevel(usize),
+    NewMaps,
+    Start,
+    Kind(TowerKind),
+    Meteor,
+    Freeze,
+    Wave,
+    Speed,
+    Pause,
+    Resume,
+    Again,
+    Menu,
+    Close,
+    Upgrade,
+    Sell,
+    Aim,
+    Endless,
+}
+
+enum Flash {
+    Bolt(Vec<(f32, f32)>),
+    Beam((f32, f32), (f32, f32)),
+    Ring((f32, f32), f32, u32),
+    Scorch((f32, f32), f32),
+    Meteor((f32, f32)),
+}
+
+struct Corpse {
+    kind: EnemyKind,
+    pos: (f32, f32),
+    frame: usize,
+    age: f32,
+}
+
+pub struct Tower {
+    choices: Vec<Map>,
+    pick: usize,
+    difficulty: Difficulty,
+    sim: Option<Sim>,
+    speed: u32,
+    paused: bool,
+    placing: Option<TowerKind>,
+    aiming_meteor: bool,
+    selected: Option<Cell>,
+    spare: f32,
+    clock: f32,
+    shake: f32,
+    sparks: Sparks,
+    floaters: Floaters,
+    flashes: Vec<(Flash, f32)>,
+    corpses: Vec<Corpse>,
+    /// Alberi e rocce attorno al campo: `(x, y, fotogramma, scala)`.
+    woods: Vec<(f32, f32, usize, f32)>,
+    banner: Option<(String, f32)>,
+    new_record: bool,
+    recorded: bool,
+    waiting: bool,
+    rng: Rng,
+}
+
+fn new_choices(rng: &mut Rng) -> Vec<Map> {
+    let mut themes = Theme::ALL;
+    rng.shuffle(&mut themes);
+    themes[..3]
+        .iter()
+        .map(|theme| Map::generate(rng.next(), *theme))
+        .collect()
+}
+
+/// Bosco fuori dal campo, più fitto lontano dai bordi e mai sulla
+/// strada che arriva al portale.
+fn plant(map: &Map) -> Vec<(f32, f32, usize, f32)> {
+    let mut rng = Rng::new(map.seed ^ 0x77);
+    let mut woods = Vec::new();
+    let entry = map.line[0].1;
+    let (cols, rows) = (COLS as f32, ROWS as f32);
+    let mut y = terrain::Y0 + 0.4;
+    while y < terrain::Y1 {
+        let mut x = terrain::X0;
+        while x < terrain::X1 {
+            let at = (x + rng.range(-0.35, 0.35), y + rng.range(-0.3, 0.3));
+            let outside = at.0 < -0.45 || at.0 > cols + 0.5 || at.1 < -0.35 || at.1 > rows + 0.95;
+            let road = at.0 < 0.5 && (at.1 - entry).abs() < 1.15;
+            let gate = at.0 > cols - 0.4 && (at.1 - map.line[map.line.len() - 1].1).abs() < 1.6;
+            if outside && !road && !gate && rng.unit() < 0.72 {
+                let pick = map.theme as usize * 6 + rng.below(6);
+                woods.push((at.0, at.1, pick, rng.range(0.85, 1.35)));
+            }
+            x += 0.95;
+        }
+        y += 0.8;
+    }
+    woods
+}
+
+impl Tower {
+    pub fn new() -> Self {
+        let mut rng = Rng::new(Rng::seed_now());
+        let choices = new_choices(&mut rng);
+        let woods = plant(&choices[0]);
+        Self {
+            choices,
+            pick: 0,
+            difficulty: Difficulty::Normal,
+            sim: None,
+            speed: 1,
+            paused: false,
+            placing: None,
+            aiming_meteor: false,
+            selected: None,
+            spare: 0.0,
+            clock: 0.0,
+            shake: 0.0,
+            sparks: Sparks::default(),
+            floaters: Floaters::default(),
+            flashes: Vec::new(),
+            corpses: Vec::new(),
+            woods,
+            banner: None,
+            new_record: false,
+            recorded: false,
+            waiting: true,
+            rng,
+        }
+    }
+
+    fn map(&self) -> &Map {
+        self.sim
+            .as_ref()
+            .map_or(&self.choices[self.pick], |sim| &sim.map)
+    }
+
+    fn origin(&self) -> (f32, f32) {
+        let k = self.shake * self.shake * 9.0;
+        (
+            ORIGIN.0 + k * (self.clock * 71.0).sin(),
+            ORIGIN.1 + k * (self.clock * 57.0).cos(),
+        )
+    }
+
+    fn at(&self, x: f32, y: f32, z: f32) -> (f32, f32) {
+        let o = self.origin();
+        (o.0 + x * CELL, o.1 + y * CELL * SQUASH - z * CELL * RISE)
+    }
+
+    fn cell_under(mouse: (f32, f32)) -> Cell {
+        let (x, y) = Self::world(mouse);
+        (x.floor() as i32, y.floor() as i32)
+    }
+
+    fn world(mouse: (f32, f32)) -> (f32, f32) {
+        (
+            (mouse.0 - ORIGIN.0) / CELL,
+            (mouse.1 - ORIGIN.1) / (CELL * SQUASH),
+        )
+    }
+
+    /// La torre indicata: anche puntando la sua cima, che esce dalla cella.
+    fn tower_under(&self, mouse: (f32, f32)) -> Option<Cell> {
+        let sim = self.sim.as_ref()?;
+        let cell = Self::cell_under(mouse);
+        if sim.tower_at(cell).is_some() {
+            return Some(cell);
+        }
+        let below = (cell.0, cell.1 + 1);
+        let (_, y) = Self::world(mouse);
+        (sim.tower_at(below).is_some() && y - y.floor() > 0.35 && !sim.can_build(cell))
+            .then_some(below)
+    }
+
+    fn over_ui(mouse: (f32, f32)) -> bool {
+        mouse.1 > 680.0 || mouse.1 < 62.0
+    }
+
+    fn playing(&self) -> bool {
+        !self.paused
+            && self
+                .sim
+                .as_ref()
+                .is_some_and(|sim| sim.outcome == Outcome::Playing)
+    }
+
+    fn popup(&self) -> Option<Rect> {
+        let cell = self.selected?;
+        let (x, y) = (
+            ORIGIN.0 + (cell.0 as f32 + 0.5) * CELL,
+            ORIGIN.1 + cell.1 as f32 * CELL * SQUASH,
+        );
+        let left = if x > 860.0 { x - 300.0 } else { x + 50.0 };
+        Some(rect(left, (y - 80.0).clamp(70.0, 480.0), 250.0, 196.0))
+    }
+
+    fn buttons(&self, tr: Translate) -> Vec<Button<Act>> {
+        let mut out = Vec::new();
+        let Some(sim) = &self.sim else {
+            for i in 0..3 {
+                out.push(Button::new(Act::PickMap(i), card(i), ""));
+            }
+            for (i, d) in Difficulty::ALL.iter().enumerate() {
+                let r = rect(385.0 + 175.0 * i as f32, 558.0, 160.0, 44.0);
+                let b = Button::new(Act::PickLevel(i), r, tr(d.name()));
+                out.push(if *d == self.difficulty {
+                    b.primary()
+                } else {
+                    b
+                });
+            }
+            out.push(Button::new(
+                Act::Menu,
+                rect(255.0, 650.0, 200.0, 54.0),
+                tr("Altri giochi"),
+            ));
+            out.push(Button::new(
+                Act::NewMaps,
+                rect(480.0, 650.0, 220.0, 54.0),
+                tr("Nuove mappe"),
+            ));
+            out.push(
+                Button::new(
+                    Act::Start,
+                    rect(725.0, 650.0, 300.0, 54.0),
+                    tr("Alla battaglia!"),
+                )
+                .primary(),
+            );
+            return out;
+        };
+        let side = rect(520.0, 0.0, 240.0, 46.0);
+        let stacked = |i: f32| rect(side.x, 392.0 + i * 56.0, side.w, side.h);
+        match sim.outcome {
+            Outcome::Won => {
+                out.push(
+                    Button::new(Act::Endless, stacked(0.0), tr("Continua all'infinito")).primary(),
+                );
+                out.push(Button::new(Act::Again, stacked(1.0), tr("Nuova partita")));
+                out.push(Button::new(Act::Menu, stacked(2.0), tr("Altri giochi")));
+                return out;
+            }
+            Outcome::Lost => {
+                out.push(Button::new(Act::Again, stacked(0.0), tr("Nuova partita")).primary());
+                out.push(Button::new(Act::Menu, stacked(1.0), tr("Altri giochi")));
+                out.push(Button::new(
+                    Act::Close,
+                    stacked(2.0),
+                    tr("Torna all'editor"),
+                ));
+                return out;
+            }
+            Outcome::Playing if self.paused => {
+                out.push(Button::new(Act::Resume, stacked(-1.0), tr("Riprendi")).primary());
+                out.push(Button::new(Act::Again, stacked(0.0), tr("Nuova partita")));
+                out.push(Button::new(Act::Menu, stacked(1.0), tr("Altri giochi")));
+                out.push(Button::new(
+                    Act::Close,
+                    stacked(2.0),
+                    tr("Torna all'editor"),
+                ));
+                return out;
+            }
+            Outcome::Playing => {}
+        }
+        self.controls(tr, sim)
+    }
+
+    /// Comandi di gioco: si vedono anche sotto la finestra di pausa.
+    fn controls(&self, tr: Translate, sim: &Sim) -> Vec<Button<Act>> {
+        let mut out = Vec::new();
+        if let (Some(r), Some(i)) = (self.popup(), self.selected.and_then(|c| sim.tower_at(c))) {
+            let tower = &sim.towers[i];
+            let (label, can) = match tower.upgrade_cost() {
+                Some(cost) => (trf(tr, "Potenzia: {}", &[&cost]), sim.gold >= cost),
+                None => (tr("Livello massimo"), false),
+            };
+            out.push(
+                Button::new(
+                    Act::Upgrade,
+                    rect(r.x + 12.0, r.y + 82.0, r.w - 24.0, 32.0),
+                    label,
+                )
+                .enabled(can)
+                .primary(),
+            );
+            out.push(Button::new(
+                Act::Aim,
+                rect(r.x + 12.0, r.y + 119.0, r.w - 24.0, 30.0),
+                tr(tower.aim.name()),
+            ));
+            out.push(Button::new(
+                Act::Sell,
+                rect(r.x + 12.0, r.y + 154.0, r.w - 24.0, 30.0),
+                trf(tr, "Vendi: +{}", &[&tower.sell_value()]),
+            ));
+        }
+        out.push(Button::new(
+            Act::Speed,
+            rect(1130.0, 16.0, 62.0, 38.0),
+            format!("×{}", self.speed),
+        ));
+        out.push(Button::new(
+            Act::Pause,
+            rect(1200.0, 16.0, 62.0, 38.0),
+            "II",
+        ));
+        for (i, kind) in TowerKind::ALL.into_iter().enumerate() {
+            let b = Button::new(Act::Kind(kind), tower_card(i), "");
+            out.push(b.enabled(sim.gold >= kind.stats(1).cost));
+        }
+        out.push(
+            Button::new(Act::Meteor, rect(24.0, 698.0, 84.0, 84.0), "")
+                .enabled(sim.meteor_wait <= 0.0),
+        );
+        out.push(
+            Button::new(Act::Freeze, rect(118.0, 698.0, 84.0, 84.0), "")
+                .enabled(sim.freeze_wait <= 0.0),
+        );
+        let label = if sim.wave == 0 {
+            tr("Prima ondata")
+        } else if sim.countdown.is_finite() {
+            trf(tr, "Chiama subito (+{})", &[&sim.early_bonus()])
+        } else {
+            tr("Ondata in corso")
+        };
+        out.push(
+            Button::new(Act::Wave, rect(1022.0, 746.0, 240.0, 40.0), label)
+                .enabled(sim.wave_ready())
+                .primary(),
+        );
+        out
+    }
+
+    fn act(&mut self, act: Act, ctx: &mut Ctx) {
+        match act {
+            Act::PickMap(i) => {
+                self.pick = i;
+                self.woods = plant(&self.choices[i]);
+            }
+            Act::PickLevel(i) => self.difficulty = Difficulty::ALL[i],
+            Act::NewMaps => {
+                self.choices = new_choices(&mut self.rng);
+                self.pick = 0;
+                self.woods = plant(&self.choices[0]);
+            }
+            Act::Start => {
+                let map = &self.choices[self.pick];
+                self.sim = Some(Sim::new(map.seed, map.theme, self.difficulty));
+                self.speed = 1;
+                self.paused = false;
+                self.recorded = false;
+                self.new_record = false;
+                self.banner = Some((
+                    (ctx.tr)("Costruisci le prime torri, poi chiama l'ondata"),
+                    0.0,
+                ));
+            }
+            Act::Kind(kind) => {
+                self.placing = (self.placing != Some(kind)).then_some(kind);
+                self.selected = None;
+                self.aiming_meteor = false;
+            }
+            Act::Meteor => {
+                self.aiming_meteor = !self.aiming_meteor;
+                self.placing = None;
+                self.selected = None;
+            }
+            Act::Freeze => {
+                if let Some(sim) = &mut self.sim {
+                    sim.cast_freeze();
+                }
+            }
+            Act::Wave => {
+                if let Some(sim) = &mut self.sim {
+                    sim.next_wave();
+                }
+            }
+            Act::Speed => self.speed = self.speed % 3 + 1,
+            Act::Pause => self.paused = true,
+            Act::Resume => self.paused = false,
+            Act::Again => {
+                self.record(ctx.records);
+                self.sim = None;
+                self.placing = None;
+                self.selected = None;
+                self.aiming_meteor = false;
+                self.sparks.clear();
+                self.floaters.clear();
+                self.flashes.clear();
+                self.corpses.clear();
+                self.banner = None;
+                self.act(Act::NewMaps, ctx);
+            }
+            Act::Menu => {
+                self.record(ctx.records);
+                self.paused = self.sim.is_some();
+                ctx.next = Next::Menu;
+            }
+            Act::Close => {
+                self.record(ctx.records);
+                ctx.next = Next::Close;
+            }
+            Act::Upgrade | Act::Sell | Act::Aim => {
+                let Some(sim) = &mut self.sim else { return };
+                let Some(i) = self.selected.and_then(|cell| sim.tower_at(cell)) else {
+                    return;
+                };
+                match act {
+                    Act::Upgrade => {
+                        sim.upgrade(i);
+                    }
+                    Act::Sell => {
+                        sim.sell(i);
+                        self.selected = None;
+                    }
+                    _ => sim.towers[i].aim = sim.towers[i].aim.next(),
+                }
+            }
+            Act::Endless => {
+                if let Some(sim) = &mut self.sim {
+                    sim.continue_endless();
+                }
+                self.recorded = false;
+            }
+        }
+    }
+
+    fn record(&mut self, records: &mut Records) {
+        let Some(sim) = &self.sim else { return };
+        let score = records.raise(|r| &mut r.tower_score, sim.score);
+        let wave = records.raise(|r| &mut r.tower_wave, sim.wave);
+        self.new_record |= score || wave;
+    }
+
+    /// Trasforma gli eventi della partita in luci e particelle.
+    fn show(&mut self, fx: Fx, tr: Translate) {
+        let rng = &mut self.rng;
+        let o = ORIGIN;
+        let at = |p: (f32, f32), z: f32| {
+            (
+                o.0 + p.0 * CELL,
+                o.1 + p.1 * CELL * SQUASH - z * CELL * RISE,
+            )
+        };
+        match fx {
+            Fx::Fired(kind, pos, angle) => {
+                let z = muzzle(kind, 2);
+                let tip = at((pos.0 + angle.cos() * 0.45, pos.1 + angle.sin() * 0.45), z);
+                if kind == TowerKind::Cannon {
+                    self.sparks.burst(rng, Glow::Fire, tip, 5, 60.0, 16.0);
+                    for _ in 0..4 {
+                        self.sparks.add(Spark {
+                            glow: Glow::Smoke,
+                            at: tip,
+                            speed: (angle.cos() * rng.range(10.0, 50.0), rng.range(-30.0, 0.0)),
+                            fall: -20.0,
+                            size: 9.0,
+                            grow: 1.4,
+                            life: rng.range(0.4, 0.8),
+                            age: 0.0,
+                        });
+                    }
+                }
+            }
+            Fx::Hit(pos) => self
+                .sparks
+                .burst(rng, Glow::Gold, at(pos, 0.4), 4, 70.0, 6.0),
+            Fx::Blast(pos, radius) => {
+                let big = radius > 1.5;
+                let center = at(pos, 0.15);
+                self.flashes.push((Flash::Scorch(pos, radius * 0.75), 0.0));
+                self.flashes
+                    .push((Flash::Ring(pos, radius, 0xFF_B0_50), 0.0));
+                let n = if big { 34 } else { 9 };
+                self.sparks.burst(
+                    rng,
+                    Glow::Fire,
+                    center,
+                    n,
+                    if big { 260.0 } else { 120.0 },
+                    if big { 26.0 } else { 15.0 },
+                );
+                self.sparks.burst(
+                    rng,
+                    Glow::Smoke,
+                    center,
+                    n / 2,
+                    if big { 120.0 } else { 55.0 },
+                    if big { 30.0 } else { 15.0 },
+                );
+                self.shake = self.shake.max(if big { 1.0 } else { 0.28 });
+            }
+            Fx::Bolt(points) => self.flashes.push((Flash::Bolt(points), 0.0)),
+            Fx::Beam(a, b) => {
+                self.sparks
+                    .burst(rng, Glow::Arcane, at(b, 0.4), 9, 110.0, 11.0);
+                self.flashes.push((Flash::Beam(a, b), 0.0));
+            }
+            Fx::Pulse(pos, range) => {
+                self.flashes
+                    .push((Flash::Ring(pos, range, 0x9C_E0_FF), 0.0));
+                for _ in 0..7 {
+                    let a = rng.range(0.0, TAU);
+                    let r = range * rng.range(0.3, 0.95);
+                    let spot = at((pos.0 + a.cos() * r, pos.1 + a.sin() * r), 0.1);
+                    self.sparks.add(Spark {
+                        glow: Glow::Ice,
+                        at: spot,
+                        speed: (0.0, -22.0),
+                        fall: 0.0,
+                        size: rng.range(4.0, 9.0),
+                        grow: -0.5,
+                        life: 0.6,
+                        age: 0.0,
+                    });
+                }
+            }
+            Fx::Flame(pos, angle, range) => {
+                let from = at((pos.0 + angle.cos() * 0.4, pos.1 + angle.sin() * 0.4), 1.1);
+                for _ in 0..3 {
+                    let a = angle + rng.range(-0.30, 0.30);
+                    let far = range * rng.range(0.75, 1.05);
+                    let to = at((pos.0 + a.cos() * far, pos.1 + a.sin() * far), 0.25);
+                    let life = rng.range(0.28, 0.42);
+                    self.sparks.add(Spark {
+                        glow: if rng.unit() < 0.3 {
+                            Glow::Gold
+                        } else {
+                            Glow::Fire
+                        },
+                        at: from,
+                        speed: ((to.0 - from.0) / life, (to.1 - from.1) / life),
+                        fall: 0.0,
+                        size: 9.0,
+                        grow: 1.9,
+                        life,
+                        age: 0.0,
+                    });
+                }
+            }
+            Fx::Died(kind, pos, bounty) => {
+                let z = if kind.stats().flies { FLIGHT } else { 0.3 };
+                let glow = match kind {
+                    EnemyKind::Slime | EnemyKind::Slimelet => Glow::Green,
+                    EnemyKind::Wyrm => Glow::Fire,
+                    EnemyKind::Shaman | EnemyKind::Bat => Glow::Arcane,
+                    _ => Glow::White,
+                };
+                let n = if kind.boss() { 40 } else { 8 };
+                self.sparks.burst(
+                    rng,
+                    glow,
+                    at(pos, z),
+                    n,
+                    if kind.boss() { 240.0 } else { 90.0 },
+                    if kind.boss() { 20.0 } else { 10.0 },
+                );
+                self.sparks
+                    .burst(rng, Glow::Smoke, at(pos, z * 0.6), 5, 40.0, 13.0);
+                if kind.boss() {
+                    self.shake = 1.0;
+                }
+                self.floaters.add(
+                    at(pos, z + 0.7),
+                    format!("+{bounty}"),
+                    GOLD,
+                    if kind.boss() { 30.0 } else { 15.0 },
+                );
+            }
+            Fx::Leaked(pos, lives) => {
+                self.floaters.add(
+                    at((pos.0 - 0.6, pos.1), 1.4),
+                    format!("−{lives}"),
+                    RED,
+                    26.0,
+                );
+                self.sparks
+                    .burst(rng, Glow::Red, at(pos, 0.6), 14, 130.0, 14.0);
+                self.shake = self.shake.max(0.7);
+            }
+            Fx::Healed(pos) => {
+                self.flashes.push((Flash::Ring(pos, 1.5, 0x80_F0_80), 0.0));
+                self.sparks
+                    .burst(rng, Glow::Green, at(pos, 0.5), 7, 60.0, 8.0);
+            }
+            Fx::Built(pos) => {
+                self.sparks
+                    .burst(rng, Glow::Smoke, at(pos, 0.0), 9, 70.0, 16.0);
+                self.sparks
+                    .burst(rng, Glow::Gold, at(pos, 0.6), 10, 90.0, 8.0);
+            }
+            Fx::Sold(pos, gold) => {
+                self.sparks
+                    .burst(rng, Glow::Gold, at(pos, 0.4), 12, 90.0, 9.0);
+                self.floaters
+                    .add(at(pos, 0.9), format!("+{gold}"), GOLD, 20.0);
+            }
+            Fx::Meteor(pos) => self.flashes.push((Flash::Meteor(pos), 0.0)),
+            Fx::Frozen => {
+                for _ in 0..60 {
+                    let p = (rng.range(0.0, COLS as f32), rng.range(0.0, ROWS as f32));
+                    self.sparks.add(Spark {
+                        glow: Glow::Ice,
+                        at: at(p, 0.6),
+                        speed: (rng.range(-14.0, 14.0), 26.0),
+                        fall: 0.0,
+                        size: rng.range(5.0, 14.0),
+                        grow: -0.3,
+                        life: rng.range(0.6, 1.8),
+                        age: 0.0,
+                    });
+                }
+            }
+            Fx::WaveStart(n) => {
+                let boss = n % 10 == 0;
+                let text = trf(
+                    tr,
+                    if boss {
+                        "Ondata {}: arriva il capo!"
+                    } else {
+                        "Ondata {}"
+                    },
+                    &[&n],
+                );
+                self.banner = Some((text, 0.0));
+            }
+            Fx::WaveDone(bonus) => {
+                self.banner = Some((trf(tr, "Ondata respinta! +{} oro", &[&bonus]), 0.0));
+            }
+        }
+    }
+}
+
+fn card(i: usize) -> Rect {
+    rect(155.0 + 330.0 * i as f32, 190.0, 310.0, 300.0)
+}
+
+fn tower_card(i: usize) -> Rect {
+    rect(226.0 + 130.0 * i as f32, 694.0, 124.0, 94.0)
+}
+
+fn frame_of(enemy: &Enemy) -> usize {
+    let dir = (enemy.dir / TAU * 8.0).round().rem_euclid(8.0) as usize % 8;
+    dir * 8 + (enemy.walk.fract() * 8.0) as usize % 8
+}
+
+impl Game for Tower {
+    fn tick(&mut self, dt: f32, ctx: &mut Ctx) {
+        self.clock += dt;
+        if self.paused {
+            return;
+        }
+        self.sparks.tick(dt);
+        self.floaters.tick(dt);
+        self.shake = (self.shake - dt * 2.6).max(0.0);
+        for (flash, age) in &mut self.flashes {
+            // La meteora cade col tempo della partita, non dell'orologio.
+            let falling = matches!(flash, Flash::Meteor(_));
+            *age += dt * if falling { self.speed as f32 } else { 1.0 };
+        }
+        self.flashes.retain(|(flash, age)| {
+            *age < match flash {
+                Flash::Bolt(_) => 0.20,
+                Flash::Beam(..) => 0.32,
+                Flash::Ring(..) => 0.45,
+                Flash::Scorch(..) => 2.5,
+                Flash::Meteor(_) => 0.7,
+            }
+        });
+        for corpse in &mut self.corpses {
+            corpse.age += dt * 3.2;
+        }
+        self.corpses.retain(|c| c.age < 1.0);
+        if let Some((_, age)) = &mut self.banner {
+            *age += dt;
+            if *age > 2.6 {
+                self.banner = None;
+            }
+        }
+        let Some(sim) = &mut self.sim else { return };
+        self.spare += dt * self.speed as f32;
+        // Se il disegno resta indietro si rallenta, non si recupera.
+        let mut steps = 0;
+        let mut fx = Vec::new();
+        while self.spare >= STEP && steps < 20 {
+            self.spare -= STEP;
+            steps += 1;
+            let before: Vec<(EnemyKind, (f32, f32), usize)> =
+                if sim.enemies.iter().any(|e| e.hp < e.max_hp) {
+                    sim.enemies
+                        .iter()
+                        .map(|e| (e.kind, e.pos, frame_of(e)))
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+            sim.step();
+            for event in sim.fx.drain(..) {
+                if let Fx::Died(kind, pos, _) = &event {
+                    let near = before.iter().filter(|(k, _, _)| k == kind).min_by(|a, b| {
+                        let d = |p: (f32, f32)| (p.0 - pos.0).abs() + (p.1 - pos.1).abs();
+                        d(a.1).total_cmp(&d(b.1))
+                    });
+                    if let Some((_, _, frame)) = near {
+                        self.corpses.push(Corpse {
+                            kind: *kind,
+                            pos: *pos,
+                            frame: *frame,
+                            age: 0.0,
+                        });
+                    }
+                }
+                fx.push(event);
+            }
+        }
+        if steps == 20 {
+            self.spare = 0.0;
+        }
+        if self
+            .selected
+            .is_some_and(|cell| sim.tower_at(cell).is_none())
+        {
+            self.selected = None;
+        }
+        // Braci e brina sui nemici colpiti.
+        let burning: Vec<((f32, f32), bool, bool)> = sim
+            .enemies
+            .iter()
+            .filter(|e| e.burn_time > 0.0 || e.slow_time > 0.0)
+            .map(|e| (e.pos, e.burn_time > 0.0, e.kind.stats().flies))
+            .collect();
+        let over = sim.outcome != Outcome::Playing;
+        let done = fx.iter().any(|f| matches!(f, Fx::WaveDone(_)));
+        for (pos, fire, flies) in burning {
+            if self.rng.unit() < dt * 9.0 {
+                let z = if flies { FLIGHT } else { 0.0 } + self.rng.range(0.1, 0.7);
+                let x = pos.0 + self.rng.range(-0.2, 0.2);
+                let spot = self.at(x, pos.1, z);
+                self.sparks.add(Spark {
+                    glow: if fire { Glow::Fire } else { Glow::Ice },
+                    at: spot,
+                    speed: (0.0, if fire { -38.0 } else { 14.0 }),
+                    fall: 0.0,
+                    size: if fire { 8.0 } else { 5.0 },
+                    grow: -0.5,
+                    life: 0.5,
+                    age: 0.0,
+                });
+            }
+        }
+        for event in fx {
+            self.show(event, ctx.tr);
+        }
+        if done || (over && !self.recorded) {
+            self.record(ctx.records);
+        }
+        if over && !self.recorded {
+            self.recorded = true;
+            self.placing = None;
+            self.selected = None;
+            self.aiming_meteor = false;
+            if self
+                .sim
+                .as_ref()
+                .is_some_and(|sim| sim.outcome == Outcome::Won)
+            {
+                ctx.records.win(self.difficulty as usize);
+            }
+            ctx.records.save();
+        }
+    }
+
+    fn input(&mut self, input: &Input, ctx: &mut Ctx) {
+        match input {
+            Input::Move | Input::Release | Input::KeyUp(_) => {}
+            Input::Blur => {
+                if self.playing() {
+                    self.paused = true;
+                }
+            }
+            Input::RightClick => {
+                self.placing = None;
+                self.aiming_meteor = false;
+                self.selected = None;
+            }
+            Input::Click => {
+                let mouse = ctx.mouse;
+                let hit = self.buttons(ctx.tr).into_iter().find(|b| b.r.has(mouse));
+                if let Some(button) = hit {
+                    if button.enabled {
+                        self.act(button.id, ctx);
+                    }
+                    return;
+                }
+                if !self.playing()
+                    || Self::over_ui(mouse)
+                    || self.popup().is_some_and(|r| r.has(mouse))
+                {
+                    return;
+                }
+                let cell = Self::cell_under(mouse);
+                let tower = self.tower_under(mouse);
+                let Some(sim) = &mut self.sim else { return };
+                if self.aiming_meteor {
+                    if sim.cast_meteor(Self::world(mouse)) {
+                        self.aiming_meteor = false;
+                    }
+                } else if let Some(kind) = self.placing {
+                    // Resta in mano finché c'è oro: si costruisce in serie.
+                    if sim.build(kind, cell) && sim.gold < kind.stats(1).cost {
+                        self.placing = None;
+                    } else if tower.is_some() {
+                        self.placing = None;
+                        self.selected = tower;
+                    }
+                } else {
+                    self.selected = tower;
+                }
+            }
+            Input::Key(key) => {
+                let act = match key {
+                    Key::Char(c @ '1'..='6') if self.playing() => {
+                        Some(Act::Kind(TowerKind::ALL[*c as usize - '1' as usize]))
+                    }
+                    Key::Char('m') if self.playing() => Some(Act::Meteor),
+                    Key::Char('g') if self.playing() => Some(Act::Freeze),
+                    Key::Char('f') if self.playing() => Some(Act::Speed),
+                    Key::Char('u') if self.playing() => Some(Act::Upgrade),
+                    Key::Char('v') if self.playing() => Some(Act::Sell),
+                    Key::Char('p') if self.paused => Some(Act::Resume),
+                    Key::Char('p') if self.playing() => Some(Act::Pause),
+                    Key::Space | Key::Enter if self.playing() => Some(Act::Wave),
+                    Key::Space | Key::Enter if self.paused => Some(Act::Resume),
+                    Key::Space | Key::Enter if self.sim.is_none() => Some(Act::Start),
+                    _ => None,
+                };
+                let ready = act.is_some_and(|act| {
+                    matches!(act, Act::Upgrade | Act::Sell)
+                        || self
+                            .buttons(ctx.tr)
+                            .iter()
+                            .any(|b| b.id == act && b.enabled)
+                });
+                if let Some(act) = act.filter(|_| ready) {
+                    self.act(act, ctx);
+                }
+            }
+        }
+    }
+
+    fn escape(&mut self) -> bool {
+        if self.placing.is_some() || self.aiming_meteor || self.selected.is_some() {
+            self.placing = None;
+            self.aiming_meteor = false;
+            self.selected = None;
+            return true;
+        }
+        if self.playing() {
+            self.paused = true;
+            return true;
+        }
+        false
+    }
+
+    fn moving(&self) -> bool {
+        self.waiting || self.playing()
+    }
+
+    fn pointing(&self, mouse: (f32, f32), tr: Translate) -> bool {
+        self.buttons(tr).iter().any(|b| b.enabled && b.r.has(mouse))
+            || (self.playing() && !Self::over_ui(mouse) && self.tower_under(mouse).is_some())
+    }
+
+    fn over(&self) -> bool {
+        self.sim
+            .as_ref()
+            .is_none_or(|sim| sim.outcome != Outcome::Playing)
+    }
+
+    fn want(&mut self, assets: &mut Assets) {
+        let key = terrain::battle_key(self.map());
+        self.waiting = assets.ground(key).is_none();
+        if self.waiting {
+            // Il terreno vecchio resta finché il nuovo non è pronto.
+            assets.ask_ground(Ground::Battle(Box::new(self.map().clone())));
+        } else {
+            let keep: Vec<u64> = if self.sim.is_some() {
+                vec![key]
+            } else {
+                self.choices.iter().map(terrain::battle_key).collect()
+            };
+            assets.keep_grounds(&keep);
+        }
+    }
+
+    fn draw(
+        &self,
+        layer: Layer,
+        p: &mut Painter,
+        tr: Translate,
+        mouse: (f32, f32),
+        records: &Records,
+    ) {
+        match layer {
+            Layer::Ground => {
+                p.flood(hex(0x1A_1C_24));
+                p.ground(terrain::battle_key(self.map()), self.origin(), CELL);
+            }
+            Layer::Marks => self.draw_marks(p, mouse),
+            Layer::Sprites => self.draw_sprites(p, mouse),
+            Layer::Effects => self.draw_effects(p),
+            Layer::Panels => match &self.sim {
+                Some(sim) => self.draw_hud(p, tr, mouse, sim),
+                None => self.draw_setup(p, tr, mouse, records),
+            },
+            Layer::Dialog => {
+                if self.sim.is_none() {
+                    // Miniature dei temi, sopra i pannelli della scelta.
+                    for (i, map) in self.choices.iter().enumerate() {
+                        let r = card(i);
+                        let first = map.theme as usize * 6;
+                        for (k, x) in [(0, 32.0), (4, 60.0), (1, r.w - 32.0)] {
+                            p.sprite("props", first + k, (r.x + x, r.y + 268.0), 26.0, 1.0);
+                        }
+                    }
+                }
+                self.draw_dialog(p, tr, mouse, records);
+            }
+        }
+    }
+}
+
+// ── Disegno ─────────────────────────────────────────────────────────
+
+impl Tower {
+    fn draw_range(&self, p: &mut Painter, cell: Cell, range: f32, good: bool) {
+        let c = self.at(cell.0 as f32 + 0.5, cell.1 as f32 + 0.5, 0.0);
+        let color = if good { 0xBF_E8_FF } else { 0xFF_70_60 };
+        let (rx, ry) = (range * CELL, range * CELL * SQUASH);
+        p.oval(c.0, c.1, rx, ry, hexa(color, 0.13));
+        p.oval_line(c.0, c.1, rx, ry, 2.0, hexa(color, 0.7));
+    }
+
+    fn draw_marks(&self, p: &mut Painter, mouse: (f32, f32)) {
+        let Some(sim) = &self.sim else { return };
+        for (flash, age) in &self.flashes {
+            match flash {
+                Flash::Scorch(at, r) => {
+                    let c = self.at(at.0, at.1, 0.0);
+                    p.glow(
+                        Glow::Shadow,
+                        c,
+                        r * CELL,
+                        r * CELL * SQUASH,
+                        0.65 * (1.0 - age / 2.5),
+                    );
+                }
+                Flash::Ring(at, r, color) => {
+                    let t = age / 0.45;
+                    let grow = r * CELL * (1.0 - (1.0 - t).powi(3));
+                    let c = self.at(at.0, at.1, 0.0);
+                    p.oval(
+                        c.0,
+                        c.1,
+                        grow,
+                        grow * SQUASH,
+                        hexa(*color, 0.20 * (1.0 - t)),
+                    );
+                    p.oval_line(
+                        c.0,
+                        c.1,
+                        grow,
+                        grow * SQUASH,
+                        4.0 * (1.0 - t) + 0.5,
+                        hexa(*color, 0.9 * (1.0 - t)),
+                    );
+                }
+                Flash::Meteor(at) => {
+                    let c = self.at(at.0, at.1, 0.0);
+                    let t = age / 0.7;
+                    p.oval(
+                        c.0,
+                        c.1,
+                        METEOR_RADIUS * CELL * t,
+                        METEOR_RADIUS * CELL * SQUASH * t,
+                        hexa(0xFF_50_10, 0.35),
+                    );
+                }
+                _ => {}
+            }
+        }
+        let cell = Self::cell_under(mouse);
+        let on_field = !Self::over_ui(mouse);
+        if let Some(kind) = self.placing {
+            // Dove si può costruire, in chiaro.
+            for r in 0..ROWS {
+                for c in 0..COLS {
+                    if sim.can_build((c, r)) {
+                        let a = self.at(c as f32, r as f32, 0.0);
+                        let tile = rect(a.0 + 3.0, a.1 + 3.0, CELL - 6.0, CELL * SQUASH - 6.0);
+                        p.round(tile, 6.0, hexa(0xFF_FF_FF, 0.12));
+                        p.outline(tile, 6.0, 1.2, hexa(0x20_18_10, 0.30));
+                    }
+                }
+            }
+            if on_field && sim.map.tile(cell).is_some() {
+                let good = sim.can_build(cell);
+                self.draw_range(p, cell, kind.stats(1).range, good);
+                let a = self.at(cell.0 as f32, cell.1 as f32, 0.0);
+                let tile = rect(a.0 + 2.0, a.1 + 2.0, CELL - 4.0, CELL * SQUASH - 4.0);
+                p.round(
+                    tile,
+                    6.0,
+                    hexa(if good { 0x70_F0_80 } else { 0xF0_40_30 }, 0.4),
+                );
+            }
+        } else if let Some(i) = self.selected.and_then(|cell| sim.tower_at(cell)) {
+            let tower = &sim.towers[i];
+            self.draw_range(p, tower.cell, tower.stats().range, true);
+        }
+        if self.aiming_meteor && on_field {
+            let (x, y) = Self::world(mouse);
+            let c = self.at(x, y, 0.0);
+            p.oval(
+                c.0,
+                c.1,
+                METEOR_RADIUS * CELL,
+                METEOR_RADIUS * CELL * SQUASH,
+                hexa(0xFF_60_20, 0.28),
+            );
+            p.oval_line(
+                c.0,
+                c.1,
+                METEOR_RADIUS * CELL,
+                METEOR_RADIUS * CELL * SQUASH,
+                3.0,
+                hexa(0xFF_C0_60, 0.9),
+            );
+        }
+        for e in sim.enemies.iter().filter(|e| e.kind.stats().flies) {
+            let c = self.at(e.pos.0 + 0.45, e.pos.1 - 0.15, 0.0);
+            let r = e.kind.stats().size * 1.25;
+            p.glow(Glow::Shadow, c, r * CELL, r * CELL * SQUASH * 0.7, 0.55);
+        }
+    }
+
+    fn draw_enemy(
+        &self,
+        p: &mut Painter,
+        kind: EnemyKind,
+        pos: (f32, f32),
+        frame: usize,
+        fade: f32,
+    ) {
+        let (sheet, scale) = enemy_sheet(kind);
+        let bob = 0.05 * (self.clock * 5.0 + pos.0).sin();
+        let z = if kind.stats().flies {
+            FLIGHT + bob
+        } else {
+            0.0
+        };
+        let c = self.at(pos.0, pos.1, z);
+        // Chi muore si schiaccia e svanisce.
+        p.sprite(
+            sheet,
+            frame,
+            c,
+            CELL * scale * (1.0 - 0.35 * fade),
+            1.0 - fade,
+        );
+    }
+
+    fn draw_sprites(&self, p: &mut Painter, mouse: (f32, f32)) {
+        enum Item<'a> {
+            Prop(usize, f32),
+            Castle,
+            Portal,
+            Tower(&'a super::sim::Tower),
+            Enemy(&'a Enemy),
+            Corpse(&'a Corpse),
+        }
+        let map = self.map();
+        let mut items: Vec<(f32, (f32, f32), Item)> = Vec::with_capacity(256);
+        for (x, y, frame, scale) in &self.woods {
+            items.push((*y, (*x, *y), Item::Prop(*frame, *scale)));
+        }
+        for r in 0..ROWS {
+            for c in 0..COLS {
+                if let Some(Tile::Prop(variant)) = map.tile((c, r)) {
+                    let at = (c as f32 + 0.5, r as f32 + 0.62);
+                    let frame = map.theme as usize * 6 + variant as usize;
+                    items.push((at.1, at, Item::Prop(frame, 0.95)));
+                }
+            }
+        }
+        let entry = (-0.35, map.line[0].1);
+        items.push((entry.1 + 0.15, entry, Item::Portal));
+        let gate = (COLS as f32 + 0.42, map.line[map.line.len() - 1].1);
+        items.push((gate.1 + 0.4, gate, Item::Castle));
+        if let Some(sim) = &self.sim {
+            for tower in &sim.towers {
+                items.push((tower.pos().1 + 0.2, tower.pos(), Item::Tower(tower)));
+            }
+            for e in &sim.enemies {
+                let over = if e.kind.stats().flies { 1.4 } else { 0.0 };
+                items.push((e.pos.1 + over, e.pos, Item::Enemy(e)));
+            }
+        }
+        for corpse in &self.corpses {
+            items.push((corpse.pos.1, corpse.pos, Item::Corpse(corpse)));
+        }
+        items.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for (_, pos, item) in items {
+            let c = self.at(pos.0, pos.1, 0.0);
+            match item {
+                Item::Prop(frame, scale) => p.sprite("props", frame, c, CELL * scale, 1.0),
+                Item::Castle => p.sprite("castle", 0, c, CELL, 1.0),
+                Item::Portal => {
+                    let frame = (self.clock * 11.0) as usize % 12;
+                    p.sprite("portal", frame, c, CELL, 1.0);
+                    let glow = 0.35 + 0.12 * (self.clock * 3.0).sin();
+                    p.glow(Glow::Arcane, (c.0, c.1 - 24.0), 62.0, 62.0, glow);
+                }
+                Item::Tower(t) => {
+                    let frame = if turret(t.kind) {
+                        (t.angle / TAU * 16.0).round().rem_euclid(16.0) as usize % 16
+                    } else {
+                        (self.clock * 9.0 + t.cell.0 as f32) as usize % 8
+                    };
+                    // Appena costruita rimbalza.
+                    let pop = 1.0 - 0.45 * (1.0 - t.age * 5.0).max(0.0).powi(2);
+                    p.sprite(sheet_of(t.kind, t.level), frame, c, CELL * pop, 1.0);
+                    // I cristalli si accendono quando scaricano.
+                    let light = match t.kind {
+                        TowerKind::Frost => Some(Glow::Ice),
+                        TowerKind::Storm => Some(Glow::Bolt),
+                        TowerKind::Arcane => Some(Glow::Arcane),
+                        _ => None,
+                    };
+                    if let Some(light) = light {
+                        let top = self.at(pos.0, pos.1, muzzle(t.kind, t.level));
+                        let r = 20.0 + 18.0 * t.kick;
+                        p.glow(light, top, r, r, 0.25 + 0.6 * t.kick);
+                    }
+                }
+                Item::Enemy(e) => {
+                    self.draw_enemy(p, e.kind, e.pos, frame_of(e), 0.0);
+                    if e.hurt > 0.3 {
+                        let z = if e.kind.stats().flies { FLIGHT } else { 0.35 };
+                        let r = e.kind.stats().size * CELL * 1.3;
+                        p.glow(
+                            Glow::White,
+                            self.at(e.pos.0, e.pos.1, z),
+                            r,
+                            r,
+                            e.hurt * 0.45,
+                        );
+                    }
+                }
+                Item::Corpse(b) => self.draw_enemy(p, b.kind, b.pos, b.frame, b.age),
+            }
+        }
+        // Anteprima della torre in mano.
+        if let (Some(kind), Some(sim)) = (self.placing, &self.sim)
+            && !Self::over_ui(mouse)
+        {
+            let cell = Self::cell_under(mouse);
+            if sim.can_build(cell) {
+                let c = self.at(cell.0 as f32 + 0.5, cell.1 as f32 + 0.5, 0.0);
+                let frame = if turret(kind) { 4 } else { 0 };
+                p.sprite(sheet_of(kind, 1), frame, c, CELL, 0.7);
+            }
+        }
+    }
+
+    fn draw_effects(&self, p: &mut Painter) {
+        let Some(sim) = &self.sim else { return };
+        for shot in &sim.shots {
+            let from = muzzle(shot.kind, shot.level);
+            let flying = sim
+                .enemies
+                .iter()
+                .any(|e| e.id == shot.target && e.kind.stats().flies);
+            let to = if flying { FLIGHT } else { 0.35 };
+            if shot.kind == TowerKind::Cannon {
+                let z = from + (to - from) * shot.t + 1.5 * shot.t * (1.0 - shot.t);
+                let c = self.at(shot.pos.0, shot.pos.1, z);
+                p.sprite("ball", 0, c, 15.0 + 2.0 * f32::from(shot.level), 1.0);
+                p.glow(Glow::Fire, c, 13.0, 13.0, 0.35);
+            } else {
+                let z = from + (to - from) * shot.t;
+                let c = self.at(shot.pos.0, shot.pos.1, z);
+                let end = self.at(shot.aim_at.0, shot.aim_at.1, to);
+                let (dx, dy) = (end.0 - c.0, end.1 - c.1);
+                let l = (dx * dx + dy * dy).sqrt().max(1.0);
+                let (ux, uy) = (dx / l, dy / l);
+                let tail = (c.0 - ux * 24.0, c.1 - uy * 24.0);
+                let haze = (c.0 - ux * 46.0, c.1 - uy * 46.0);
+                p.polyline(&[haze, c], 2.0, hexa(0xFF_F0_C0, 0.25));
+                p.polyline(&[tail, c], 3.4, hex(0x6A_42_20));
+                p.polyline(
+                    &[
+                        (c.0 - ux * 8.0, c.1 - uy * 8.0),
+                        (c.0 + ux * 3.0, c.1 + uy * 3.0),
+                    ],
+                    4.4,
+                    hex(0xE4_E8_F0),
+                );
+                p.glow(Glow::Gold, c, 9.0, 9.0, 0.4);
+            }
+        }
+        for (flash, age) in &self.flashes {
+            match flash {
+                Flash::Bolt(points) => {
+                    let t = 1.0 - age / 0.20;
+                    let mut rng = Rng::new((age * 60.0) as u64 + points.len() as u64 * 97);
+                    for (i, w) in points.windows(2).enumerate() {
+                        let a = self.at(w[0].0, w[0].1, if i == 0 { 1.45 } else { 0.4 });
+                        let b = self.at(w[1].0, w[1].1, 0.4);
+                        let mut line = vec![a];
+                        for k in 1..7 {
+                            let s = k as f32 / 7.0;
+                            line.push((
+                                a.0 + (b.0 - a.0) * s + rng.range(-9.0, 9.0),
+                                a.1 + (b.1 - a.1) * s + rng.range(-9.0, 9.0),
+                            ));
+                        }
+                        line.push(b);
+                        p.polyline(&line, 10.0, hexa(0x50_90_FF, 0.22 * t));
+                        p.polyline(&line, 4.5, hexa(0x90_D0_FF, 0.6 * t));
+                        p.polyline(&line, 1.8, hexa(0xFF_FF_FF, t));
+                        p.glow(Glow::Bolt, b, 26.0, 26.0, 0.8 * t);
+                        if i == 0 {
+                            p.glow(Glow::Bolt, a, 24.0, 24.0, 0.7 * t);
+                        }
+                    }
+                }
+                Flash::Beam(a, b) => {
+                    let t = 1.0 - age / 0.32;
+                    let (a, b) = (self.at(a.0, a.1, 1.2), self.at(b.0, b.1, 0.4));
+                    p.polyline(&[a, b], 15.0 * t, hexa(0x90_30_FF, 0.25));
+                    p.polyline(&[a, b], 7.0 * t, hexa(0xC8_70_FF, 0.7));
+                    p.polyline(&[a, b], 2.6 * t, hexa(0xFF_F0_FF, 1.0));
+                    p.glow(Glow::Arcane, a, 34.0 * t, 34.0 * t, 0.9);
+                    p.glow(Glow::Arcane, b, 42.0 * t, 42.0 * t, 0.9);
+                }
+                Flash::Meteor(at) => {
+                    let t = age / 0.7;
+                    let c = self.at(at.0 + 2.4 * (1.0 - t), at.1, 11.0 * (1.0 - t));
+                    for i in 0..7 {
+                        let s = i as f32 * 0.035;
+                        let q = self.at(at.0 + 2.4 * (1.0 - t + s), at.1, 11.0 * (1.0 - t + s));
+                        let r = 44.0 - i as f32 * 4.5;
+                        p.glow(Glow::Fire, q, r, r, 0.8 - i as f32 * 0.09);
+                    }
+                    p.sprite("ball", 0, c, 58.0, 1.0);
+                    p.glow(Glow::Gold, c, 30.0, 30.0, 0.7);
+                }
+                _ => {}
+            }
+        }
+        for e in &sim.enemies {
+            if e.hp >= e.max_hp {
+                continue;
+            }
+            let boss = e.kind.boss();
+            let w = if boss { 74.0 } else { 34.0 };
+            let c = self.at(e.pos.0, e.pos.1, bar_height(e.kind));
+            let part = e.hp / e.max_hp;
+            let color = if part > 0.6 {
+                0x6C_DC_50
+            } else if part > 0.3 {
+                0xF4_C0_38
+            } else {
+                0xF0_50_40
+            };
+            let h = if boss { 7.0 } else { 4.5 };
+            p.bar(rect(c.0 - w / 2.0, c.1 - 12.0, w, h), part, hex(color));
+        }
+        self.sparks.draw(p);
+        self.floaters.draw(p);
+        if sim.freeze_time > 0.0 {
+            p.flood(hexa(0x90_D0_FF, 0.10 * (sim.freeze_time / 0.6).min(1.0)));
+        }
+    }
+
+    fn draw_hud(&self, p: &mut Painter, tr: Translate, mouse: (f32, f32), sim: &Sim) {
+        p.panel(rect(16.0, 12.0, 640.0, 46.0), 14.0);
+        let shown = trf(
+            tr,
+            "Ondata {}",
+            &[&if sim.wave > WAVES || sim.endless {
+                sim.wave.to_string()
+            } else {
+                format!("{}/{WAVES}", sim.wave)
+            }],
+        );
+        let slots = [
+            (
+                "heart",
+                sim.lives.to_string(),
+                if sim.lives > 7 { INK } else { RED },
+            ),
+            ("coin", grouped(sim.gold), GOLD),
+            ("skull", shown, INK),
+            ("star", grouped(sim.score), INK),
+        ];
+        for (i, ((icon, text, color), x)) in slots
+            .into_iter()
+            .zip([42.0, 150.0, 285.0, 500.0])
+            .enumerate()
+        {
+            let beat = if i == 0 && sim.lives <= 5 {
+                1.0 + 0.12 * (self.clock * 7.0).sin()
+            } else {
+                1.0
+            };
+            p.sprite(icon, 0, (x, 35.0), 34.0 * beat, 1.0);
+            p.text((x + 24.0, 35.0), 20.0, hex(color), Align::Left, true, text);
+        }
+
+        p.panel(rect(214.0, 684.0, 792.0, 112.0), 14.0);
+        let buttons = self.controls(tr, sim);
+        for b in &buttons {
+            match b.id {
+                Act::Kind(kind) => self.draw_card(p, sim, b, kind, mouse),
+                Act::Meteor => {
+                    self.draw_spell(
+                        p,
+                        b,
+                        "meteor",
+                        sim.meteor_wait / METEOR_COOLDOWN,
+                        sim.meteor_wait,
+                        self.aiming_meteor,
+                        mouse,
+                    );
+                }
+                Act::Freeze => {
+                    self.draw_spell(
+                        p,
+                        b,
+                        "freeze",
+                        sim.freeze_wait / FREEZE_COOLDOWN,
+                        sim.freeze_wait,
+                        sim.freeze_time > 0.0,
+                        mouse,
+                    );
+                }
+                Act::Speed | Act::Pause | Act::Wave => b.draw(p, mouse),
+                _ => {}
+            }
+        }
+
+        // Prossima ondata: chi arriva e quanti.
+        p.panel(rect(1022.0, 684.0, 240.0, 56.0), 10.0);
+        let mut squads: Vec<(EnemyKind, usize)> = Vec::new();
+        for (_, kind) in wave_enemies(sim.map.seed, sim.wave + 1) {
+            match squads.iter_mut().find(|(k, _)| *k == kind) {
+                Some((_, n)) => *n += 1,
+                None => squads.push((kind, 1)),
+            }
+        }
+        for (i, (kind, n)) in squads.iter().take(4).enumerate() {
+            let x = 1052.0 + 58.0 * i as f32;
+            let (sheet, _) = enemy_sheet(*kind);
+            let unit = if kind.boss() { 22.0 } else { 42.0 };
+            let lift = if kind.stats().flies { 14.0 } else { 0.0 };
+            p.sprite(sheet, 16, (x, 728.0 - lift), unit, 1.0);
+            p.text(
+                (x + 16.0, 727.0),
+                13.0,
+                hex(INK),
+                Align::Left,
+                true,
+                n.to_string(),
+            );
+        }
+
+        if let Some((text, age)) = &self.banner {
+            let a = (age * 4.0).min(1.0) * ((2.6 - age) * 2.0).min(1.0);
+            let w = (text.chars().count() as f32 * 17.0 + 80.0).min(1000.0);
+            p.round(
+                rect(640.0 - w / 2.0, 96.0, w, 54.0),
+                27.0,
+                hexa(0x14_10_1E, 0.72 * a),
+            );
+            p.text(
+                (640.0, 123.0),
+                27.0,
+                hexa(GOLD, a),
+                Align::Center,
+                true,
+                text.clone(),
+            );
+        } else if sim.countdown.is_finite() {
+            let text = trf(
+                tr,
+                "Prossima ondata tra {} s",
+                &[&(sim.countdown.ceil() as u32)],
+            );
+            p.text((1142.0, 672.0), 13.0, hex(INK), Align::Center, true, text);
+        }
+
+        if let (Some(r), Some(i)) = (self.popup(), self.selected.and_then(|c| sim.tower_at(c))) {
+            let tower = &sim.towers[i];
+            let s = tower.stats();
+            p.panel(r, 12.0);
+            p.text(
+                (r.x + 14.0, r.y + 22.0),
+                17.0,
+                hex(GOLD),
+                Align::Left,
+                true,
+                tr(tower.kind.name()),
+            );
+            for k in 0..3u8 {
+                let icon = if k < tower.level { "star" } else { "star_off" };
+                p.sprite(
+                    icon,
+                    0,
+                    (r.x + r.w - 58.0 + 19.0 * f32::from(k), r.y + 44.0),
+                    19.0,
+                    1.0,
+                );
+            }
+            let dps = s.damage / s.period;
+            let line = trf(
+                tr,
+                "Danno/s {}   Gittata {}",
+                &[&(dps.round() as u32), &format!("{:.1}", s.range)],
+            );
+            p.text(
+                (r.x + 14.0, r.y + 44.0),
+                12.0,
+                hex(INK),
+                Align::Left,
+                false,
+                line,
+            );
+            p.text(
+                (r.x + 14.0, r.y + 64.0),
+                12.0,
+                hex(DIM),
+                Align::Left,
+                false,
+                trf(tr, "Nemici sconfitti: {}", &[&tower.kills]),
+            );
+            for b in &buttons {
+                if matches!(b.id, Act::Upgrade | Act::Sell | Act::Aim) {
+                    b.draw(p, mouse);
+                }
+            }
+        }
+
+        // Spiegazione della carta o della magia sotto il puntatore.
+        if let Some(b) = buttons.iter().find(|b| self.playing() && b.r.has(mouse)) {
+            let (title, about, extra) = match b.id {
+                Act::Kind(kind) => {
+                    let s = kind.stats(1);
+                    let dps = (s.damage / s.period).round() as u32;
+                    (
+                        tr(kind.name()),
+                        tr(kind.about()),
+                        trf(
+                            tr,
+                            "Danno/s {}   Gittata {}",
+                            &[&dps, &format!("{:.1}", s.range)],
+                        ),
+                    )
+                }
+                Act::Meteor => (
+                    tr("Meteora (M)"),
+                    tr("Distrugge tutto in un'area"),
+                    String::new(),
+                ),
+                Act::Freeze => (
+                    tr("Gelo eterno (G)"),
+                    tr("Rallenta tutti i nemici per qualche secondo"),
+                    String::new(),
+                ),
+                _ => return,
+            };
+            let w = 330.0;
+            let r = rect(
+                (b.r.center().0 - w / 2.0).clamp(12.0, W - w - 12.0),
+                594.0,
+                w,
+                82.0,
+            );
+            p.panel(r, 12.0);
+            let x = r.center().0;
+            p.text((x, r.y + 20.0), 17.0, hex(GOLD), Align::Center, true, title);
+            p.text((x, r.y + 43.0), 13.0, hex(INK), Align::Center, false, about);
+            p.text((x, r.y + 64.0), 12.0, hex(DIM), Align::Center, false, extra);
+        }
+    }
+
+    fn draw_card(
+        &self,
+        p: &mut Painter,
+        sim: &Sim,
+        b: &Button<Act>,
+        kind: TowerKind,
+        mouse: (f32, f32),
+    ) {
+        let chosen = self.placing == Some(kind);
+        let hover = b.r.has(mouse);
+        let (top, bottom) = if chosen {
+            (0x8A_64_28, 0x4C_34_14)
+        } else {
+            (0x4C_46_60, 0x2A_26_38)
+        };
+        p.round_gradient(b.r, 9.0, hex(top), hex(bottom));
+        if hover {
+            p.round(b.r, 9.0, hexa(0xFF_FF_FF, 0.10));
+        }
+        let edge = if chosen {
+            hex(GOLD)
+        } else {
+            hexa(0xFF_FF_FF, 0.16)
+        };
+        p.outline(b.r.grow(-1.0), 8.0, if chosen { 2.2 } else { 1.0 }, edge);
+        let frame = if turret(kind) {
+            2
+        } else {
+            (self.clock * 6.0) as usize % 8
+        };
+        let shade = if b.enabled { 1.0 } else { 0.38 };
+        p.sprite(
+            sheet_of(kind, 1),
+            frame,
+            (b.r.x + 40.0, b.r.y + 74.0),
+            52.0,
+            shade,
+        );
+        let cost = kind.stats(1).cost;
+        let color = if sim.gold >= cost { GOLD } else { RED };
+        p.sprite("coin", 0, (b.r.x + 80.0, b.r.y + 72.0), 18.0, shade);
+        p.text(
+            (b.r.x + 92.0, b.r.y + 72.0),
+            16.0,
+            hex(color),
+            Align::Left,
+            true,
+            cost.to_string(),
+        );
+        let n = TowerKind::ALL.iter().position(|k| *k == kind).unwrap_or(0) + 1;
+        p.text(
+            (b.r.x + b.r.w - 14.0, b.r.y + 16.0),
+            13.0,
+            hex(DIM),
+            Align::Center,
+            true,
+            n.to_string(),
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_spell(
+        &self,
+        p: &mut Painter,
+        b: &Button<Act>,
+        icon: &str,
+        part: f32,
+        left: f32,
+        on: bool,
+        mouse: (f32, f32),
+    ) {
+        let (x, y) = b.r.center();
+        p.disc(x, y + 3.0, 43.0, hexa(0, 0.45));
+        p.disc(x, y, 42.0, hex(if on { GOLD } else { 0xA0_7C_40 }));
+        p.disc(x, y, 38.5, hex(0x24_20_33));
+        if b.r.has(mouse) && b.enabled {
+            p.disc(x, y, 38.5, hexa(0xFF_FF_FF, 0.10));
+        }
+        p.pie(x, y, 38.5, part, hexa(0x90_90_B0, 0.28));
+        p.sprite(icon, 0, (x, y), 62.0, if b.enabled { 1.0 } else { 0.35 });
+        if left > 0.0 {
+            p.text(
+                (x, y),
+                22.0,
+                hex(INK),
+                Align::Center,
+                true,
+                (left.ceil() as u32).to_string(),
+            );
+        }
+    }
+
+    fn draw_setup(&self, p: &mut Painter, tr: Translate, mouse: (f32, f32), records: &Records) {
+        p.flood(hexa(0x0C_0A_14, 0.45));
+        p.panel(rect(125.0, 66.0, 1030.0, 670.0), 22.0);
+        p.text(
+            (640.0, 112.0),
+            38.0,
+            hex(GOLD),
+            Align::Center,
+            true,
+            tr("La difesa del castello"),
+        );
+        p.text(
+            (640.0, 154.0),
+            16.0,
+            hex(DIM),
+            Align::Center,
+            false,
+            tr("Scegli il campo di battaglia: ogni percorso è generato apposta"),
+        );
+        for (i, map) in self.choices.iter().enumerate() {
+            let r = card(i);
+            let chosen = i == self.pick;
+            p.round_gradient(
+                r,
+                14.0,
+                hex(if chosen { 0x6A_52_2C } else { 0x3E_38_50 }),
+                hex(0x24_20_30),
+            );
+            let (w, line) = if chosen {
+                (3.0, hex(GOLD))
+            } else {
+                (1.2, hexa(0xFF_FF_FF, if r.has(mouse) { 0.5 } else { 0.18 }))
+            };
+            p.outline(r, 14.0, w, line);
+            draw_mini(p, map, rect(r.x + 14.0, r.y + 14.0, r.w - 28.0, 170.0));
+            p.text(
+                (r.center().0, r.y + 208.0),
+                21.0,
+                hex(INK),
+                Align::Center,
+                true,
+                tr(map.theme.name()),
+            );
+            let info = trf(
+                tr,
+                "Percorso {} · curve {}",
+                &[&map.path.len(), &super::map::turns(&map.path)],
+            );
+            p.text(
+                (r.center().0, r.y + 236.0),
+                13.0,
+                hex(DIM),
+                Align::Center,
+                false,
+                info,
+            );
+        }
+        p.text(
+            (640.0, 528.0),
+            15.0,
+            hex(DIM),
+            Align::Center,
+            false,
+            tr("Difficoltà"),
+        );
+        for b in self.buttons(tr) {
+            if !matches!(b.id, Act::PickMap(_)) {
+                b.draw(p, mouse);
+            }
+        }
+        if records.tower_score > 0 {
+            let best = trf(
+                tr,
+                "Primato: {} punti, ondata {}",
+                &[&grouped(records.tower_score), &records.tower_wave],
+            );
+            p.text((640.0, 626.0), 14.0, hex(LEAF), Align::Center, false, best);
+        }
+    }
+
+    fn draw_dialog(&self, p: &mut Painter, tr: Translate, mouse: (f32, f32), records: &Records) {
+        let Some(sim) = &self.sim else { return };
+        let (title, color) = match sim.outcome {
+            Outcome::Won => ("Vittoria!", GOLD),
+            Outcome::Lost => ("Il castello è caduto", RED),
+            Outcome::Playing if self.paused => ("In pausa", INK),
+            Outcome::Playing => return,
+        };
+        p.flood(hexa(0x08_06_10, 0.6));
+        p.panel(rect(400.0, 170.0, 480.0, 420.0), 20.0);
+        p.text(
+            (640.0, 216.0),
+            36.0,
+            hex(color),
+            Align::Center,
+            true,
+            tr(title),
+        );
+        if sim.outcome == Outcome::Playing {
+            p.text(
+                (640.0, 262.0),
+                13.0,
+                hex(DIM),
+                Align::Center,
+                false,
+                tr("1-6 torri · Spazio ondata · F velocità · M meteora · G gelo"),
+            );
+            p.text(
+                (640.0, 284.0),
+                13.0,
+                hex(DIM),
+                Align::Center,
+                false,
+                tr("U potenzia · V vendi · tasto destro annulla"),
+            );
+        } else {
+            let stars = match sim.lives {
+                _ if sim.outcome == Outcome::Lost => 0,
+                18.. => 3,
+                10.. => 2,
+                _ => 1,
+            };
+            for i in 0..3 {
+                let icon = if i < stars { "star" } else { "star_off" };
+                let y = if i == 1 { 262.0 } else { 270.0 };
+                p.sprite(icon, 0, (580.0 + 60.0 * i as f32, y), 58.0, 1.0);
+            }
+            let line = trf(
+                tr,
+                "Punti {} · ondata {}",
+                &[&grouped(sim.score), &sim.wave],
+            );
+            p.text((640.0, 322.0), 20.0, hex(INK), Align::Center, true, line);
+            let (text, color) = if self.new_record {
+                (tr("Nuovo primato!"), LEAF)
+            } else {
+                (
+                    trf(tr, "Primato: {}", &[&grouped(records.tower_score)]),
+                    DIM,
+                )
+            };
+            p.text((640.0, 352.0), 15.0, hex(color), Align::Center, false, text);
+        }
+        for b in self.buttons(tr) {
+            b.draw(p, mouse);
+        }
+    }
+}
+
+/// Mappa in miniatura per la scelta.
+fn draw_mini(p: &mut Painter, map: &Map, r: Rect) {
+    let (ground, road, rim, dot, water) = match map.theme {
+        Theme::Meadow => (0x6C_A0_40, 0xD8_B8_88, 0x7A_58_38, 0x2E_6A_2C, 0x40_A8_D0),
+        Theme::Desert => (0xDC_B0_70, 0xA0_6C_44, 0x74_48_2C, 0x5A_90_48, 0x40_B8_B0),
+        Theme::Snow => (0xDC_E8_F6, 0x84_8E_A6, 0x5C_66_80, 0x3E_7C_65, 0x80_C8_EC),
+        Theme::Volcano => (0x4A_3C_40, 0x9A_8C_88, 0x26_1C_20, 0x1E_16_1A, 0xFF_78_20),
+    };
+    p.round(r, 8.0, hex(ground));
+    let k = ((r.w - 12.0) / COLS as f32).min((r.h - 10.0) / ROWS as f32);
+    let o = (
+        r.center().0 - k * COLS as f32 / 2.0,
+        r.center().1 - k * ROWS as f32 / 2.0,
+    );
+    let at = |x: f32, y: f32| (o.0 + x.clamp(0.0, COLS as f32) * k, o.1 + y * k);
+    let line: Vec<(f32, f32)> = map.line.iter().map(|(x, y)| at(*x, *y)).collect();
+    p.polyline(&line, k * 1.0, hex(rim));
+    p.polyline(&line, k * 0.72, hex(road));
+    for row in 0..ROWS {
+        for c in 0..COLS {
+            let (x, y) = at(c as f32 + 0.5, row as f32 + 0.5);
+            match map.tile((c, row)) {
+                Some(Tile::Prop(_)) => p.disc(x, y, k * 0.32, hex(dot)),
+                Some(Tile::Water) => p.disc(x, y, k * 0.62, hex(water)),
+                _ => {}
+            }
+        }
+    }
+    let (first, last) = (line[0], line[line.len() - 1]);
+    p.disc(first.0, first.1, k * 0.6, hex(0xB0_60_F0));
+    p.disc(last.0, last.1, k * 0.6, hex(0x40_90_F0));
+}

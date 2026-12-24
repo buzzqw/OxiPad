@@ -11,6 +11,8 @@ pub(crate) fn update_tools_handles(msg: &Msg) -> bool {
     matches!(
         msg,
         Msg::Keybinding(..)
+            | Msg::PositionClicked
+            | Msg::ArcadeClose
             | Msg::AiClose
             | Msg::ColorPicker(..)
             | Msg::RegexTester(..)
@@ -99,6 +101,8 @@ pub(crate) fn update_tools_handles(msg: &Msg) -> bool {
 pub(crate) fn update_tools(state: &mut State, msg: Msg) -> Task<Msg> {
     match msg {
         Msg::Keybinding(edit) => return keybinding_editor::update(state, edit),
+        Msg::PositionClicked => arcade::position_clicked(state),
+        Msg::ArcadeClose => arcade::close(state),
         Msg::FindInput(query) => {
             state.find_query = query;
             refresh_find(state);

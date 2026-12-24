@@ -177,7 +177,9 @@ pub(crate) fn status_view(state: &State) -> Element<'_, Msg> {
             })
     };
     let info = status_info(state);
-    for (index, field) in statusbar::fields(&info).into_iter().enumerate() {
+    let fields = statusbar::fields(&info);
+    let position = fields.len() - 1;
+    for (index, field) in fields.into_iter().enumerate() {
         if index > 0 {
             bar = bar.push(separator());
         }
@@ -200,7 +202,7 @@ pub(crate) fn status_view(state: &State) -> Element<'_, Msg> {
             bar = bar.push(status_tooltip(state, label.into(), tip));
             continue;
         }
-        // I campi non sono cliccabili: il tooltip spiega cosa segnala il
+        // I campi non sembrano cliccabili (uno lo è: `arcade.rs`): il tooltip spiega cosa segnala il
         // valore (con la scheda PDF gli indici sono quelli dei 4 campi PDF).
         let tip = if info.pdf.is_some() {
             match index {
@@ -278,8 +280,13 @@ pub(crate) fn status_view(state: &State) -> Element<'_, Msg> {
                 ),
             }
         };
+        let label: Element<'_, Msg> = if index == position {
+            mouse_area(label).on_press(Msg::PositionClicked).into()
+        } else {
+            label.into()
+        };
         match tip {
-            Some(tip) => bar = bar.push(status_tooltip(state, label.into(), tip)),
+            Some(tip) => bar = bar.push(status_tooltip(state, label, tip)),
             None => bar = bar.push(label),
         }
     }

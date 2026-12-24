@@ -1,0 +1,16 @@
+[package]
+name = "arcade-bake"
+version = "0.1.0"
+description = "Prepara gli sprite di oxi-arcade dai modelli CC0 (KayKit) e da modelli propri."
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+gltf = "1.4"
+image = { version = "0.25", default-features = false, features = ["png"] }
+
+[profile.release]
+debug = 0
+
+[workspace]

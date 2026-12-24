@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Testi italiani dell'interfaccia senza traduzione inglese e tabelle incomplete (ADR 0019).
 
-Legge le stringhe letterali di `crates/oxi-desktop/src` (test esclusi) e
+Legge le stringhe letterali di `oxi-desktop` e `oxi-arcade` (test esclusi) e
 segnala quelle che sembrano testo per l'utente ma non hanno una voce in
 `assets/i18n/ui.en.yaml` né un valore italiano con chiave tradotta in
 `assets/i18n/en.yaml`. Inoltre verifica che ogni tabella `ui.<lang>.yaml`
@@ -77,7 +77,12 @@ def main() -> int:
         print(f"{problem}", file=sys.stderr)
     known = covered()
     missing = {}
-    for path in sorted((ROOT / "crates/oxi-desktop/src").rglob("*.rs")):
+    sources = [
+        path
+        for crate in ("oxi-desktop", "oxi-arcade")
+        for path in sorted((ROOT / "crates" / crate / "src").rglob("*.rs"))
+    ]
+    for path in sources:
         if path.name in SKIP_FILES:
             continue
         source = path.read_text()
