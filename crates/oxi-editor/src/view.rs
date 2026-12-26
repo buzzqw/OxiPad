@@ -650,9 +650,29 @@ pub fn is_app_key(key: &keyboard::Key, modifiers: keyboard::Modifiers) -> bool {
     })
 }
 
+/// Tasto effettivo, tenendo conto di Bloc Num. In `key` iced mette il tasto
+/// senza modificatori, e Bloc Num conta come tale: il 7 del tastierino arriva
+/// sempre come `Home`. Se il tasto premuto produce un carattere
+/// (`modified_key`), sul tastierino numerico vale quello.
+#[must_use]
+pub fn effective_key<'a>(
+    key: &'a keyboard::Key,
+    modified_key: &'a keyboard::Key,
+    location: keyboard::Location,
+) -> &'a keyboard::Key {
+    if location == keyboard::Location::Numpad && matches!(modified_key, keyboard::Key::Character(_))
+    {
+        modified_key
+    } else {
+        key
+    }
+}
+
 pub fn key_input(event: &keyboard::Event) -> Option<KeyInput> {
     let keyboard::Event::KeyPressed {
         key,
+        modified_key,
+        location,
         modifiers,
         text,
         ..
@@ -660,6 +680,7 @@ pub fn key_input(event: &keyboard::Event) -> Option<KeyInput> {
     else {
         return None;
     };
+    let key = effective_key(key, modified_key, *location);
     let named = |key| KeyInput {
         key,
         shift: modifiers.shift(),
@@ -1090,11 +1111,16 @@ impl Widget<Message, Theme, Renderer> for EditorWidget<'_> {
 /// Alt+Shift+freccia (senza Ctrl): selezione rettangolare da tastiera.
 fn rectangle_key(event: &keyboard::Event) -> Option<Key> {
     let keyboard::Event::KeyPressed {
-        key: keyboard::Key::Named(named),
+        key,
+        modified_key,
+        location,
         modifiers,
         ..
     } = event
     else {
+        return None;
+    };
+    let keyboard::Key::Named(named) = effective_key(key, modified_key, *location) else {
         return None;
     };
     if !(modifiers.alt() && modifiers.shift()) || modifiers.control() {
@@ -2007,8 +2033,14 @@ impl canvas::Program<Message> for Program<'_> {
                 }
                 // Tasto di una scorciatoia del profilo attivo: resta
                 // `Ignored` e arriva a `keyboard::listen` dell'applicazione.
-                if let keyboard::Event::KeyPressed { key, modifiers, .. } = event
-                    && is_app_key(key, *modifiers)
+                if let keyboard::Event::KeyPressed {
+                    key,
+                    modified_key,
+                    location,
+                    modifiers,
+                    ..
+                } = event
+                    && is_app_key(effective_key(key, modified_key, *location), *modifiers)
                 {
                     return None;
                 }
@@ -2518,6 +2550,40 @@ mod tests {
     }
 
     use super::captures_keyboard;
+
+    #[test]
+    fn numpad_types_digits_with_num_lock_and_moves_without() {
+        use keyboard::key::{Code, Physical};
+        let press = |named, code, typed: Option<&str>| {
+            let key = keyboard::Key::Named(named);
+            keyboard::Event::KeyPressed {
+                modified_key: typed.map_or(key.clone(), |t| keyboard::Key::Character(t.into())),
+                key,
+                physical_key: Physical::Code(code),
+                location: keyboard::Location::Numpad,
+                modifiers: keyboard::Modifiers::empty(),
+                text: typed.map(Into::into),
+                repeat: false,
+            }
+        };
+        for (named, code, typed, moves) in [
+            (Named::Insert, Code::Numpad0, "0", Key::Insert),
+            (Named::End, Code::Numpad1, "1", Key::End),
+            (Named::ArrowDown, Code::Numpad2, "2", Key::Down),
+            (Named::PageDown, Code::Numpad3, "3", Key::PageDown),
+            (Named::ArrowLeft, Code::Numpad4, "4", Key::Left),
+            (Named::ArrowRight, Code::Numpad6, "6", Key::Right),
+            (Named::Home, Code::Numpad7, "7", Key::Home),
+            (Named::ArrowUp, Code::Numpad8, "8", Key::Up),
+            (Named::PageUp, Code::Numpad9, "9", Key::PageUp),
+            (Named::Delete, Code::NumpadDecimal, ".", Key::Delete),
+        ] {
+            let on = key_input(&press(named, code, Some(typed))).expect("cifra");
+            assert_eq!(on.key, Key::Text(typed.into()));
+            let off = key_input(&press(named, code, None)).expect("movimento");
+            assert_eq!(off.key, moves);
+        }
+    }
 
     #[test]
     fn keyboard_is_not_captured_while_a_menu_has_it() {

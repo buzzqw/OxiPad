@@ -52,7 +52,8 @@ pub use oxi_syntax::user as user_languages;
 pub use oxi_text::{BufferError, ByteOffset, TextBuffer};
 #[cfg(feature = "view")]
 pub use view::{
-    AppKeyFilter, EditorWidget, Palette, is_app_key, key_input, mark_color, set_app_keys,
+    AppKeyFilter, EditorWidget, Palette, effective_key, is_app_key, key_input, mark_color,
+    set_app_keys,
 };
 
 #[cfg(test)]

@@ -248,6 +248,8 @@ Operations that require the whole document, such as some global transformations 
 
 The last four entries are the **Edit → Duplicate line / Delete line / Move line up / Move line down** items (writable documents only; Delete line is `Ctrl+Shift+K`). Undo/Redo require a writable document; Cut additionally requires a selection, Copy a selection, Paste/Delete a writable document, Copy file path/name a document with a path. The **Edit → Multi-cursor** submenu holds Select next/all occurrences, Add cursor above/below, Insert incremental numbers (writable only) and Remove extra cursors — see [section 12](#12-multi-cursor).
 
+**Numeric keypad**: with Num Lock on, the keypad types digits and the decimal separator; with Num Lock off, its keys move the cursor (`Home`, `End`, arrows, `PgUp`, `PgDn`) or act as `Ins`/`Del`.
+
 **Copy file path / Copy file name**: copies the full path of the current file, or just the filename (without directory), to the clipboard. Useful for pasting into a terminal or another document.
 
 **Insert date/time**: inserts the current date and time at the cursor position in ISO format `YYYY-MM-DD HH:MM:SS` (e.g. `2026-05-12 14:30:00`).

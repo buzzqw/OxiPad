@@ -582,11 +582,14 @@ pub(crate) fn update_editor(state: &mut State, msg: Msg) -> Task<Msg> {
             if let keyboard::Event::KeyPressed {
                 key,
                 modified_key,
+                location,
                 modifiers,
                 text: typed,
                 ..
             } = event
             {
+                // Tastierino con Bloc Num attivo: cifre, non frecce.
+                let key = oxi_editor::effective_key(&key, &modified_key, location).clone();
                 if let Some(keybinding) = state.keybinding.as_mut()
                     && keybinding.capturing
                 {
