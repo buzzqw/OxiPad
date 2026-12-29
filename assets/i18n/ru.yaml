@@ -2968,6 +2968,7 @@ strings:
   oxipad.tooltip.latex_ref_check: Показать неопределённые ссылки/цитаты, дублирующиеся или неиспользуемые метки
   "oxipad.tooltip.lsp_code_actions": "Быстрые действия LSP (быстрое исправление и рефакторинг)"
   "oxipad.tooltip.toggle_breadcrumbs": "Показать или скрыть хлебные крошки"
+  "oxipad.tooltip.toggle_sticky_scroll": "Закреплять вверху редактора заголовки или блоки кода, содержащие видимый текст"
   "oxipad.tooltip.toggle_panel_zoom": "Увеличьте боковую или нижнюю панель, чтобы заполнить окно."
   "tooltip.preview_synctex_continuous": "SyncTeX активен (непрерывная прокрутка): щелкните PDF-файл, чтобы перейти к исходной строке."
   "bibtex_wizard.doi_info": "Введите DOI (например, 10.1000/xyz), чтобы автоматически\nполучить библиографические данные из Crossref."

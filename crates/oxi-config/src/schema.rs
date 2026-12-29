@@ -129,6 +129,7 @@ pub const KEYS: &[KeySpec] = &[
     b("editor/fast_typing", true),
     b("editor/show_minimap", false),
     b("editor/breadcrumbs", false),
+    b("editor/sticky_scroll", false),
     b("editor/minimap_hover_preview", false),
     b("editor/typewriter_mode", false),
     b("editor/git_gutter", true),

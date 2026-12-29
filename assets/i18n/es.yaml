@@ -2933,6 +2933,7 @@ strings:
   "label.source": "Origen"
   "oxipad.tooltip.lsp_code_actions": "Acciones rápidas LSP (quickfix y refactorización)"
   "oxipad.tooltip.toggle_breadcrumbs": "Mostrar u ocultar la barra de navegación"
+  "oxipad.tooltip.toggle_sticky_scroll": "Mantener arriba del editor los títulos o bloques de código que contienen el texto visible"
   "oxipad.tooltip.toggle_panel_zoom": "Ampliar el panel lateral o inferior a toda la ventana"
   "plugin.compare.all_files": "Todos (*)"
   "plugin.compare.apply": "✅ Aplicar cambios en los editores"

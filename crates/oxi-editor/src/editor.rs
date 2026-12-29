@@ -759,6 +759,9 @@ pub struct Editor {
     show_line_numbers: bool,
     /// Margine di piegatura nel gutter (frecce per le regioni piegabili).
     show_fold_margin: bool,
+    sticky_scroll: bool,
+    /// Titoli del documento per [`Self::sticky_lines`].
+    pub(crate) section_cache: RefCell<Option<crate::sticky::Sections>>,
     show_whitespace: bool,
     show_eol: bool,
     /// Marchi colorati (`Ctrl+1..5` upstream): intervalli in byte
@@ -964,6 +967,8 @@ impl Editor {
             read_only: false,
             show_line_numbers: true,
             show_fold_margin: true,
+            sticky_scroll: false,
+            section_cache: RefCell::new(None),
             show_whitespace: false,
             show_eol: false,
             marks: Vec::new(),
@@ -1237,6 +1242,7 @@ impl Editor {
         [
             self.show_line_numbers,
             self.show_fold_margin,
+            self.sticky_scroll,
             self.show_whitespace,
             self.show_eol,
             self.typewriter_mode,
@@ -1577,6 +1583,16 @@ impl Editor {
             out.push(column);
             column += tab;
         }
+    }
+
+    /// Tiene in cima alla vista le intestazioni della sezione o del blocco
+    /// mostrato (vedi [`Self::sticky_lines`]).
+    pub fn set_sticky_scroll(&mut self, enabled: bool) {
+        self.sticky_scroll = enabled;
+    }
+
+    pub fn sticky_scroll(&self) -> bool {
+        self.sticky_scroll
     }
 
     pub fn set_show_fold_margin(&mut self, show: bool) {
@@ -4921,6 +4937,13 @@ impl Editor {
             self.top_line = visual as usize;
         } else if visual >= self.top_line as u64 + rows as u64 {
             self.top_line = (visual + 1).saturating_sub(rows as u64) as usize;
+        }
+        // Le righe fissate in cima non devono coprire il cursore.
+        while self.sticky_scroll
+            && self.top_line > 0
+            && visual < (self.top_line + self.sticky_lines().len()) as u64
+        {
+            self.top_line -= 1;
         }
         if self.typewriter_mode {
             // Zona morta: entro ±deadzone righe dal centro la vista non

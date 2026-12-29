@@ -2003,6 +2003,7 @@ fn raffica_toggle_contrastanti_non_crolla() {
         Action::ToggleLangToolbar,
         Action::ToggleStatusbar,
         Action::ToggleBreadcrumbs,
+        Action::ToggleStickyScroll,
         Action::ToggleFoldMargin,
         Action::ToggleShowWhitespace,
         Action::ToggleShowEol,

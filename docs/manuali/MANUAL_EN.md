@@ -627,13 +627,14 @@ When enabled (**View → Minimap: hover preview**, or in **Preferences → Edito
 **View → Typewriter scrolling**: when active, the cursor line is always kept vertically centered on screen. Useful for long writing sessions.
 
 ### Git Blame Inline
-**View → Git Blame inline** (`editor/git_blame_inline`): shows, below the line where the cursor is positioned, the author, relative age ("3 days ago"), and commit message of the last git commit that touched that line. The status bar also shows the blame badge for the cursor line; its tooltip includes the commit hash and, when the repository has an `origin` remote (GitHub, GitLab, Gitea, Forgejo/Codeberg), clicking opens the commit page in the browser. Only works on files inside a git repository. The companion **View → Git Changes in Margin (gutter)** (`editor/git_gutter`, on by default) marks added/modified/deleted lines in the margin.
+**View → Git Blame inline** (`editor/git_blame_inline`): shows, below the line where the cursor is positioned, the author, relative age ("3 days ago"), and commit message of the last git commit that touched that line. The status bar also shows the blame badge for the cursor line; its tooltip includes the commit hash and, when the repository has an `origin` remote (GitHub, GitLab, Gitea, Forgejo/Codeberg), clicking opens the commit page in the browser. Only works on files inside a git repository. The companion **View → Git Changes in Margin (gutter)** (`editor/git_gutter`, on by default) marks added/modified/deleted lines in the margin. Right-click a marked line to **stage**, **unstage** or **undo** just that block of changes: staging works on the file as saved, so save first; undoing happens in the editor, can be reverted with `Ctrl+Z` and reaches the disk when you save.
 
 ### Remaining View items
 
 - **Customize Toolbar…**: choose which actions appear on the toolbar (`toolbar/items`).
 - **Language Toolbar (LaTeX/Markdown)** (`Ctrl+Shift+L`, `view/lang_toolbar`): the contextual toolbar described below; off by default.
 - **Breadcrumbs** (`editor/breadcrumbs`): a navigation bar above the editor showing the symbol path at the caret.
+- **Current Section on Top** (**Preferences → Editor** or the command palette; `editor/sticky_scroll`, off by default): while scrolling, the headers that contain the visible text stay pinned at the top, up to five: headings in Markdown, `\part` … `\subparagraph` in LaTeX, enclosing blocks (class, function, loop, JSON key; found by indentation) in code. Click a pinned line to go there. Not available in plain text, Typst and documents over 64 MB.
 - **Enlarge Panel** (`view` panel zoom): enlarges the active dock panel.
 - **Dark Theme** (`theme/active` = the built-in "Dark" theme, `theme/follow_system` can follow the OS instead).
 - **Side Panel** submenu: Show side panel plus one check per left tab — File (`Ctrl+Shift+E`), Structure, Plugins, Search in Files, Project, Include, Git, JSON/XML Structure (`Ctrl+Shift+J`), Hex Viewer, Web Search, AI Assistant, FTP/SFTP/SMB Navigator — and **Side panel on the right** to move the whole column.
@@ -2828,6 +2829,7 @@ All keys of schema 1 (`crates/oxi-config/src/schema.rs`, TOML file, `schema = 1`
 | `editor/fast_typing` | true |
 | `editor/show_minimap` | false |
 | `editor/breadcrumbs` | false |
+| `editor/sticky_scroll` | false |
 | `editor/minimap_hover_preview` | false |
 | `editor/typewriter_mode` | false |
 | `editor/git_gutter` | true |

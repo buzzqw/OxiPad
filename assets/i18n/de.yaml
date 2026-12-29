@@ -2943,6 +2943,7 @@ strings:
   "label.source": "Quelle"
   "oxipad.tooltip.lsp_code_actions": "LSP-Schnellaktionen (Quickfix und Refactoring)"
   "oxipad.tooltip.toggle_breadcrumbs": "Navigationspfad ein-/ausblenden"
+  "oxipad.tooltip.toggle_sticky_scroll": "Überschriften oder Codeblöcke, die den sichtbaren Text enthalten, oben im Editor anheften"
   "oxipad.tooltip.toggle_panel_zoom": "Seiten- oder unteren Bereich auf Fenstergröße vergrößern"
   "plugin.compare.all_files": "Alle (*)"
   "plugin.compare.apply": "✅ Änderungen in die Editoren übernehmen"

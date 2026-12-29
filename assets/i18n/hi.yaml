@@ -2936,6 +2936,7 @@ strings:
   oxipad.tooltip.latex_ref_check: अपरिभाषित संदर्भ/उद्धरण, डुप्लिकेट या अप्रयुक्त लेबल सूचीबद्ध करें
   "oxipad.tooltip.lsp_code_actions": "LSP त्वरित कार्रवाई (क्विकफिक्स और रिफैक्टर)"
   "oxipad.tooltip.toggle_breadcrumbs": "ब्रेडक्रम्ब्स दिखाएँ या छिपाएँ"
+  "oxipad.tooltip.toggle_sticky_scroll": "दिख रहे पाठ वाले शीर्षक या कोड ब्लॉक को संपादक के ऊपर स्थिर रखें"
   "oxipad.tooltip.toggle_panel_zoom": "विंडो को भरने के लिए साइड या निचले पैनल को ज़ूम करें"
   "tooltip.preview_synctex_continuous": "SyncTeX सक्रिय (निरंतर स्क्रॉल): स्रोत लाइन पर जाने के लिए PDF पर क्लिक करें"
   "bibtex_wizard.doi_info": "स्वचालित रूप से एक DOI (जैसे 10.1000/xyz) दर्ज करें\nक्रॉसरेफ से ग्रंथ सूची संबंधी डेटा प्राप्त करें।"

@@ -512,6 +512,9 @@ pub(crate) fn update_panels(state: &mut State, msg: Msg) -> Task<Msg> {
                 SettingKind::Minimap => {
                     state.settings.toggle_minimap();
                 }
+                SettingKind::StickyScroll => {
+                    state.settings.toggle_sticky_scroll();
+                }
                 SettingKind::UseTabs => {
                     state.settings.toggle_use_tabs();
                 }
@@ -676,6 +679,9 @@ pub(crate) fn update_panels(state: &mut State, msg: Msg) -> Task<Msg> {
                 ),
                 SettingKind::WordWrap => on_off("A capo automatico", state.settings.word_wrap()),
                 SettingKind::Minimap => on_off("Minimappa", state.settings.show_minimap()),
+                SettingKind::StickyScroll => {
+                    on_off("Sezione corrente in alto", state.settings.sticky_scroll())
+                }
                 SettingKind::UseTabs => on_off("Usa tabulazioni", state.settings.use_tabs()),
                 SettingKind::BackupOnSave => {
                     on_off("Backup al salvataggio", state.settings.backup_on_save())

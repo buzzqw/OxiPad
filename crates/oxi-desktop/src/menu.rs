@@ -165,6 +165,7 @@ pub enum Action {
     ToggleStatusbar,
     ToggleLineNumbers,
     ToggleBreadcrumbs,
+    ToggleStickyScroll,
     TogglePanelZoom,
     ToggleFoldMargin,
     ToggleWordWrap,
@@ -489,6 +490,7 @@ impl Action {
             Self::ToggleStatusbar => Some("oxipad.tooltip.toggle_statusbar"),
             Self::ToggleLineNumbers => Some("oxipad.tooltip.toggle_line_numbers"),
             Self::ToggleBreadcrumbs => Some("oxipad.tooltip.toggle_breadcrumbs"),
+            Self::ToggleStickyScroll => Some("oxipad.tooltip.toggle_sticky_scroll"),
             Self::TogglePanelZoom => Some("oxipad.tooltip.toggle_panel_zoom"),
             Self::ToggleFoldMargin => Some("oxipad.tooltip.toggle_fold_margin"),
             Self::ToggleWordWrap => Some("oxipad.tooltip.toggle_word_wrap"),
@@ -1078,6 +1080,7 @@ pub struct Context {
     pub statusbar: bool,
     pub line_numbers: bool,
     pub breadcrumbs: bool,
+    pub sticky_scroll: bool,
     pub panel_zoom: bool,
     pub fold_margin: bool,
     pub word_wrap: bool,
@@ -1430,6 +1433,7 @@ const HIDDEN: &[&str] = &[
     "Modifica › Sposta riga giù",
     "Cerca › Sostituisci nei file…",
     "Visualizza › Barra di navigazione",
+    "Visualizza › Sezione corrente in alto",
     "Visualizza › Ingrandisci pannello",
     "Visualizza › Tema scuro",
     "Visualizza › Pannello laterale",
@@ -2381,6 +2385,12 @@ fn view_menu(ctx: &Context) -> Vec<Entry> {
         Action::ToggleBreadcrumbs,
         "",
         ctx.breadcrumbs,
+    )
+    .check(
+        "Sezione corrente in alto",
+        Action::ToggleStickyScroll,
+        "",
+        ctx.sticky_scroll,
     )
     .check(
         "Ingrandisci pannello",
@@ -4173,6 +4183,7 @@ mod tests {
             statusbar: true,
             line_numbers: true,
             breadcrumbs: false,
+            sticky_scroll: false,
             panel_zoom: false,
             fold_margin: true,
             word_wrap: false,

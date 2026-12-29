@@ -1493,6 +1493,9 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
             let value = state.settings.toggle_breadcrumbs();
             state.status = on_off("Barra di navigazione", value);
         }
+        Action::ToggleStickyScroll => {
+            return update(state, Msg::SettingToggle(SettingKind::StickyScroll));
+        }
         Action::TogglePanelZoom => {
             state.panel_zoom = !state.panel_zoom;
             state.settings.set_panel_zoom(state.panel_zoom);

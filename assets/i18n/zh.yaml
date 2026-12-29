@@ -2969,6 +2969,7 @@ strings:
   oxipad.tooltip.latex_ref_check: 列出未定义的引用/引文、重复或未使用的标签
   "oxipad.tooltip.lsp_code_actions": "LSP 快速操作（快速修复和重构）"
   "oxipad.tooltip.toggle_breadcrumbs": "显示或隐藏面包屑"
+  "oxipad.tooltip.toggle_sticky_scroll": "将包含可见文本的标题或代码块固定在编辑器顶部"
   "oxipad.tooltip.toggle_panel_zoom": "缩放侧面或底部面板以填充窗口"
   "tooltip.preview_synctex_continuous": "SyncTeX 活动（连续滚动）：单击 PDF 转到源代码行"
   "bibtex_wizard.doi_info": "输入 DOI（例如 10.1000/xyz）以自动\n从 Crossref 获取书目数据。"

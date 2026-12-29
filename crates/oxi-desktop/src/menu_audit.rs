@@ -2987,6 +2987,17 @@ fn check(
                 "breadcrumbs non disattivate al secondo click"
             );
         }
+        Action::ToggleStickyScroll => {
+            ensure!(
+                state.active_editor().unwrap().sticky_scroll(),
+                "righe fissate non attivate"
+            );
+            let _ = run_action(state, Action::ToggleStickyScroll);
+            ensure!(
+                !state.active_editor().unwrap().sticky_scroll(),
+                "righe fissate non disattivate al secondo click"
+            );
+        }
         Action::TogglePanelZoom => {
             ensure!(state.panel_zoom, "zoom pannello non attivo");
             let _ = run_action(state, Action::TogglePanelZoom);
@@ -7913,6 +7924,39 @@ fn git_marks_refresh_after_save() {
         "marcatori Git non aggiornati dopo il salvataggio"
     );
 
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+/// Il menu contestuale agisce sul solo blocco cliccato, e l'annullamento
+/// passa dall'editor (Ctrl+Z lo riporta indietro).
+#[test]
+fn git_hunks_are_staged_and_undone_from_the_editor() {
+    use crate::git_hunks::{Offer, Op, offer, run};
+    isolate_network();
+    let env = Env::new("git-blocchi");
+    let (mut state, mut rt) = fresh(&env, 1514, Doc::Tex);
+    if !state.settings.git_gutter() {
+        state.settings.toggle_git_gutter();
+    }
+    let original = fs::read_to_string(env.file("doc.tex")).unwrap();
+    commit_docs(&env);
+    let changed = format!("prima riga nuova\n{original}");
+    set_text(&mut state, &changed);
+    let task = run_action(&mut state, Action::Save);
+    drive(&mut state, task, &mut rt);
+    state.ensure_git();
+    let ops = |unstaged, staged| Some(Offer::Ops { unstaged, staged });
+    assert_eq!(offer(&state, 0), ops(true, false));
+    assert_eq!(offer(&state, 3), None, "riga senza modifiche");
+    let _ = run(&mut state, Op::Stage, 0);
+    assert_eq!(offer(&state, 0), ops(false, true), "{}", state.status);
+    let _ = run(&mut state, Op::Unstage, 0);
+    assert_eq!(offer(&state, 0), ops(true, false), "{}", state.status);
+    let _ = run(&mut state, Op::Discard, 0);
+    assert_eq!(state.active_editor().unwrap().text(), original);
+    assert_eq!(fs::read_to_string(env.file("doc.tex")).unwrap(), changed);
+    assert!(state.active_editor_mut().unwrap().undo());
+    assert_eq!(state.active_editor().unwrap().text(), changed);
     let _ = fs::remove_dir_all(&env.root);
 }
 

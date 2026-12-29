@@ -2941,6 +2941,7 @@ strings:
   "label.source": "Source"
   "oxipad.tooltip.lsp_code_actions": "Actions rapides LSP (quickfix et refactorisation)"
   "oxipad.tooltip.toggle_breadcrumbs": "Afficher ou masquer le fil d'Ariane"
+  "oxipad.tooltip.toggle_sticky_scroll": "Garder en haut de l’éditeur les titres ou blocs de code qui contiennent le texte affiché"
   "oxipad.tooltip.toggle_panel_zoom": "Agrandir le panneau latéral ou inférieur à toute la fenêtre"
   "plugin.compare.all_files": "Tous (*)"
   "plugin.compare.apply": "✅ Appliquer les modifications aux éditeurs"

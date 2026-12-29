@@ -1711,6 +1711,7 @@ strings:
   oxipad.tooltip.toggle_left_panel: Mostra o nasconde il pannello laterale
   oxipad.tooltip.toggle_line_numbers: Mostra o nasconde i numeri di riga
   oxipad.tooltip.toggle_breadcrumbs: Mostra o nascondi la barra di navigazione
+  oxipad.tooltip.toggle_sticky_scroll: Tieni in cima all'editor i titoli o i blocchi di codice che contengono il testo mostrato
   oxipad.tooltip.toggle_panel_zoom: Ingrandisci il pannello laterale o inferiore a tutto schermo
   oxipad.tooltip.toggle_math: Attiva/disattiva i delimitatori matematici
   oxipad.tooltip.toggle_minimap: Mostra o nasconde la minimappa

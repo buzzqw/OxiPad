@@ -75,6 +75,7 @@ mod file_watch;
 mod find_dock;
 mod ftp_panel;
 mod function_presets;
+mod git_hunks;
 mod git_panel;
 mod gitview;
 mod global_refs_panel;
@@ -1978,6 +1979,7 @@ enum SettingKind {
     LanguageToolAutoStart,
     WordWrap,
     Minimap,
+    StickyScroll,
     UseTabs,
     BackupOnSave,
     TrimTrailing,
@@ -5531,6 +5533,10 @@ fn editor_context_info(state: &State, clicked: Option<usize>) -> context_menu::I
             .and_then(|tab| lt_panel::entries_at(state, tab, at))
             .unwrap_or_else(|| languagetool_entries_at(&state.plugin_output, text, at)),
         engines: Some(web_search::engines(&state.settings)),
+        git: clicked.and_then(|_| {
+            let line = editor.cursor_position_of(ByteOffset(at as u64)).0;
+            Some((line, git_hunks::offer(state, line)?))
+        }),
     }
 }
 

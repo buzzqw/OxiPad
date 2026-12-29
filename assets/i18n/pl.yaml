@@ -2951,6 +2951,7 @@ strings:
   "label.source": "Źródło"
   "oxipad.tooltip.lsp_code_actions": "Szybkie akcje LSP (quickfix i refaktoryzacja)"
   "oxipad.tooltip.toggle_breadcrumbs": "Pokaż lub ukryj ścieżkę nawigacji"
+  "oxipad.tooltip.toggle_sticky_scroll": "Przypnij u góry edytora nagłówki lub bloki kodu zawierające widoczny tekst"
   "oxipad.tooltip.toggle_panel_zoom": "Powiększ panel boczny lub dolny na całe okno"
   "plugin.compare.all_files": "Wszystkie (*)"
   "plugin.compare.apply": "✅ Zastosuj zmiany w edytorach"

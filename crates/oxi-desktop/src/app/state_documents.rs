@@ -784,6 +784,7 @@ impl State {
             statusbar: self.settings.statusbar(),
             line_numbers: self.settings.show_line_numbers(),
             breadcrumbs: self.settings.breadcrumbs_enabled(),
+            sticky_scroll: self.settings.sticky_scroll(),
             panel_zoom: self.panel_zoom,
             fold_margin: self.settings.show_fold_margin(),
             word_wrap: self.settings.word_wrap(),

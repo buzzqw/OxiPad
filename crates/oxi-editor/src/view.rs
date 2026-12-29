@@ -1307,6 +1307,7 @@ impl Program<'_> {
                 .map(|index| fold_markers[index].1)
         };
 
+        let pinned = editor.sticky_lines();
         if editor.word_wrap() && editor.wrap_width() > 0 {
             let top = editor.top_line();
             let total = editor.visual_line_count();
@@ -1323,6 +1324,11 @@ impl Program<'_> {
             let first_highlighted_line = editor.top_logical_line();
             let mut indent_guides = Vec::new();
             for visual in top..end {
+                // Coperta da una riga fissata: il canvas disegna i testi
+                // sopra i fondi, quindi non basta dipingerci sopra.
+                if visual - top < pinned.len() as u64 {
+                    continue;
+                }
                 let (line, row_in_line) = editor.line_at_visual_row(visual);
                 let y = (visual - top) as f32 * row_h;
                 // Colonne assolute -> x relative alla riga visuale:
@@ -1510,7 +1516,7 @@ impl Program<'_> {
                 {
                     let (caret_line, column) = editor.cursor_position_of(selection.head);
                     let visual = editor.visual_row_of(selection.head);
-                    if (top..end).contains(&visual) {
+                    if (top + pinned.len() as u64..end).contains(&visual) {
                         let within = visual - editor.visual_row_for_line(caret_line);
                         let row_start = editor.visual_row_start(caret_line, within);
                         let caret_x = text_x + column.saturating_sub(row_start) as f32 * cell_w;
@@ -1523,6 +1529,7 @@ impl Program<'_> {
                 }
             }
             paint_editor_overlays(editor, frame, bounds, text_x, row_h, cell_w);
+            self.paint_sticky(frame, bounds, &pinned, columns);
             paint_scrollbars(editor, palette, frame, bounds);
             return;
         }
@@ -1546,6 +1553,9 @@ impl Program<'_> {
             }
             let y = drawn_rows as f32 * row_h;
             drawn_rows += 1;
+            if drawn_rows <= pinned.len() {
+                continue;
+            }
             let dim =
                 dim_range.is_some_and(|(first, last)| line < first as u64 || line > last as u64);
             let text_color = if dim { palette.dim_text } else { palette.text };
@@ -1723,8 +1733,11 @@ impl Program<'_> {
                 {
                     let cursor_y = (top..line)
                         .filter(|row| !editor.is_line_folded(*row as usize))
-                        .count() as f32
-                        * row_h;
+                        .count();
+                    if cursor_y < pinned.len() {
+                        continue;
+                    }
+                    let cursor_y = cursor_y as f32 * row_h;
                     frame.fill_rectangle(
                         Point::new(column_x(column) - 1.0, cursor_y),
                         Size::new(2.0, row_h),
@@ -1735,7 +1748,87 @@ impl Program<'_> {
         }
 
         paint_editor_overlays(editor, frame, bounds, text_x, row_h, cell_w);
+        self.paint_sticky(frame, bounds, &pinned, columns);
         paint_scrollbars(editor, palette, frame, bounds);
+    }
+
+    /// Intestazioni fissate in cima, sul fondo del margine e con una linea
+    /// che le separa dal testo.
+    fn paint_sticky(&self, frame: &mut Frame, bounds: Rectangle, pinned: &[u64], columns: usize) {
+        if pinned.is_empty() {
+            return;
+        }
+        let editor = self.editor;
+        let palette = &self.palette;
+        let metrics = editor.metrics();
+        let font = font_for_family(metrics.font_family.as_deref());
+        let row_h = metrics.row_height;
+        let text_x = editor.text_origin_x();
+        let left = editor.left_column();
+        let digits = editor.gutter_digits();
+        let height = pinned.len() as f32 * row_h;
+        frame.fill_rectangle(
+            Point::ORIGIN,
+            Size::new(bounds.width, height),
+            palette.gutter_background,
+        );
+        frame.fill_rectangle(
+            Point::new(0.0, height - 1.0),
+            Size::new(bounds.width, 1.0),
+            palette.guide,
+        );
+        for (row, &line) in pinned.iter().enumerate() {
+            let y = row as f32 * row_h;
+            let mut write = |content: String, x: f32, color: Color, font: Font| {
+                frame.fill_text(Text {
+                    content,
+                    position: Point::new(x, y),
+                    color,
+                    size: Pixels(metrics.pixel_size()),
+                    line_height: LineHeight::Absolute(Pixels(row_h)),
+                    font,
+                    shaping: Shaping::Advanced,
+                    ..Text::default()
+                });
+            };
+            if editor.show_line_numbers() {
+                write(
+                    format!("{:>digits$}", line + 1),
+                    metrics.padding,
+                    palette.gutter_text,
+                    font,
+                );
+            }
+            let column_x =
+                |column: u64| text_x + column.saturating_sub(left) as f32 * metrics.char_width;
+            #[cfg(feature = "highlight")]
+            if let Some(spans) = editor.highlight_lines(line, line).first()
+                && !spans.is_empty()
+            {
+                for run in editor.styled_runs(line, left as usize, columns, spans) {
+                    write(
+                        run.text,
+                        column_x(run.column),
+                        palette.syntax.color(run.class),
+                        styled_font(
+                            font,
+                            palette.syntax.bold(run.class),
+                            palette.syntax.italic(run.class),
+                        ),
+                    );
+                }
+                continue;
+            }
+            for (column, content) in editor.plain_runs(line, left as usize, columns) {
+                write(content, column_x(column), palette.text, font);
+            }
+        }
+    }
+
+    /// Riga fissata sotto il puntatore.
+    fn sticky_at(&self, position: Point) -> Option<u64> {
+        let row = (position.y / self.editor.metrics().row_height).max(0.0) as usize;
+        self.editor.sticky_lines().get(row).copied()
     }
 }
 
@@ -1816,6 +1909,18 @@ impl canvas::Program<Message> for Program<'_> {
                         canvas::Action::publish(Message::ScrollToColumn(column)).and_capture(),
                     );
                 }
+                // Clic su un'intestazione fissata: porta il cursore lì.
+                if let Some(line) = self.sticky_at(position) {
+                    state.last_click = None;
+                    return Some(
+                        canvas::Action::publish(Message::Click {
+                            line,
+                            column: 0,
+                            extend: false,
+                        })
+                        .and_capture(),
+                    );
+                }
                 // Clic nel margine di piegatura: piega/espande la regione.
                 if editor.show_fold_margin()
                     && position.x >= editor.fold_margin_left()
@@ -1894,12 +1999,20 @@ impl canvas::Program<Message> for Program<'_> {
             }
             iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Middle)) => {
                 let position = cursor.position_in(bounds)?;
+                // Il testo coperto dalle righe fissate non si può indicare.
+                if self.sticky_at(position).is_some() {
+                    return None;
+                }
                 state.focused = true;
                 let (line, column) = editor.cell_at(position.x, position.y);
                 Some(canvas::Action::publish(Message::MiddleClick { line, column }).and_capture())
             }
             iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) => {
                 let position = cursor.position_in(bounds)?;
+                // Il testo coperto dalle righe fissate non si può indicare.
+                if self.sticky_at(position).is_some() {
+                    return None;
+                }
                 Some(
                     canvas::Action::publish(Message::ContextMenu {
                         x: position.x,
@@ -2100,6 +2213,10 @@ impl canvas::Program<Message> for Program<'_> {
     ) -> mouse::Interaction {
         if _state.text_drag.is_some_and(|(_, moved)| moved) {
             mouse::Interaction::Grabbing
+        } else if let Some(position) = cursor.position_in(bounds)
+            && self.sticky_at(position).is_some()
+        {
+            mouse::Interaction::Pointer
         } else if cursor.is_over(bounds) {
             mouse::Interaction::Text
         } else {

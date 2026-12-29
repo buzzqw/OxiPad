@@ -31,6 +31,8 @@ pub(crate) struct Info {
     pub language_tool: Vec<(usize, usize, String, Vec<String>)>,
     /// Motori di «Cerca su…» `(nome, url)`; `None` = i sei integrati.
     pub engines: Option<Vec<(String, String)>>,
+    /// Blocco di modifiche Git alla riga del clic.
+    pub git: Option<(u64, crate::git_hunks::Offer)>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -59,6 +61,8 @@ pub(crate) enum Cmd {
         query: String,
     },
     Ai(AiAsk),
+    /// Operazione sul blocco Git alla riga (da 0).
+    GitHunk(crate::git_hunks::Op, u64),
     /// Voce di un menu a comparsa: indice nell'elenco aperto.
     Popup(usize),
 }
@@ -203,6 +207,33 @@ pub(crate) fn items(info: &Info) -> Vec<Entry> {
         out.push(Entry::Sep);
         out.push(item("Aggiungi al dizionario", Cmd::SpellAdd(word.clone())));
         out.push(item("Ignora tutto", Cmd::SpellIgnore(word.clone())));
+        out.push(Entry::Sep);
+    }
+    if let Some((line, offer)) = info.git {
+        use crate::git_hunks::{Offer, Op};
+        match offer {
+            Offer::SaveFirst => out.push(Entry::Note("(blocco Git: salva prima il file)".into())),
+            Offer::Ops { unstaged, staged } => {
+                if unstaged {
+                    out.push(item(
+                        "Aggiungi il blocco allo stage",
+                        Cmd::GitHunk(Op::Stage, line),
+                    ));
+                }
+                if staged {
+                    out.push(item(
+                        "Togli il blocco dallo stage",
+                        Cmd::GitHunk(Op::Unstage, line),
+                    ));
+                }
+                if unstaged && !info.read_only {
+                    out.push(item(
+                        "Annulla le modifiche del blocco",
+                        Cmd::GitHunk(Op::Discard, line),
+                    ));
+                }
+            }
+        }
         out.push(Entry::Sep);
     }
     if crate::tabular_text::parse(&info.selection).is_some() {
@@ -439,6 +470,7 @@ pub(crate) fn run(state: &mut State, cmd: Cmd) -> Task<Msg> {
     state.set_editor_keyboard(true);
     let msg = match cmd {
         Cmd::Run(action) => return crate::run_action(state, *action),
+        Cmd::GitHunk(op, line) => return crate::git_hunks::run(state, op, line),
         Cmd::Tab(action, tab) => Msg::TabContextRun(*action, tab),
         Cmd::TabWordWrap(tab) => crate::Msg::TabWordWrap(tab),
         Cmd::SpellReplace(start, end, text) => Msg::SpellReplace(start, end, text),

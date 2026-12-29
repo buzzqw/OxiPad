@@ -580,6 +580,12 @@ pub(crate) fn view(state: &State) -> Element<'_, Msg> {
                         ),
                         settings_toggle_row(
                             c,
+                            "Sezione corrente in alto",
+                            settings.sticky_scroll(),
+                            SettingKind::StickyScroll
+                        ),
+                        settings_toggle_row(
+                            c,
                             "Usa tabulazioni (invece di spazi)",
                             settings.use_tabs(),
                             SettingKind::UseTabs

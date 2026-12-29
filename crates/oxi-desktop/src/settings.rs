@@ -266,6 +266,18 @@ impl AppSettings {
         value
     }
 
+    /// Intestazioni della sezione o del blocco corrente in cima
+    /// all'editor, default spente.
+    pub fn sticky_scroll(&self) -> bool {
+        self.file.get_bool("editor/sticky_scroll").unwrap_or(false)
+    }
+
+    pub fn toggle_sticky_scroll(&mut self) -> bool {
+        let value = !self.sticky_scroll();
+        self.set("editor/sticky_scroll", SettingValue::Bool(value));
+        value
+    }
+
     pub fn minimap_hover_preview(&self) -> bool {
         self.file
             .get_bool("editor/minimap_hover_preview")
@@ -2702,6 +2714,7 @@ fn apply_metrics(settings: &AppSettings, editor: &mut Editor) {
     editor.set_metrics(metrics);
     editor.set_show_line_numbers(settings.show_line_numbers());
     editor.set_show_fold_margin(settings.show_fold_margin());
+    editor.set_sticky_scroll(settings.sticky_scroll());
     editor.set_show_whitespace(settings.show_whitespace());
     editor.set_show_eol(settings.show_eol());
     editor.set_typewriter_mode(settings.typewriter_mode());

@@ -36,6 +36,7 @@ mod editor;
 #[cfg(feature = "highlight")]
 pub mod highlight;
 mod line_index;
+mod sticky;
 #[cfg(feature = "view")]
 mod view;
 mod wrap_index;
