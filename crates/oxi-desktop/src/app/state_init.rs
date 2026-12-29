@@ -448,6 +448,7 @@ impl State {
             structure_scroll: (0.0, 0.0),
             completion_latex_cache: None,
             latex_index_job: None,
+            word_index_job: None,
             latex_index_cost: Duration::ZERO,
             completion_word_index: HashMap::new(),
             terminal_input: String::new(),

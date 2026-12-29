@@ -481,7 +481,7 @@ const WORDS_REFRESH: std::time::Duration = std::time::Duration::from_millis(1500
 const MAX_WORD_PATCHES: usize = 512;
 
 /// Blocchi di ~32 KB chiusi dopo un `\n`: una parola non attraversa mai
-/// due blocchi, e dopo un inserimento i confini a valle si riallineano.
+/// due blocchi. L'ultimo arriva a 48 KB invece di lasciare un avanzo.
 fn word_chunks(text: &str) -> impl Iterator<Item = &str> {
     let mut start = 0usize;
     std::iter::from_fn(move || {
@@ -489,7 +489,7 @@ fn word_chunks(text: &str) -> impl Iterator<Item = &str> {
             return None;
         }
         let target = start + WORD_CHUNK_BYTES;
-        let end = if target >= text.len() {
+        let end = if target + WORD_CHUNK_BYTES / 2 >= text.len() {
             text.len()
         } else {
             text.as_bytes()[target..]
@@ -532,6 +532,18 @@ impl WordIndex {
         self.revision
     }
 
+    /// Indice completo costruito fuori dal thread dell'interfaccia. Non è
+    /// legato a una revisione: il primo aggiornamento confronta i blocchi
+    /// col testo attuale e rianalizza solo quelli diversi.
+    #[must_use]
+    pub fn detached(text: &str) -> Self {
+        let mut index = Self::default();
+        index.update_from(text, 0, 0);
+        let _ = index.words();
+        index.revision = None;
+        index
+    }
+
     /// Come [`Self::update`], sapendo che i primi `unchanged` byte sono
     /// quelli dell'ultima revisione vista: quei blocchi non si rileggono.
     pub fn update_from(&mut self, text: &str, revision: u64, unchanged: usize) {
@@ -550,9 +562,33 @@ impl WordIndex {
             start += len;
             kept += 1;
         }
+        // Dal fondo: i blocchi dopo la modifica restano quelli di prima.
+        // Ridividendo da capo, un confine spostato di una riga spostava
+        // tutti i successivi: mezzo documento riletto (40 ms su 2,5 MB)
+        // ogni qualche decina di tasti.
+        let mut tail = self.chunks.len();
+        let mut stop = text.len();
+        while tail > kept {
+            let (hash, len) = self.chunks[tail - 1];
+            let Some(from) = stop.checked_sub(len).filter(|from| *from >= start) else {
+                break;
+            };
+            // Il confine deve seguire ancora un a capo.
+            if from > start && text.as_bytes()[from - 1] != b'\n' {
+                break;
+            }
+            if !text
+                .get(from..stop)
+                .is_some_and(|chunk| chunk_hash(chunk) == hash)
+            {
+                break;
+            }
+            stop = from;
+            tail -= 1;
+        }
         let mut fresh = Vec::new();
         let mut delta: HashMap<u64, i64> = HashMap::new();
-        for chunk in word_chunks(&text[start..]) {
+        for chunk in word_chunks(&text[start..stop]) {
             let hash = chunk_hash(chunk);
             self.chunk_counts
                 .entry(hash)
@@ -560,7 +596,7 @@ impl WordIndex {
             *delta.entry(hash).or_default() += 1;
             fresh.push((hash, chunk.len()));
         }
-        for (hash, _) in &self.chunks[kept..] {
+        for (hash, _) in &self.chunks[kept..tail] {
             *delta.entry(*hash).or_default() -= 1;
         }
         // Differenza per parola: fra il blocco vecchio e il nuovo cambiano
@@ -591,8 +627,7 @@ impl WordIndex {
             }
             apply_count(lower, word.to_lowercase(), change);
         }
-        self.chunks.truncate(kept);
-        self.chunks.append(&mut fresh);
+        self.chunks.splice(kept..tail, fresh);
         // Solo i blocchi presenti: la memoria non cresce con le modifiche.
         let live: HashSet<u64> = self.chunks.iter().map(|(hash, _)| *hash).collect();
         self.chunk_counts.retain(|hash, _| live.contains(hash));
@@ -2339,6 +2374,46 @@ mod tests {
         index.update_from("ultima riga", 9, 0);
         index.words_built = None;
         assert_eq!(*index.words(), ["riga", "ultima"]);
+    }
+
+    #[test]
+    fn typing_rereads_only_the_edited_chunk() {
+        // Righe di lunghezza diversa: i confini non si riallineano da soli.
+        let mut text = String::new();
+        for line in 0..12_000usize {
+            text.push_str(&"parola ".repeat(1 + line * 7 % 23));
+            text.push_str(&format!("riga{line}\n"));
+        }
+        let mut index = WordIndex::default();
+        index.update(&text, 1);
+        let at = text[..text.len() / 2].rfind(' ').unwrap();
+        for step in 0..600usize {
+            let before: Vec<u64> = index.chunks.iter().map(|(hash, _)| *hash).collect();
+            text.insert_str(at, if step % 40 == 39 { "\n" } else { "x" });
+            index.update_from(&text, step as u64 + 2, at);
+            let changed = index
+                .chunks
+                .iter()
+                .filter(|(hash, _)| !before.contains(hash))
+                .count();
+            assert!(changed <= 2, "tasto {step}: {changed} blocchi riletti");
+        }
+        assert_eq!(*index.counts(), extract_word_counts(&text));
+        // Togliere l'a capo che chiude un blocco unisce due parole.
+        let first = index.chunks[0].1;
+        text.remove(first - 1);
+        index.update_from(&text, 900, first - 1);
+        assert_eq!(*index.counts(), extract_word_counts(&text));
+    }
+
+    #[test]
+    fn detached_index_catches_up_with_later_edits() {
+        let mut text = "alfa beta gamma\n".repeat(9_000);
+        let mut index = WordIndex::detached(&text);
+        assert_eq!(index.revision(), None);
+        text.insert_str(70_000, " delta ");
+        index.update_from(&text, 0, 0);
+        assert_eq!(*index.counts(), extract_word_counts(&text));
     }
 
     #[test]

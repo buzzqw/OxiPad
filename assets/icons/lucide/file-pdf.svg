@@ -12,6 +12,10 @@
 >
   <path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z" />
   <path d="M14 2v5a1 1 0 0 0 1 1h5" />
-  <text x="12" y="18" font-size="6.5" font-family="sans-serif" font-weight="bold"
-        text-anchor="middle" stroke="none" fill="currentColor">PDF</text>
+  <!-- "PDF" as strokes: SVG text would make the renderer read every system font. -->
+  <g stroke-width="1.1" stroke-linecap="butt" stroke-linejoin="miter">
+    <path d="M6.6 18.2v-4.6h1.3a1.4 1.4 0 0 1 0 2.8H6.6" />
+    <path d="M11 17.6v-4h.7a2 2 0 0 1 0 4z" />
+    <path d="M15.6 18.2v-4.6h2.6M15.6 15.9h2.2" />
+  </g>
 </svg>

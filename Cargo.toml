@@ -110,6 +110,8 @@ codegen-units = 16
 incremental = true
 
 # Renderer software di iced con tre correzioni di velocità, a parità di
-# pixel: vedi vendor/iced_tiny_skia/OXIPAD.md.
+# pixel, e renderer GPU che non rilegge i font per le icone: vedi OXIPAD.md
+# nelle due cartelle.
 [patch.crates-io]
 iced_tiny_skia = { path = "vendor/iced_tiny_skia" }
+iced_wgpu = { path = "vendor/iced_wgpu" }

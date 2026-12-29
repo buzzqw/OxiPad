@@ -107,6 +107,33 @@ that place the cursor). "Before" is the version preceding both passes.
   reasons, the pixel test and how to update or drop it are in
   `vendor/iced_tiny_skia/OXIPAD.md`.
 
+## Startup and first-key pass (2026-12-29)
+
+Xvfb, software rendering, about 2,500 installed font files (2,172 of them
+Noto), medians of 10 starts; typing on a 2.5 MB Markdown file. "Before" is the
+1.0.167 release build, "after" the slightly slower `fast` profile.
+
+| What | Before | After |
+|---|---|---|
+| Start, no session | 0.25 s | 0.18 s |
+| Start, real session (2.5 MB `.md` active, 3 MB unsaved `.tex`) | 0.40 s | 0.36 s |
+| Font files opened at start | about 5,070 | about 2,540 |
+| First key after placing the cursor | 58 ms | under 8 ms |
+| Worst key while typing | 39 ms | 3.3 ms |
+
+- Icons: the SVG renderers read every system font to draw the first icon.
+  They now do it only for an SVG with text, and the one icon with text
+  (`file-pdf.svg`) uses paths. **Decision:** this needs a patched copy of
+  `iced_wgpu` next to `iced_tiny_skia`; see `vendor/iced_wgpu/OXIPAD.md`.
+- Word index: after an edit the blocks that follow it keep their boundaries.
+  A boundary moving by one line used to shift all the next ones, so half of
+  the document was read again every few dozen keys.
+- Word and LaTeX indexes of documents over 256 KB are prepared in background
+  at the first click or cursor movement. Typing before they are ready builds
+  them at once, as before.
+- Left: the single font scan that the text engine needs (about 0.06 s here).
+  With a GPU, start time was not measured.
+
 ## P0 — verified freezes and per-keystroke costs
 
 1. **Synchronous Git gutter/blame in `update()`** — `ensure_git()` →

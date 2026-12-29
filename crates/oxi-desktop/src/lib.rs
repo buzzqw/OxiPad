@@ -2575,6 +2575,8 @@ struct State {
     completion_latex_cache: Option<(TabId, u64, Instant, Arc<LatexIndex>)>,
     /// Ricostruzione dell'indice LaTeX in sottofondo (scheda, revisione).
     latex_index_job: Option<(TabId, u64, LatexIndexReceiver)>,
+    /// Primo indice delle parole di una scheda, costruito in sottofondo.
+    word_index_job: Option<(TabId, std::sync::mpsc::Receiver<completion::WordIndex>)>,
     /// Durata dell'ultima ricostruzione in sottofondo dell'indice LaTeX.
     latex_index_cost: Duration,
     /// Cache parole documento (tab, revisione).

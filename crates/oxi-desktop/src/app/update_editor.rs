@@ -331,6 +331,13 @@ pub(crate) fn update_editor(state: &mut State, msg: Msg) -> Task<Msg> {
                 }
                 return Task::none();
             }
+            if match &action {
+                EditorMsg::Click { .. } => true,
+                EditorMsg::Key(input) => !matches!(input.key, oxi_editor::Key::Text(_)),
+                _ => false,
+            } {
+                state.warm_completion();
+            }
             if matches!(action, EditorMsg::Click { .. } | EditorMsg::Drag { .. }) {
                 state.set_editor_keyboard(true);
                 state.terminal_focused = false;

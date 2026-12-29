@@ -87,33 +87,27 @@ impl Cache {
     fn load(&mut self, handle: &Handle) -> Option<&usvg::Tree> {
         let id = handle.id();
 
-        // TODO: Reuse `cosmic-text` font database
-        if self.fontdb.is_none() {
-            let mut fontdb = usvg::fontdb::Database::new();
-            fontdb.load_system_fonts();
-
-            self.fontdb = Some(Arc::new(fontdb));
-        }
-
-        let options = usvg::Options {
-            fontdb: self
-                .fontdb
-                .as_ref()
-                .expect("fontdb must be initialized")
-                .clone(),
-            ..usvg::Options::default()
-        };
-
         if let hash_map::Entry::Vacant(entry) = self.trees.entry(id) {
+            // OxiPad: system fonts are read only for an SVG with text.
+            let fontdb = &mut self.fontdb;
+            let mut parse = |data: &[u8]| {
+                let mut options = usvg::Options::default();
+                if may_have_text(data) {
+                    options.fontdb = fontdb
+                        .get_or_insert_with(|| {
+                            let mut fontdb = usvg::fontdb::Database::new();
+                            fontdb.load_system_fonts();
+                            Arc::new(fontdb)
+                        })
+                        .clone();
+                }
+                usvg::Tree::from_data(data, &options).ok()
+            };
             let svg = match handle.data() {
                 Data::Path(path) => {
-                    fs::read_to_string(path).ok().and_then(|contents| {
-                        usvg::Tree::from_str(&contents, &options).ok()
-                    })
+                    fs::read(path).ok().and_then(|data| parse(&data))
                 }
-                Data::Bytes(bytes) => {
-                    usvg::Tree::from_data(bytes, &options).ok()
-                }
+                Data::Bytes(bytes) => parse(bytes),
             };
 
             let _ = entry.insert(svg);
@@ -231,5 +225,30 @@ impl std::fmt::Debug for Cache {
             .field("rasters", &self.rasters)
             .field("raster_hits", &self.raster_hits)
             .finish_non_exhaustive()
+    }
+}
+
+/// OxiPad: whether the SVG can contain a text element, with or without a
+/// namespace prefix. Compressed files (gzip) and entity declarations, whose
+/// content is not visible here, count as text.
+fn may_have_text(data: &[u8]) -> bool {
+    data.starts_with(&[0x1f, 0x8b])
+        || data.windows(8).any(|part| part == b"<!ENTITY")
+        || data
+            .windows(5)
+            .any(|part| part == b"<text" || part == b":text")
+}
+
+#[cfg(test)]
+mod text_tests {
+    use super::may_have_text;
+
+    #[test]
+    fn fonts_are_needed_only_for_text() {
+        assert!(!may_have_text(b"<svg class=\"file-text\"><path/></svg>"));
+        assert!(may_have_text(b"<svg><text x=\"1\">PDF</text></svg>"));
+        assert!(may_have_text(b"<s:svg><s:text>PDF</s:text></s:svg>"));
+        assert!(may_have_text(b"<!DOCTYPE svg [<!ENTITY a 'b'>]><svg/>"));
+        assert!(may_have_text(&[0x1f, 0x8b, 8, 0]));
     }
 }

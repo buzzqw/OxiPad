@@ -649,6 +649,53 @@ impl State {
         ))
     }
 
+    /// Prepara in sottofondo gli indici del completamento della scheda
+    /// attiva, al primo clic o spostamento del cursore: costruirli al primo
+    /// tasto lo fermava 60 ms su un documento da 2,5 MB. Chi legge soltanto
+    /// non li paga; chi scrive prima che siano pronti li costruisce subito.
+    pub(crate) fn warm_completion(&mut self) {
+        const WORTH_BYTES: usize = 256 * 1024;
+        if self.word_index_job.is_some() || !self.settings.autocomplete_enabled() {
+            return;
+        }
+        let Some(tab) = self.active() else { return };
+        if self.completion_word_index.contains_key(&tab) {
+            return;
+        }
+        let Some(editor) = self.documents.get(&tab) else {
+            return;
+        };
+        if editor.is_piecewise() || editor.is_read_only() || editor.len_bytes() < WORTH_BYTES {
+            return;
+        }
+        let text = editor.text().to_string();
+        let revision = editor.revision();
+        // Gli indici delle schede chiuse non servono più.
+        self.completion_word_index
+            .retain(|tab, _| self.documents.contains_key(tab));
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = sender.send(completion::WordIndex::detached(&text));
+        });
+        self.word_index_job = Some((tab, receiver));
+        // L'indice LaTeX, se non c'è ancora per questa scheda.
+        let cached = matches!(&self.completion_latex_cache, Some((cached, ..)) if *cached == tab);
+        if !cached
+            && self.latex_index_job.is_none()
+            && let Some((path, text)) = self.active_latex_text()
+            && text.len() <= LATEX_INDEX_MAX_BYTES
+        {
+            let (sender, receiver) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let started = Instant::now();
+                let files = super::state_latex::latex_source_files(path.as_deref(), &text);
+                let index = Arc::new(build_latex_index(path, text, files));
+                let _ = sender.send((index, started.elapsed()));
+            });
+            self.latex_index_job = Some((tab, revision, receiver));
+        }
+    }
+
     /// Indice delle parole della scheda, portato alla revisione attuale.
     pub(crate) fn completion_word_index(
         &mut self,
@@ -659,6 +706,15 @@ impl State {
         // (sarebbe una copia e una scansione di tutto il testo).
         if editor.is_piecewise() {
             return None;
+        }
+        if self
+            .word_index_job
+            .as_ref()
+            .is_some_and(|(job, _)| *job == tab)
+            && let Some((_, receiver)) = self.word_index_job.take()
+            && let Ok(index) = receiver.try_recv()
+        {
+            self.completion_word_index.entry(tab).or_insert(index);
         }
         let index = self.completion_word_index.entry(tab).or_default();
         let unchanged = index

@@ -12,11 +12,13 @@ leaves the pixels identical:
    canvas text.
 3. `text.rs`, `blit`: opaque glyphs are blended directly instead of through
    the generic shader pipeline.
+4. `vector.rs`, `Cache::load`: system fonts are read only for an SVG that
+   contains text. Upstream reads every installed font file for the first icon.
 
 Pixel test (not part of the workspace tests):
 
 ```bash
-nice -n 19 cargo test --manifest-path vendor/iced_tiny_skia/Cargo.toml --target-dir target/vendor --lib
+nice -n 19 cargo test --manifest-path vendor/iced_tiny_skia/Cargo.toml --target-dir target/vendor --lib --features svg
 ```
 
 When updating iced: copy the matching version here, reapply the marked
