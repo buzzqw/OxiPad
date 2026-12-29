@@ -419,6 +419,9 @@ pub(crate) fn tab_items(tab: TabId, has_path: bool, wrap_on: bool) -> Vec<Entry>
         ),
         entry("Apri terminale qui", Action::ToolsOpenTerminal, has_path),
         Entry::Sep,
+        entry("Clona documento", Action::CloneDocument, true),
+        // Extra di OxiPad.
+        Entry::Sep,
         {
             let mut wrap = item(
                 "A capo automatico (questo documento)",
@@ -429,7 +432,6 @@ pub(crate) fn tab_items(tab: TabId, has_path: bool, wrap_on: bool) -> Vec<Entry>
             }
             wrap
         },
-        entry("Clona documento", Action::CloneDocument, true),
     ]
 }
 

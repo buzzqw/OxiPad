@@ -79,7 +79,7 @@ def main() -> int:
     missing = {}
     sources = [
         path
-        for crate in ("oxi-desktop", "oxi-arcade", "oxi-completion")
+        for crate in ("oxi-desktop", "oxi-arcade", "oxi-completion", "oxi-git")
         for path in sorted((ROOT / "crates" / crate / "src").rglob("*.rs"))
     ]
     for path in sources:

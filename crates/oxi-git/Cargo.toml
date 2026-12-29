@@ -1,0 +1,13 @@
+[package]
+name = "oxi-git"
+version = "1.0.0"
+description = "Git through the system command: status, diff marks, blame, branches, single change blocks."
+edition.workspace = true
+rust-version = "1.88"
+license.workspace = true
+authors.workspace = true
+publish = false
+
+[dependencies]
+oxi-build = { path = "../oxi-build" }
+oxi-editor = { path = "../oxi-editor" }

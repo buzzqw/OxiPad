@@ -1037,6 +1037,418 @@ pub fn print_pdf(
     document.finish().unwrap_or_else(|_| blank_pdf())
 }
 
+/// Un collegamento cliccabile della pagina (annotazione `/Link`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct PdfLink {
+    /// Rettangolo in punti PDF: `[x0, y0, x1, y1]` con origine in basso
+    /// a sinistra (coordinate PDF native).
+    pub rect: [f32; 4],
+    /// URL esterno (`/A << /URI ... >>`), se presente.
+    pub uri: Option<String>,
+    /// Pagina di destinazione 0-based (`/Dest` esplicita o nominata).
+    pub dest_page: Option<usize>,
+}
+
+/// Profondità massima di risoluzione di una destinazione nominata:
+/// oltre, una dest ciclica (nome che rimanda a sé stesso) viene
+/// abbandonata invece di causare uno stack overflow.
+const MAX_DEST_DEPTH: usize = 16;
+
+/// Risolve un valore `/Dest`: riferimento pagina diretto, array
+/// destinazione, oppure nome (stringa) da cercare nel name tree.
+fn resolve_dest(
+    doc: &lopdf::Document,
+    pages: &[lopdf::ObjectId],
+    dest: &lopdf::Object,
+) -> Option<usize> {
+    resolve_dest_at_depth(doc, pages, dest, 0)
+}
+
+fn resolve_dest_at_depth(
+    doc: &lopdf::Document,
+    pages: &[lopdf::ObjectId],
+    dest: &lopdf::Object,
+    depth: usize,
+) -> Option<usize> {
+    if depth >= MAX_DEST_DEPTH {
+        return None;
+    }
+    match dest {
+        // Riferimento alla pagina, oppure a un oggetto destinazione
+        // (array o dizionario) da seguire.
+        lopdf::Object::Reference(id) => pages.iter().position(|page| page == id).or_else(|| {
+            doc.get_object(*id)
+                .ok()
+                .and_then(|object| resolve_dest_at_depth(doc, pages, object, depth + 1))
+        }),
+        lopdf::Object::Array(items) => items.first().and_then(|first| {
+            first
+                .as_reference()
+                .ok()
+                .and_then(|id| pages.iter().position(|page| page == &id))
+        }),
+        lopdf::Object::Name(name) | lopdf::Object::String(name, _) => {
+            let catalog = doc.catalog().ok()?;
+            fn deref_dict<'a>(
+                doc: &'a lopdf::Document,
+                object: &'a lopdf::Object,
+            ) -> Option<&'a lopdf::Dictionary> {
+                doc.dereference(object)
+                    .ok()
+                    .and_then(|(_, object)| object.as_dict().ok())
+            }
+            let deref = |object| deref_dict(doc, object);
+            // Albero dei nomi `/Names /Dests` (con `/Kids`), poi il
+            // vecchio dizionario `/Dests` del catalogo (PDF 1.1).
+            let from_tree = catalog
+                .get(b"Names")
+                .ok()
+                .and_then(deref)
+                .and_then(|names| names.get(b"Dests").ok())
+                .and_then(deref)
+                .and_then(|root| name_tree_lookup(doc, root, name, 0));
+            let found = from_tree.or_else(|| {
+                catalog
+                    .get(b"Dests")
+                    .ok()
+                    .and_then(deref)
+                    .and_then(|dests| dests.get(name).ok())
+            })?;
+            resolve_dest_at_depth(doc, pages, found, depth + 1)
+        }
+        lopdf::Object::Dictionary(dict) => dict
+            .get(b"D")
+            .ok()
+            .and_then(|dest| resolve_dest_at_depth(doc, pages, dest, depth + 1)),
+        _ => None,
+    }
+}
+
+/// Un glifo del testo della pagina.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PdfGlyph {
+    pub text: String,
+    /// `[x0, y0, x1, y1]` in punti, origine in alto a sinistra.
+    pub rect: [f32; 4],
+}
+
+/// Unisce i glifi in righe di testo (per la ricerca e la copia): un salto
+/// verticale apre una riga nuova, uno spazio orizzontale ampio inserisce
+/// uno spazio. Restituisce il testo e, per ogni carattere, l'indice del
+/// glifo da cui viene (`usize::MAX` per spazi e a capo aggiunti).
+pub fn glyphs_to_text(glyphs: &[PdfGlyph]) -> (String, Vec<usize>) {
+    let mut text = String::new();
+    let mut owners = Vec::new();
+    let mut previous: Option<&PdfGlyph> = None;
+    for (index, glyph) in glyphs.iter().enumerate() {
+        if let Some(last) = previous {
+            let height = (last.rect[3] - last.rect[1]).max(1.0);
+            let same_line = (glyph.rect[1] - last.rect[1]).abs() < height * 0.5;
+            if !same_line {
+                text.push('\n');
+                owners.push(usize::MAX);
+            } else if glyph.rect[0] - last.rect[2] > height * 0.15
+                && !last.text.ends_with(' ')
+                && !glyph.text.starts_with(' ')
+            {
+                text.push(' ');
+                owners.push(usize::MAX);
+            }
+        }
+        for ch in glyph.text.chars() {
+            text.push(ch);
+            owners.push(index);
+        }
+        previous = Some(glyph);
+    }
+    (text, owners)
+}
+
+/// `Device` di hayro che non disegna: raccoglie i glifi con il loro
+/// rettangolo (glifi a 1000 unità per em, come i contorni di hayro).
+#[derive(Default)]
+struct TextDevice {
+    glyphs: Vec<PdfGlyph>,
+}
+
+impl<'a> hayro::hayro_interpret::Device<'a> for TextDevice {
+    fn draw_path(
+        &mut self,
+        _: &hayro::kurbo::BezPath,
+        _: hayro::hayro_interpret::DrawProps<'a>,
+        _: &hayro::hayro_interpret::DrawMode,
+    ) {
+    }
+
+    fn push_clip_path(&mut self, _: &hayro::hayro_interpret::ClipPath) {}
+
+    fn push_transparency_group(
+        &mut self,
+        _: f32,
+        _: Option<hayro::hayro_interpret::SoftMask<'a>>,
+        _: hayro::hayro_interpret::BlendMode,
+        _: bool,
+        _: bool,
+    ) {
+    }
+
+    fn draw_glyph_run(
+        &mut self,
+        glyph_run: &hayro::hayro_interpret::font::GlyphRun<'_, 'a>,
+        props: hayro::hayro_interpret::DrawProps<'a>,
+        _: &hayro::hayro_interpret::DrawMode,
+    ) {
+        use hayro::hayro_interpret::font::Glyph;
+        use hayro::hayro_interpret::hayro_cmap::BfString;
+        for glyph in glyph_run.glyphs() {
+            let text = match glyph.as_unicode() {
+                Some(BfString::Char(ch)) => ch.to_string(),
+                Some(BfString::String(text)) => text,
+                None => continue,
+            };
+            let advance = match &**glyph {
+                Glyph::Outline(outline) => outline.advance_width(),
+                Glyph::Type3(type3) => type3.advance_width(),
+            }
+            .filter(|advance| *advance > 0.0)
+            .unwrap_or(500.0);
+            let transform = props.transform * glyph.transform();
+            let corners = [
+                (0.0, -200.0),
+                (f64::from(advance), -200.0),
+                (0.0, 800.0),
+                (f64::from(advance), 800.0),
+            ]
+            .map(|(x, y)| transform * hayro::kurbo::Point::new(x, y));
+            let xs = corners.map(|point| point.x as f32);
+            let ys = corners.map(|point| point.y as f32);
+            let min = |values: [f32; 4]| values.into_iter().fold(f32::INFINITY, f32::min);
+            let max = |values: [f32; 4]| values.into_iter().fold(f32::NEG_INFINITY, f32::max);
+            self.glyphs.push(PdfGlyph {
+                text,
+                rect: [min(xs), min(ys), max(xs), max(ys)],
+            });
+        }
+    }
+
+    fn draw_image(
+        &mut self,
+        _: hayro::hayro_interpret::Image<'a, '_>,
+        _: hayro::hayro_interpret::ImageDrawProps<'a>,
+    ) {
+    }
+
+    fn pop_clip(&mut self) {}
+
+    fn pop_transparency_group(&mut self) {}
+}
+
+/// Cerca `key` in un albero dei nomi PDF (`/Names` a coppie, `/Kids`
+/// per i sottoalberi), con profondità limitata contro i cicli.
+fn name_tree_lookup<'a>(
+    doc: &'a lopdf::Document,
+    node: &'a lopdf::Dictionary,
+    key: &[u8],
+    depth: usize,
+) -> Option<&'a lopdf::Object> {
+    if depth >= MAX_DEST_DEPTH {
+        return None;
+    }
+    let deref = |object: &'a lopdf::Object| -> &'a lopdf::Object {
+        doc.dereference(object).map_or(object, |(_, object)| object)
+    };
+    if let Ok(names) = node
+        .get(b"Names")
+        .map(deref)
+        .and_then(lopdf::Object::as_array)
+    {
+        let mut i = 0;
+        while i + 1 < names.len() {
+            let matches = match deref(&names[i]) {
+                lopdf::Object::String(candidate, _) | lopdf::Object::Name(candidate) => {
+                    candidate.as_slice() == key
+                }
+                _ => false,
+            };
+            if matches {
+                return Some(deref(&names[i + 1]));
+            }
+            i += 2;
+        }
+    }
+    let kids = node
+        .get(b"Kids")
+        .map(deref)
+        .and_then(lopdf::Object::as_array)
+        .ok()?;
+    for kid in kids {
+        let Ok(kid) = deref(kid).as_dict() else {
+            continue;
+        };
+        // `/Limits [primo ultimo]`: si scende solo dove la chiave può stare.
+        if let Ok(limits) = kid
+            .get(b"Limits")
+            .map(deref)
+            .and_then(lopdf::Object::as_array)
+            && let (Some(low), Some(high)) = (limits.first(), limits.get(1))
+            && let (Ok(low), Ok(high)) = (deref(low).as_str(), deref(high).as_str())
+            && (key < low || key > high)
+        {
+            continue;
+        }
+        if let Some(found) = name_tree_lookup(doc, kid, key, depth + 1) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+/// Link cliccabili di una pagina (0-based), in ordine di annotazione.
+pub fn page_links(bytes: &[u8], page_index: usize) -> Result<Vec<PdfLink>, PdfError> {
+    let doc =
+        lopdf::Document::load_from(bytes).map_err(|error| PdfError::Parse(format!("{error:?}")))?;
+    let page_ids: Vec<lopdf::ObjectId> = doc.get_pages().into_values().collect();
+    let page = *page_ids.get(page_index).ok_or(PdfError::Empty)?;
+    page_links_in_doc(&doc, &page_ids, page)
+}
+
+fn page_links_in_doc(
+    doc: &lopdf::Document,
+    page_ids: &[lopdf::ObjectId],
+    page_id: lopdf::ObjectId,
+) -> Result<Vec<PdfLink>, PdfError> {
+    let annotations = doc
+        .get_page_annotations(page_id)
+        .map_err(|error| PdfError::Parse(format!("{error:?}")))?;
+    let mut links = Vec::new();
+    for annot in annotations {
+        let subtype = annot
+            .get(b"Subtype")
+            .ok()
+            .and_then(|object| object.as_name().ok());
+        if subtype != Some(b"Link".as_slice()) {
+            continue;
+        }
+        let Some(rect_obj) = annot.get(b"Rect").ok().and_then(|o| o.as_array().ok()) else {
+            continue;
+        };
+        if rect_obj.len() < 4 {
+            continue;
+        }
+        let mut rect = [0f32; 4];
+        let mut valid = true;
+        for (slot, value) in rect.iter_mut().zip(rect_obj.iter()) {
+            match value.as_f32().or_else(|_| value.as_i64().map(|i| i as f32)) {
+                Ok(number) => *slot = number,
+                Err(_) => {
+                    valid = false;
+                    break;
+                }
+            }
+        }
+        if !valid || rect.iter().any(|value| !value.is_finite()) {
+            continue;
+        }
+        // L'azione può essere un dizionario (`/A <<...>>`) o un array di
+        // azioni: `/URI` per i link esterni, `/D` per le destinazioni
+        // interne (GoTo). Il `/Dest` diretto sull'annotazione è la forma
+        // più vecchia; molti PDF usano solo l'azione.
+        let action = annot.get(b"A").ok().and_then(|action| {
+            let action = doc.dereference(action).map_or(action, |(_, object)| object);
+            action.as_dict().ok().or_else(|| {
+                action
+                    .as_array()
+                    .ok()
+                    .and_then(|actions| actions.first())
+                    .and_then(|first| first.as_dict().ok())
+            })
+        });
+        let uri = action
+            .and_then(|action| action.get(b"URI").ok())
+            .and_then(|uri| uri.as_str().ok())
+            .map(|bytes| String::from_utf8_lossy(bytes).into_owned());
+        let dest_page = if uri.is_some() {
+            None
+        } else if let Some(dest) = action.and_then(|action| action.get(b"D").ok()) {
+            resolve_dest(doc, page_ids, dest)
+        } else {
+            annot
+                .get(b"Dest")
+                .ok()
+                .and_then(|dest| resolve_dest(doc, page_ids, dest))
+        };
+        links.push(PdfLink {
+            rect,
+            uri,
+            dest_page,
+        });
+    }
+    Ok(links)
+}
+
+/// Encode PNG in un passaggio (usato ovunque al posto di
+/// encode+decode+encode sui percorsi di preview).
+fn encode_png(img: &image::DynamicImage) -> Result<Vec<u8>, PdfError> {
+    let mut out = Vec::new();
+    img.write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
+        .map_err(|error| PdfError::Render(error.to_string()))?;
+    Ok(out)
+}
+
+/// Come [`content_bounds_png`] ma sul bitmap grezzo (niente decode).
+/// Scansione sui chunk RGBA: divisioni solo per i pixel di contenuto.
+fn content_bounds_image(img: &image::DynamicImage) -> Option<(u32, u32, u32, u32)> {
+    let rgba = img.as_rgba8()?;
+    let width = rgba.width();
+    let raw = rgba.as_raw();
+    let mut bounds: Option<(u32, u32, u32, u32)> = None;
+    for (index, pixel) in raw.as_chunks::<4>().0.iter().enumerate() {
+        if pixel[0] < 248 || pixel[1] < 248 || pixel[2] < 248 {
+            let x = (index as u32) % width;
+            let y = (index as u32) / width;
+            let entry = bounds.get_or_insert((x, y, x + 1, y + 1));
+            entry.0 = entry.0.min(x);
+            entry.1 = entry.1.min(y);
+            entry.2 = entry.2.max(x + 1);
+            entry.3 = entry.3.max(y + 1);
+        }
+    }
+    bounds
+}
+
+/// Bounding box (pixel, `[x0, y0, x1, y1]` inclusivo-esclusivo) dei pixel
+/// non bianchi di un PNG renderizzato; `None` se la pagina è vuota.
+#[must_use]
+pub fn content_bounds_png(png: &[u8]) -> Option<(u32, u32, u32, u32)> {
+    let img = image::load_from_memory(png).ok()?;
+    let rgb = img.to_rgb8();
+    let (width, height) = (rgb.width(), rgb.height());
+    let mut bounds: Option<(u32, u32, u32, u32)> = None;
+    for y in 0..height {
+        for x in 0..width {
+            let pixel = rgb.get_pixel(x, y);
+            if pixel[0] < 248 || pixel[1] < 248 || pixel[2] < 248 {
+                let entry = bounds.get_or_insert((x, y, x + 1, y + 1));
+                entry.0 = entry.0.min(x);
+                entry.1 = entry.1.min(y);
+                entry.2 = entry.2.max(x + 1);
+                entry.3 = entry.3.max(y + 1);
+            }
+        }
+    }
+    bounds
+}
+
+/// Margini di auto-crop (punti: alto, basso, sinistra, destra) dai blocchi
+/// di contenuto della pagina, con 15 pt di margine come upstream
+/// (`page.get_text("blocks")` + padding 15). `None` se pagina vuota.
+pub fn autocrop_margins(
+    bytes: &[u8],
+    page_index: usize,
+) -> Result<Option<(f32, f32, f32, f32)>, PdfError> {
+    PdfDocument::open_render_only(bytes.to_vec())?.autocrop_margins(page_index)
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -1600,416 +2012,4 @@ mod tests {
         assert!(looks_like_pdf(&minimal_pdf()));
         assert!(!looks_like_pdf(b"nope"));
     }
-}
-
-/// Un collegamento cliccabile della pagina (annotazione `/Link`).
-#[derive(Debug, Clone, PartialEq)]
-pub struct PdfLink {
-    /// Rettangolo in punti PDF: `[x0, y0, x1, y1]` con origine in basso
-    /// a sinistra (coordinate PDF native).
-    pub rect: [f32; 4],
-    /// URL esterno (`/A << /URI ... >>`), se presente.
-    pub uri: Option<String>,
-    /// Pagina di destinazione 0-based (`/Dest` esplicita o nominata).
-    pub dest_page: Option<usize>,
-}
-
-/// Profondità massima di risoluzione di una destinazione nominata:
-/// oltre, una dest ciclica (nome che rimanda a sé stesso) viene
-/// abbandonata invece di causare uno stack overflow.
-const MAX_DEST_DEPTH: usize = 16;
-
-/// Risolve un valore `/Dest`: riferimento pagina diretto, array
-/// destinazione, oppure nome (stringa) da cercare nel name tree.
-fn resolve_dest(
-    doc: &lopdf::Document,
-    pages: &[lopdf::ObjectId],
-    dest: &lopdf::Object,
-) -> Option<usize> {
-    resolve_dest_at_depth(doc, pages, dest, 0)
-}
-
-fn resolve_dest_at_depth(
-    doc: &lopdf::Document,
-    pages: &[lopdf::ObjectId],
-    dest: &lopdf::Object,
-    depth: usize,
-) -> Option<usize> {
-    if depth >= MAX_DEST_DEPTH {
-        return None;
-    }
-    match dest {
-        // Riferimento alla pagina, oppure a un oggetto destinazione
-        // (array o dizionario) da seguire.
-        lopdf::Object::Reference(id) => pages.iter().position(|page| page == id).or_else(|| {
-            doc.get_object(*id)
-                .ok()
-                .and_then(|object| resolve_dest_at_depth(doc, pages, object, depth + 1))
-        }),
-        lopdf::Object::Array(items) => items.first().and_then(|first| {
-            first
-                .as_reference()
-                .ok()
-                .and_then(|id| pages.iter().position(|page| page == &id))
-        }),
-        lopdf::Object::Name(name) | lopdf::Object::String(name, _) => {
-            let catalog = doc.catalog().ok()?;
-            fn deref_dict<'a>(
-                doc: &'a lopdf::Document,
-                object: &'a lopdf::Object,
-            ) -> Option<&'a lopdf::Dictionary> {
-                doc.dereference(object)
-                    .ok()
-                    .and_then(|(_, object)| object.as_dict().ok())
-            }
-            let deref = |object| deref_dict(doc, object);
-            // Albero dei nomi `/Names /Dests` (con `/Kids`), poi il
-            // vecchio dizionario `/Dests` del catalogo (PDF 1.1).
-            let from_tree = catalog
-                .get(b"Names")
-                .ok()
-                .and_then(deref)
-                .and_then(|names| names.get(b"Dests").ok())
-                .and_then(deref)
-                .and_then(|root| name_tree_lookup(doc, root, name, 0));
-            let found = from_tree.or_else(|| {
-                catalog
-                    .get(b"Dests")
-                    .ok()
-                    .and_then(deref)
-                    .and_then(|dests| dests.get(name).ok())
-            })?;
-            resolve_dest_at_depth(doc, pages, found, depth + 1)
-        }
-        lopdf::Object::Dictionary(dict) => dict
-            .get(b"D")
-            .ok()
-            .and_then(|dest| resolve_dest_at_depth(doc, pages, dest, depth + 1)),
-        _ => None,
-    }
-}
-
-/// Un glifo del testo della pagina.
-#[derive(Debug, Clone, PartialEq)]
-pub struct PdfGlyph {
-    pub text: String,
-    /// `[x0, y0, x1, y1]` in punti, origine in alto a sinistra.
-    pub rect: [f32; 4],
-}
-
-/// Unisce i glifi in righe di testo (per la ricerca e la copia): un salto
-/// verticale apre una riga nuova, uno spazio orizzontale ampio inserisce
-/// uno spazio. Restituisce il testo e, per ogni carattere, l'indice del
-/// glifo da cui viene (`usize::MAX` per spazi e a capo aggiunti).
-pub fn glyphs_to_text(glyphs: &[PdfGlyph]) -> (String, Vec<usize>) {
-    let mut text = String::new();
-    let mut owners = Vec::new();
-    let mut previous: Option<&PdfGlyph> = None;
-    for (index, glyph) in glyphs.iter().enumerate() {
-        if let Some(last) = previous {
-            let height = (last.rect[3] - last.rect[1]).max(1.0);
-            let same_line = (glyph.rect[1] - last.rect[1]).abs() < height * 0.5;
-            if !same_line {
-                text.push('\n');
-                owners.push(usize::MAX);
-            } else if glyph.rect[0] - last.rect[2] > height * 0.15
-                && !last.text.ends_with(' ')
-                && !glyph.text.starts_with(' ')
-            {
-                text.push(' ');
-                owners.push(usize::MAX);
-            }
-        }
-        for ch in glyph.text.chars() {
-            text.push(ch);
-            owners.push(index);
-        }
-        previous = Some(glyph);
-    }
-    (text, owners)
-}
-
-/// `Device` di hayro che non disegna: raccoglie i glifi con il loro
-/// rettangolo (glifi a 1000 unità per em, come i contorni di hayro).
-#[derive(Default)]
-struct TextDevice {
-    glyphs: Vec<PdfGlyph>,
-}
-
-impl<'a> hayro::hayro_interpret::Device<'a> for TextDevice {
-    fn draw_path(
-        &mut self,
-        _: &hayro::kurbo::BezPath,
-        _: hayro::hayro_interpret::DrawProps<'a>,
-        _: &hayro::hayro_interpret::DrawMode,
-    ) {
-    }
-
-    fn push_clip_path(&mut self, _: &hayro::hayro_interpret::ClipPath) {}
-
-    fn push_transparency_group(
-        &mut self,
-        _: f32,
-        _: Option<hayro::hayro_interpret::SoftMask<'a>>,
-        _: hayro::hayro_interpret::BlendMode,
-        _: bool,
-        _: bool,
-    ) {
-    }
-
-    fn draw_glyph_run(
-        &mut self,
-        glyph_run: &hayro::hayro_interpret::font::GlyphRun<'_, 'a>,
-        props: hayro::hayro_interpret::DrawProps<'a>,
-        _: &hayro::hayro_interpret::DrawMode,
-    ) {
-        use hayro::hayro_interpret::font::Glyph;
-        use hayro::hayro_interpret::hayro_cmap::BfString;
-        for glyph in glyph_run.glyphs() {
-            let text = match glyph.as_unicode() {
-                Some(BfString::Char(ch)) => ch.to_string(),
-                Some(BfString::String(text)) => text,
-                None => continue,
-            };
-            let advance = match &**glyph {
-                Glyph::Outline(outline) => outline.advance_width(),
-                Glyph::Type3(type3) => type3.advance_width(),
-            }
-            .filter(|advance| *advance > 0.0)
-            .unwrap_or(500.0);
-            let transform = props.transform * glyph.transform();
-            let corners = [
-                (0.0, -200.0),
-                (f64::from(advance), -200.0),
-                (0.0, 800.0),
-                (f64::from(advance), 800.0),
-            ]
-            .map(|(x, y)| transform * hayro::kurbo::Point::new(x, y));
-            let xs = corners.map(|point| point.x as f32);
-            let ys = corners.map(|point| point.y as f32);
-            let min = |values: [f32; 4]| values.into_iter().fold(f32::INFINITY, f32::min);
-            let max = |values: [f32; 4]| values.into_iter().fold(f32::NEG_INFINITY, f32::max);
-            self.glyphs.push(PdfGlyph {
-                text,
-                rect: [min(xs), min(ys), max(xs), max(ys)],
-            });
-        }
-    }
-
-    fn draw_image(
-        &mut self,
-        _: hayro::hayro_interpret::Image<'a, '_>,
-        _: hayro::hayro_interpret::ImageDrawProps<'a>,
-    ) {
-    }
-
-    fn pop_clip(&mut self) {}
-
-    fn pop_transparency_group(&mut self) {}
-}
-
-/// Cerca `key` in un albero dei nomi PDF (`/Names` a coppie, `/Kids`
-/// per i sottoalberi), con profondità limitata contro i cicli.
-fn name_tree_lookup<'a>(
-    doc: &'a lopdf::Document,
-    node: &'a lopdf::Dictionary,
-    key: &[u8],
-    depth: usize,
-) -> Option<&'a lopdf::Object> {
-    if depth >= MAX_DEST_DEPTH {
-        return None;
-    }
-    let deref = |object: &'a lopdf::Object| -> &'a lopdf::Object {
-        doc.dereference(object).map_or(object, |(_, object)| object)
-    };
-    if let Ok(names) = node
-        .get(b"Names")
-        .map(deref)
-        .and_then(lopdf::Object::as_array)
-    {
-        let mut i = 0;
-        while i + 1 < names.len() {
-            let matches = match deref(&names[i]) {
-                lopdf::Object::String(candidate, _) | lopdf::Object::Name(candidate) => {
-                    candidate.as_slice() == key
-                }
-                _ => false,
-            };
-            if matches {
-                return Some(deref(&names[i + 1]));
-            }
-            i += 2;
-        }
-    }
-    let kids = node
-        .get(b"Kids")
-        .map(deref)
-        .and_then(lopdf::Object::as_array)
-        .ok()?;
-    for kid in kids {
-        let Ok(kid) = deref(kid).as_dict() else {
-            continue;
-        };
-        // `/Limits [primo ultimo]`: si scende solo dove la chiave può stare.
-        if let Ok(limits) = kid
-            .get(b"Limits")
-            .map(deref)
-            .and_then(lopdf::Object::as_array)
-            && let (Some(low), Some(high)) = (limits.first(), limits.get(1))
-            && let (Ok(low), Ok(high)) = (deref(low).as_str(), deref(high).as_str())
-            && (key < low || key > high)
-        {
-            continue;
-        }
-        if let Some(found) = name_tree_lookup(doc, kid, key, depth + 1) {
-            return Some(found);
-        }
-    }
-    None
-}
-
-/// Link cliccabili di una pagina (0-based), in ordine di annotazione.
-pub fn page_links(bytes: &[u8], page_index: usize) -> Result<Vec<PdfLink>, PdfError> {
-    let doc =
-        lopdf::Document::load_from(bytes).map_err(|error| PdfError::Parse(format!("{error:?}")))?;
-    let page_ids: Vec<lopdf::ObjectId> = doc.get_pages().into_values().collect();
-    let page = *page_ids.get(page_index).ok_or(PdfError::Empty)?;
-    page_links_in_doc(&doc, &page_ids, page)
-}
-
-fn page_links_in_doc(
-    doc: &lopdf::Document,
-    page_ids: &[lopdf::ObjectId],
-    page_id: lopdf::ObjectId,
-) -> Result<Vec<PdfLink>, PdfError> {
-    let annotations = doc
-        .get_page_annotations(page_id)
-        .map_err(|error| PdfError::Parse(format!("{error:?}")))?;
-    let mut links = Vec::new();
-    for annot in annotations {
-        let subtype = annot
-            .get(b"Subtype")
-            .ok()
-            .and_then(|object| object.as_name().ok());
-        if subtype != Some(b"Link".as_slice()) {
-            continue;
-        }
-        let Some(rect_obj) = annot.get(b"Rect").ok().and_then(|o| o.as_array().ok()) else {
-            continue;
-        };
-        if rect_obj.len() < 4 {
-            continue;
-        }
-        let mut rect = [0f32; 4];
-        let mut valid = true;
-        for (slot, value) in rect.iter_mut().zip(rect_obj.iter()) {
-            match value.as_f32().or_else(|_| value.as_i64().map(|i| i as f32)) {
-                Ok(number) => *slot = number,
-                Err(_) => {
-                    valid = false;
-                    break;
-                }
-            }
-        }
-        if !valid || rect.iter().any(|value| !value.is_finite()) {
-            continue;
-        }
-        // L'azione può essere un dizionario (`/A <<...>>`) o un array di
-        // azioni: `/URI` per i link esterni, `/D` per le destinazioni
-        // interne (GoTo). Il `/Dest` diretto sull'annotazione è la forma
-        // più vecchia; molti PDF usano solo l'azione.
-        let action = annot.get(b"A").ok().and_then(|action| {
-            let action = doc.dereference(action).map_or(action, |(_, object)| object);
-            action.as_dict().ok().or_else(|| {
-                action
-                    .as_array()
-                    .ok()
-                    .and_then(|actions| actions.first())
-                    .and_then(|first| first.as_dict().ok())
-            })
-        });
-        let uri = action
-            .and_then(|action| action.get(b"URI").ok())
-            .and_then(|uri| uri.as_str().ok())
-            .map(|bytes| String::from_utf8_lossy(bytes).into_owned());
-        let dest_page = if uri.is_some() {
-            None
-        } else if let Some(dest) = action.and_then(|action| action.get(b"D").ok()) {
-            resolve_dest(doc, page_ids, dest)
-        } else {
-            annot
-                .get(b"Dest")
-                .ok()
-                .and_then(|dest| resolve_dest(doc, page_ids, dest))
-        };
-        links.push(PdfLink {
-            rect,
-            uri,
-            dest_page,
-        });
-    }
-    Ok(links)
-}
-
-/// Encode PNG in un passaggio (usato ovunque al posto di
-/// encode+decode+encode sui percorsi di preview).
-fn encode_png(img: &image::DynamicImage) -> Result<Vec<u8>, PdfError> {
-    let mut out = Vec::new();
-    img.write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
-        .map_err(|error| PdfError::Render(error.to_string()))?;
-    Ok(out)
-}
-
-/// Come [`content_bounds_png`] ma sul bitmap grezzo (niente decode).
-/// Scansione sui chunk RGBA: divisioni solo per i pixel di contenuto.
-fn content_bounds_image(img: &image::DynamicImage) -> Option<(u32, u32, u32, u32)> {
-    let rgba = img.as_rgba8()?;
-    let width = rgba.width();
-    let raw = rgba.as_raw();
-    let mut bounds: Option<(u32, u32, u32, u32)> = None;
-    for (index, pixel) in raw.as_chunks::<4>().0.iter().enumerate() {
-        if pixel[0] < 248 || pixel[1] < 248 || pixel[2] < 248 {
-            let x = (index as u32) % width;
-            let y = (index as u32) / width;
-            let entry = bounds.get_or_insert((x, y, x + 1, y + 1));
-            entry.0 = entry.0.min(x);
-            entry.1 = entry.1.min(y);
-            entry.2 = entry.2.max(x + 1);
-            entry.3 = entry.3.max(y + 1);
-        }
-    }
-    bounds
-}
-
-/// Bounding box (pixel, `[x0, y0, x1, y1]` inclusivo-esclusivo) dei pixel
-/// non bianchi di un PNG renderizzato; `None` se la pagina è vuota.
-#[must_use]
-pub fn content_bounds_png(png: &[u8]) -> Option<(u32, u32, u32, u32)> {
-    let img = image::load_from_memory(png).ok()?;
-    let rgb = img.to_rgb8();
-    let (width, height) = (rgb.width(), rgb.height());
-    let mut bounds: Option<(u32, u32, u32, u32)> = None;
-    for y in 0..height {
-        for x in 0..width {
-            let pixel = rgb.get_pixel(x, y);
-            if pixel[0] < 248 || pixel[1] < 248 || pixel[2] < 248 {
-                let entry = bounds.get_or_insert((x, y, x + 1, y + 1));
-                entry.0 = entry.0.min(x);
-                entry.1 = entry.1.min(y);
-                entry.2 = entry.2.max(x + 1);
-                entry.3 = entry.3.max(y + 1);
-            }
-        }
-    }
-    bounds
-}
-
-/// Margini di auto-crop (punti: alto, basso, sinistra, destra) dai blocchi
-/// di contenuto della pagina, con 15 pt di margine come upstream
-/// (`page.get_text("blocks")` + padding 15). `None` se pagina vuota.
-pub fn autocrop_margins(
-    bytes: &[u8],
-    page_index: usize,
-) -> Result<Option<(f32, f32, f32, f32)>, PdfError> {
-    PdfDocument::open_render_only(bytes.to_vec())?.autocrop_margins(page_index)
 }

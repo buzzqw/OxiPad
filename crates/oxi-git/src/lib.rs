@@ -4,6 +4,8 @@
 //! una volta per documento e lascia vuoto il risultato fuori da un
 //! repository o quando git non è installato (la vista resta utilizzabile).
 
+pub mod hunks;
+
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::Command;

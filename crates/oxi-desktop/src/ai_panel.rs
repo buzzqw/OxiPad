@@ -1435,7 +1435,8 @@ fn finish(state: &mut State) {
     let elapsed = running.started.elapsed().as_secs_f64();
     // Velocità esatta dai server locali, altrimenti stimata sul tempo.
     let speed = running.speed.or_else(|| {
-        (running.output_tokens > 0 && elapsed > 0.0).then(|| running.output_tokens as f64 / elapsed)
+        (running.output_tokens > 0 && elapsed > 0.0)
+            .then_some(running.output_tokens as f64 / elapsed)
     });
     let mut status = format!("✓ {} — {elapsed:.1}s", state.ai.model);
     if let Some(usage) = &running.usage {

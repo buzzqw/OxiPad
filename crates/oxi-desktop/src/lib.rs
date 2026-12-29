@@ -38,6 +38,7 @@ use oxi_completion::{
     matching as completion_match,
 };
 use oxi_editor::{ByteOffset, Editor, HighlightMode, Message as EditorMsg, Palette, Selection};
+use oxi_git as gitview;
 use oxi_latex::index::{IndexedSource, LatexIndex};
 use oxi_latex_project::{collect_included_files, resolve_project_root};
 use oxi_lsp::{CompletionItem, LspDiagnostic, LspServer};
@@ -77,7 +78,6 @@ mod ftp_panel;
 mod function_presets;
 mod git_hunks;
 mod git_panel;
-mod gitview;
 mod global_refs_panel;
 mod hex_edit;
 mod hex_view;

@@ -2765,8 +2765,8 @@ Every top-level menu and submenu, with each entry. Shortcuts are the ones bound 
 | Manual | `` |  |
 | About OxiPad... | `` |  |
 | Check for Updates... | `` |  |
-| **Rust extra:** Open the Project on GitHub... | | |
 | Support the Project (PayPal)... | `` |  |
+| **Rust extra:** Open the Project on GitHub... | | |
 | **Rust extra:** Keyboard Shortcuts | | |
 | **Rust extra:** Command Palette… (Ctrl+Shift+P) | | |
 

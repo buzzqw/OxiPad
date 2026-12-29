@@ -970,10 +970,8 @@ mod tests {
     #[test]
     fn four_rows_clear_together_and_the_stack_falls() {
         let mut rules = Rules::new(1);
-        for y in ALL - 4..ALL {
-            for x in 1..COLS {
-                rules.grid[y][x] = Some(1);
-            }
+        for row in &mut rules.grid[ALL - 4..ALL] {
+            row[1..COLS].fill(Some(1));
         }
         rules.grid[ALL - 5][5] = Some(3);
         rules.piece = Piece::new(0);

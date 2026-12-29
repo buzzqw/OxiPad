@@ -2778,9 +2778,7 @@ fn tools_menu(ctx: &Context) -> Vec<Entry> {
     let doc = ctx.has_doc;
     let writable = doc && !ctx.read_only;
     let mut b = Builder::new();
-    b.item("Palette comandi…", Action::Palette, "Ctrl+Shift+P")
-        .sep()
-        .when(writable, "Registra macro", Action::ToolsMacroRecord, "")
+    b.when(writable, "Registra macro", Action::ToolsMacroRecord, "")
         .when(writable, "Ferma registrazione", Action::ToolsMacroStop, "")
         .when(doc, "Esegui macro", Action::ToolsMacroPlay, "")
         .when(doc, "Esegui macro N volte...", Action::ToolsMacroPlayN, "")
@@ -2884,7 +2882,9 @@ fn tools_menu(ctx: &Context) -> Vec<Entry> {
         )
         .sub("Macro salvate", saved_macros(ctx))
         .sep()
-        .item("Apri impostazioni (file)…", Action::OpenSettingsFile, "");
+        .item("Apri impostazioni (file)…", Action::OpenSettingsFile, "")
+        .sep()
+        .item("Palette comandi…", Action::Palette, "Ctrl+Shift+P");
     b.build()
 }
 
@@ -3962,17 +3962,17 @@ fn help_menu() -> Vec<Entry> {
         .item("Controlla aggiornamenti...", Action::CheckUpdates, "")
         .sep()
         .item(
-            "Apri il progetto su GitHub...",
-            Action::OpenProjectGitHub,
-            "",
-        )
-        .item(
             "Supporta il progetto (PayPal)...",
             Action::SupportProject,
             "",
         )
         // Extra di OxiPad.
         .sep()
+        .item(
+            "Apri il progetto su GitHub...",
+            Action::OpenProjectGitHub,
+            "",
+        )
         .item("Scorciatoie da tastiera", Action::Shortcuts, "")
         .item("Palette comandi…", Action::Palette, "");
     b.build()

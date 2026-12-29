@@ -772,7 +772,15 @@ fn context_menus_match_the_live_reference() {
         &context_menu::tab_items(TabId(0), true, false),
         &mut tab,
     );
-    assert_eq!(tab, upstream_context("scheda"), "menu della scheda");
+    // Le aggiunte di OxiPad solo in coda, come nella barra dei menu.
+    let upstream = upstream_context("scheda");
+    let (same, extra) = tab.split_at(upstream.len().min(tab.len()));
+    assert_eq!(same, upstream, "menu della scheda");
+    assert_eq!(
+        extra,
+        ["|sep", "A capo automatico (questo documento)"],
+        "aggiunte al menu della scheda"
+    );
 }
 
 // ── Barre LaTeX e Markdown (G-05, G-06) ──────────────────────────────────

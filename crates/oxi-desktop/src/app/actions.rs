@@ -1858,10 +1858,11 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
                 _ => None,
             };
             let label = choice.detection_label();
-            let line_ending = state.active_editor().map_or_else(
-                || oxi_encoding::LineEnding::Lf,
-                |editor| oxi_encoding::detect_line_ending(editor.text()),
-            );
+            let line_ending = state
+                .active_editor()
+                .map_or(oxi_encoding::LineEnding::Lf, |editor| {
+                    oxi_encoding::detect_line_ending(editor.text())
+                });
             if let Some(detection) = state.detections.get_mut(&tab) {
                 detection.label = label;
                 detection.bom = bom;

@@ -1317,6 +1317,7 @@ mod tests {
         collect(&root.join("src"), &mut files);
         collect(&root.join("../oxi-arcade/src"), &mut files);
         collect(&root.join("../oxi-completion/src"), &mut files);
+        collect(&root.join("../oxi-git/src"), &mut files);
         files.sort();
         let mut missing: std::collections::BTreeMap<String, String> =
             std::collections::BTreeMap::new();
@@ -1491,7 +1492,11 @@ mod tests {
                 .expect("regex unwrap_or"),
         ];
         let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src");
-        let mut stack = vec![root.clone(), root.join("../../oxi-completion/src")];
+        let mut stack = vec![
+            root.clone(),
+            root.join("../../oxi-completion/src"),
+            root.join("../../oxi-git/src"),
+        ];
         let mut missing = Vec::new();
         while let Some(dir) = stack.pop() {
             let Ok(entries) = std::fs::read_dir(&dir) else {

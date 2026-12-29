@@ -5918,30 +5918,6 @@ impl Editor {
     }
 }
 
-#[cfg(test)]
-mod environment_tests {
-    use super::{matching_environment, matching_environment_full};
-
-    #[test]
-    fn local_environment_match_equals_the_full_scan() {
-        let unit = "\\begin{itemize}\n  \\item città {a}\n  \\begin{itemize}\\item x\\end{itemize}\n\\end{itemize}\n\\begin{equation*} x \\end{equation*} \\end{orfano}\n\\begin{non chiuso}\n";
-        let text = format!(
-            "\\begin{{document}}\n{}\\end{{document}}\n",
-            unit.repeat(40)
-        );
-        for at in 0..=text.len() {
-            if !text.is_char_boundary(at) {
-                continue;
-            }
-            assert_eq!(
-                matching_environment(&text, at),
-                matching_environment_full(&text, at),
-                "posizione {at}"
-            );
-        }
-    }
-}
-
 /// Byte letti attorno al cursore per trovare i confini di un grafema.
 const CLUSTER_REACH: usize = 256;
 
@@ -5974,4 +5950,28 @@ fn fold_env_tokens(line: &str) -> impl Iterator<Item = FoldToken<'_>> {
                 .map(|name| FoldToken::End(&name[..env(name)]))
         }
     })
+}
+
+#[cfg(test)]
+mod environment_tests {
+    use super::{matching_environment, matching_environment_full};
+
+    #[test]
+    fn local_environment_match_equals_the_full_scan() {
+        let unit = "\\begin{itemize}\n  \\item città {a}\n  \\begin{itemize}\\item x\\end{itemize}\n\\end{itemize}\n\\begin{equation*} x \\end{equation*} \\end{orfano}\n\\begin{non chiuso}\n";
+        let text = format!(
+            "\\begin{{document}}\n{}\\end{{document}}\n",
+            unit.repeat(40)
+        );
+        for at in 0..=text.len() {
+            if !text.is_char_boundary(at) {
+                continue;
+            }
+            assert_eq!(
+                matching_environment(&text, at),
+                matching_environment_full(&text, at),
+                "posizione {at}"
+            );
+        }
+    }
 }

@@ -891,11 +891,16 @@ impl Tower {
 
     fn campaign_buttons(&self, tr: Translate) -> Vec<Button<Act>> {
         let mut out = Vec::new();
-        for i in 0..MISSIONS.len() {
+        for (i, unlocked) in self
+            .campaign_unlocked
+            .iter()
+            .enumerate()
+            .take(MISSIONS.len())
+        {
             let col = (i % 3) as f32;
             let row = (i / 3) as f32;
             let r = rect(170.0 + 315.0 * col, 130.0 + 88.0 * row, 300.0, 80.0);
-            out.push(Button::new(Act::StartCampaign(i), r, "").enabled(self.campaign_unlocked[i]));
+            out.push(Button::new(Act::StartCampaign(i), r, "").enabled(*unlocked));
         }
         out.push(Button::new(
             Act::CloseCampaign,

@@ -201,7 +201,7 @@ fn tint_pixels(pixels: &mut [u8], tint: u32) {
     let tr = ((tint >> 16) & 255) as f32 / 255.0;
     let tg = ((tint >> 8) & 255) as f32 / 255.0;
     let tb = (tint & 255) as f32 / 255.0;
-    for px in pixels.chunks_exact_mut(4) {
+    for px in pixels.as_chunks_mut::<4>().0 {
         let r = px[0] as f32 / 255.0;
         let g = px[1] as f32 / 255.0;
         let b = px[2] as f32 / 255.0;

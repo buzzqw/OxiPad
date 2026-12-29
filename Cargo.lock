@@ -4882,6 +4882,7 @@ dependencies = [
  "oxi-editor",
  "oxi-encoding",
  "oxi-fuzzy",
+ "oxi-git",
  "oxi-http",
  "oxi-latex",
  "oxi-latex-project",
@@ -4947,6 +4948,14 @@ dependencies = [
 [[package]]
 name = "oxi-fuzzy"
 version = "1.0.0"
+
+[[package]]
+name = "oxi-git"
+version = "1.0.0"
+dependencies = [
+ "oxi-build",
+ "oxi-editor",
+]
 
 [[package]]
 name = "oxi-http"

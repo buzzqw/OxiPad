@@ -484,7 +484,7 @@ fn parse_image_dim(value: &str) -> Option<ImageDim> {
     let value = value.trim();
     if let Some(percent) = value.strip_suffix('%') {
         let number: f32 = percent.trim().parse().ok()?;
-        (number > 0.0 && number <= 10_000.0).then(|| ImageDim::Percent(number / 100.0))
+        (number > 0.0 && number <= 10_000.0).then_some(ImageDim::Percent(number / 100.0))
     } else {
         let pixels: f32 = value
             .strip_suffix("px")
