@@ -2037,6 +2037,7 @@ strings:
   "Scarta li conserva in recovery.prev.json.": "«Отбросить» сохраняет их в recovery.prev.json."
   "Ripristinati {} documenti non salvati": "Восстановлено несохранённых документов: {}"
   "Ripristino scartato: copia in recovery.prev.json": "Восстановление отменено: копия в recovery.prev.json"
+  "{}: file cambiato, modifiche non ripristinate (restano in recovery.prev.json)": "{}: файл изменился, правки не восстановлены (остаются в recovery.prev.json)"
   "Impossibile creare {}: {error}": "Не удалось создать {}: {error}"
   "Impossibile scrivere {}: {error}": "Не удалось записать {}: {error}"
   "Linguaggi utente con errori: {}": "Пользовательские языки с ошибками: {}"

@@ -12,12 +12,13 @@
 //! questo è acceso di serie (`file/crash_recovery`), copre anche i buffer
 //! senza nome e non scrive accanto ai file dell'utente. I documenti a
 //! pezzi oltre [`MAX_PIECEWISE_BYTES`] non vengono copiati (gigabyte
-//! ogni 30 s).
+//! ogni 30 s): se ne salvano le differenze dal file su disco, valide
+//! finché il file non cambia.
 
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use oxi_session::{UnsavedContent, Workspace};
 use oxi_ui_model::{Command, TabId, UnsavedPolicy};
@@ -31,7 +32,19 @@ pub(crate) const INTERVAL: Duration = Duration::from_secs(30);
 /// scattare un istante prima, e saltare quel giro raddoppierebbe l'attesa.
 const TIMER_SLACK: Duration = Duration::from_secs(2);
 
-/// Dimensione massima di un documento a pezzi incluso nelle copie.
+/// Data e dimensione che identificano la versione di un file.
+pub(crate) fn file_stamp(path: &Path) -> Option<(SystemTime, u64)> {
+    let meta = fs::metadata(path).ok()?;
+    Some((meta.modified().ok()?, meta.len()))
+}
+
+pub(crate) fn stamp_ns(time: SystemTime) -> u64 {
+    time.duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_nanos() as u64)
+}
+
+/// Dimensione massima di un documento a pezzi incluso per intero nelle
+/// copie, e del testo modificato di uno più grande.
 pub(crate) const MAX_PIECEWISE_BYTES: usize = oxi_editor::MAPPED_SNAPSHOT_MIN_BYTES;
 
 pub(crate) fn path() -> PathBuf {

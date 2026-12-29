@@ -3782,10 +3782,11 @@ pub fn run() -> iced::Result {
             std::env::set_var("OXIPAD_PLUGINS_DIR", dir);
         }
         if cli.disable_gpu {
+            // Il renderer CPU di iced. `WGPU_BACKEND=gl` passava comunque
+            // da wgpu: con l'OpenGL software di Mesa (Xvfb) selezione,
+            // cursore e riga corrente non comparivano.
             std::env::set_var("OXIPAD_GPU_PROBE_ALL", "1");
-            if std::env::var_os("WGPU_BACKEND").is_none() {
-                std::env::set_var("WGPU_BACKEND", "gl");
-            }
+            std::env::set_var("ICED_BACKEND", "tiny-skia");
         }
         if cli.new_window {
             std::env::set_var("OXIPAD_INSTANCE_SUFFIX", format!("{}", std::process::id()));
@@ -3877,7 +3878,7 @@ pub fn run() -> iced::Result {
         return Ok(());
     }
     // Dopo `--disable-gpu`: con `OXIPAD_GPU_PROBE_ALL` impostato la
-    // selezione dei driver esce subito, senza sovrascrivere `gl`.
+    // selezione dei driver esce subito: non serve al renderer CPU.
     select_gpu_drivers();
     if std::env::var_os("OXIPAD_P2_BENCH").is_some() {
         return run_p2_benchmark();
@@ -8805,7 +8806,7 @@ fn help_query_from_cursor(state: &State) -> String {
     if !selected.trim().is_empty() {
         return clean_help_query(selected, true);
     }
-    let (line, column) = editor.cursor_position();
+    let (line, column) = editor.source_position();
     let text = editor.line_text(line);
     let chars: Vec<char> = text.chars().collect();
     let is_word = |ch: char| ch.is_alphanumeric() || matches!(ch, '_' | '-');
@@ -11389,6 +11390,7 @@ mod goal_completion_tests {
                 sheet: false,
                 line: 1,
                 col: 0,
+                edits: None,
             }],
         };
         let (state, _task) = State::create(

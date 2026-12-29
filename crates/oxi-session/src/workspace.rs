@@ -715,6 +715,21 @@ pub struct UnsavedContent {
     pub line: u32,
     #[serde(default)]
     pub col: u32,
+    /// Documento enorme: `content` è vuoto e valgono le sole modifiche
+    /// rispetto al file su disco.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edits: Option<FileEdits>,
+}
+
+/// Modifiche non salvate rispetto a un file su disco, valide solo finché
+/// il file ha ancora questa dimensione e questa data.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileEdits {
+    pub size: u64,
+    /// Data di modifica in nanosecondi dall'epoca Unix.
+    pub modified_ns: u64,
+    /// `(inizio, fine, testo)` in byte del testo su disco, senza BOM.
+    pub edits: Vec<(u64, u64, String)>,
 }
 
 /// Sessione completa di OxiPad.
@@ -899,6 +914,7 @@ mod tests {
             sheet: false,
             line: 1,
             col: 0,
+            edits: None,
         });
         let json = workspace.to_json();
         assert_eq!(Workspace::from_json(json.as_bytes()).unwrap(), workspace);

@@ -31,6 +31,7 @@
 #![deny(unsafe_code)]
 
 pub mod bench;
+mod cells;
 mod editor;
 #[cfg(feature = "highlight")]
 pub mod highlight;

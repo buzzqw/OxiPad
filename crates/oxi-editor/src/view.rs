@@ -1406,7 +1406,6 @@ impl Program<'_> {
                         );
                     }
                 }
-                let start_column = left.max(editor.visual_row_start(line, row_in_line));
                 #[cfg(feature = "highlight")]
                 let drawn = if let Some(spans) =
                     highlighted.get((line.saturating_sub(first_highlighted_line)) as usize)
@@ -1420,7 +1419,7 @@ impl Program<'_> {
                         let x = row_column_x(run.column);
                         if let Some(background) = palette.syntax.background(run.class) {
                             let cells = runs.peek().map_or_else(
-                                || run.text.chars().count() as u64,
+                                || crate::cells::text_width(&run.text) as u64,
                                 |next| next.column.saturating_sub(run.column),
                             );
                             if cells > 0 {
@@ -1455,16 +1454,12 @@ impl Program<'_> {
                 #[cfg(not(feature = "highlight"))]
                 let drawn = false;
                 if !drawn {
-                    let content = editor.visible_segment_for_row(
-                        line,
-                        row_in_line,
-                        left as usize,
-                        columns + 1,
-                    );
-                    if !content.is_empty() {
+                    for (column, content) in
+                        editor.plain_runs_for_row(line, row_in_line, left as usize, columns + 1)
+                    {
                         frame.fill_text(text(
                             content,
-                            row_column_x(start_column),
+                            row_column_x(column),
                             y,
                             if dim { palette.dim_text } else { palette.text },
                         ));
@@ -1623,7 +1618,7 @@ impl Program<'_> {
                     let x = column_x(run.column);
                     if let Some(background) = palette.syntax.background(run.class) {
                         let cells = runs.peek().map_or_else(
-                            || run.text.chars().count() as u64,
+                            || crate::cells::text_width(&run.text) as u64,
                             |next| next.column.saturating_sub(run.column),
                         );
                         if cells > 0 {
@@ -1658,12 +1653,9 @@ impl Program<'_> {
             #[cfg(not(feature = "highlight"))]
             let drawn = false;
             if !drawn {
-                frame.fill_text(text(
-                    editor.visible_segment(line, left as usize, columns + 1),
-                    text_x,
-                    y,
-                    text_color,
-                ));
+                for (column, content) in editor.plain_runs(line, left as usize, columns + 1) {
+                    frame.fill_text(text(content, column_x(column), y, text_color));
+                }
             }
             if editor.show_eol() || editor.show_git_blame() {
                 let content_end = editor.line_content_columns(line);
@@ -1696,7 +1688,7 @@ impl Program<'_> {
                         y,
                         palette.subtle,
                     ));
-                    annotation_end += 2 + shown.chars().count() as u64;
+                    annotation_end += 2 + crate::cells::text_width(&shown) as u64;
                 }
             }
             if let Some((note, kind)) = editor.diagnostic_note(line)

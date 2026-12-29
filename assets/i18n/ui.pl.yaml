@@ -2809,6 +2809,7 @@ strings:
   "Scarta li conserva in recovery.prev.json.": "Odrzuć zachowuje je w recovery.prev.json."
   "Ripristinati {} documenti non salvati": "Przywrócono niezapisane dokumenty: {}"
   "Ripristino scartato: copia in recovery.prev.json": "Odzyskiwanie odrzucone: kopia w recovery.prev.json"
+  "{}: file cambiato, modifiche non ripristinate (restano in recovery.prev.json)": "{}: plik się zmienił, zmian nie przywrócono (pozostają w recovery.prev.json)"
   "Impossibile creare {}: {error}": "Nie można utworzyć {}: {error}"
   "Impossibile scrivere {}: {error}": "Nie można zapisać {}: {error}"
   "Linguaggi utente con errori: {}": "Języki użytkownika z błędami: {}"

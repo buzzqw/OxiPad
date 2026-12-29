@@ -113,8 +113,11 @@ pub(crate) fn recovery_overlay(state: &State) -> Element<'_, Msg> {
             |path| path.display().to_string(),
         );
         // Anteprima: la prima riga non vuota, troncata.
-        let preview: String = buffer
-            .content
+        let content = match &buffer.edits {
+            Some(saved) => saved.edits.first().map_or("", |(_, _, text)| text),
+            None => &buffer.content,
+        };
+        let preview: String = content
             .lines()
             .find(|line| !line.trim().is_empty())
             .unwrap_or("")

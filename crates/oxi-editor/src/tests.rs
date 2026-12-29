@@ -364,7 +364,7 @@ fn segmento_visibile_e_colonne_di_selezione() {
         anchor: at(2),
         head: at(8),
     });
-    assert_eq!(e.selection_columns(0), Some((4, 7)));
+    assert_eq!(e.selection_columns(0), Some((4, 8)));
     assert_eq!(e.selection_columns(1), Some((0, 1)));
     // Click a metà del gutter/testo.
     let x = e.text_origin_x() + 4.4 * e.metrics().char_width;
@@ -382,7 +382,7 @@ fn file_utf8_multibyte_aperto_e_modificato() {
     assert_eq!(e.line_count(), 4);
     key(&mut e, Key::Down);
     key(&mut e, Key::End);
-    assert_eq!(e.cursor_position(), (1, 12));
+    assert_eq!(e.cursor_position(), (1, 16));
     key(&mut e, Key::Backspace); // via 🙂 (4 byte)
     shift(&mut e, Key::Left);
     typed(&mut e, "→ ok");
@@ -1206,7 +1206,7 @@ fn wrap_row_geometry_matches_full_line_scan() {
         if c == '\t' {
             (column / tab + 1) * tab
         } else {
-            column + 1
+            column + if c >= '\u{2e80}' { 2 } else { 1 }
         }
     };
     let total_columns = line.chars().fold(0, &advance);
@@ -2671,4 +2671,80 @@ fn line_ending_label_follows_edits_and_undo() {
     assert!(e.undo());
     assert_eq!(e.line_ending_label(), "LF");
     assert_eq!(Editor::from_text("a\rb").line_ending_label(), "CR");
+}
+
+/// Cursore, Backspace e Canc trattano un grafema come un solo carattere.
+#[test]
+fn caret_and_deletion_step_over_whole_graphemes() {
+    let family = "👨‍👩‍👧";
+    let text = format!("a{family}e\u{301}中b");
+    let mut editor = Editor::from_text(&text);
+    let mut stops = vec![0];
+    while (editor.cursor().0 as usize) < text.len() {
+        editor.handle(Message::Key(KeyInput::new(Key::Right)));
+        stops.push(editor.cursor().0 as usize);
+    }
+    let after_family = 1 + family.len();
+    let expected = vec![
+        0,
+        1,
+        after_family,
+        after_family + 3,
+        after_family + 6,
+        after_family + 7,
+    ];
+    assert_eq!(stops, expected);
+    let mut back = vec![text.len()];
+    while editor.cursor().0 > 0 {
+        editor.handle(Message::Key(KeyInput::new(Key::Left)));
+        back.push(editor.cursor().0 as usize);
+    }
+    back.reverse();
+    assert_eq!(back, expected);
+
+    editor.set_selection(Selection::caret(ByteOffset(after_family as u64)));
+    editor.handle(Message::Key(KeyInput::new(Key::Backspace)));
+    assert_eq!(editor.text(), "ae\u{301}中b");
+    editor.handle(Message::Key(KeyInput::new(Key::Delete)));
+    assert_eq!(editor.text(), "a中b");
+}
+
+/// Colonne, clic, selezione e disegno usano la stessa griglia.
+#[test]
+fn wide_characters_take_two_cells_everywhere() {
+    let mut editor = Editor::from_text("中文ab\n\tè中x");
+    assert_eq!(editor.line_content_columns(0), 6);
+    assert_eq!(editor.offset_for(0, 4), ByteOffset(6));
+    assert_eq!(editor.offset_for_char(0, 3), ByteOffset(7));
+    editor.handle(Message::Key(KeyInput::new(Key::End)));
+    assert_eq!(editor.cursor_position(), (0, 6));
+    editor.set_selection(Selection {
+        anchor: ByteOffset(3),
+        head: ByteOffset(6),
+    });
+    assert_eq!(editor.selection_columns(0), Some((2, 4)));
+    assert_eq!(
+        editor.plain_runs(0, 0, 20),
+        vec![
+            (0, "中".to_string()),
+            (2, "文".to_string()),
+            (4, "ab".to_string())
+        ]
+    );
+    // Bordo sinistro a metà di un carattere largo: uno spazio.
+    assert_eq!(editor.visible_segment(0, 1, 20), " 文ab");
+    let tab = editor.metrics().tab_width as u64;
+    assert_eq!(editor.line_content_columns(1), tab + 4);
+}
+
+/// L'a capo non spezza un carattere largo fra due righe.
+#[test]
+fn wrap_keeps_wide_characters_whole() {
+    let mut editor = Editor::from_text("中文字符测试");
+    editor.set_word_wrap(true);
+    editor.set_viewport(10, 5);
+    let rows: Vec<String> = (0..editor.visual_line_count())
+        .map(|row| editor.visible_segment_for_row(0, row, 0, 6))
+        .collect();
+    assert_eq!(rows, ["中文", "字符", "测试"]);
 }

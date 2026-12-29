@@ -206,7 +206,7 @@ impl State {
                 }
                 let column = diag.column.unwrap_or(1);
                 let start = editor
-                    .offset_for(
+                    .offset_for_char(
                         (line.saturating_sub(1)) as u64,
                         column.saturating_sub(1) as u64,
                     )

@@ -95,7 +95,7 @@ impl State {
         if let Some(tab) = tab
             && let Some(editor) = self.documents.get_mut(&tab)
         {
-            let at = editor.offset_for(line.saturating_sub(1), column.saturating_sub(1));
+            let at = editor.offset_for_char(line.saturating_sub(1), column.saturating_sub(1));
             editor.set_selection(Selection::caret(at));
             return true;
         }
@@ -173,7 +173,8 @@ impl State {
         self.model.apply(Command::ActivateTab(tab));
         self.load_deferred_tab(tab);
         if let Some(editor) = self.documents.get_mut(&tab) {
-            let at = editor.offset_for(spec.line.saturating_sub(1), spec.col.saturating_sub(1));
+            let at =
+                editor.offset_for_char(spec.line.saturating_sub(1), spec.col.saturating_sub(1));
             editor.set_selection(Selection::caret(at));
         }
     }
@@ -281,6 +282,7 @@ impl State {
                     sheet: true,
                     line: 1,
                     col: 1,
+                    edits: None,
                 });
                 continue;
             }
@@ -292,6 +294,12 @@ impl State {
             // senza lasciare nell'editor una copia intera del testo.
             let content = if editor.is_piecewise() {
                 if editor.len_bytes() > recovery::MAX_PIECEWISE_BYTES {
+                    // Troppo grande da copiare: per il ripristino bastano
+                    // le differenze dal file. La sessione non le conserva
+                    // (alla chiusura si chiede di salvare).
+                    if always && let Some(entry) = self.file_edits(tab.id, editor) {
+                        unsaved.push(entry);
+                    }
                     continue;
                 }
                 let mut bytes = Vec::with_capacity(editor.len_bytes());
@@ -314,9 +322,105 @@ impl State {
                 sheet: false,
                 line: (line + 1) as u32,
                 col: (column + 1) as u32,
+                edits: None,
             });
         }
         unsaved
+    }
+
+    /// Modifiche di un documento enorme rispetto al suo file. `None` senza
+    /// file, senza modifiche o oltre il limite di testo delle copie.
+    fn file_edits(&self, tab: TabId, editor: &Editor) -> Option<UnsavedContent> {
+        let path = self
+            .model
+            .snapshot()
+            .tabs
+            .iter()
+            .find(|entry| entry.id == tab)?
+            .path
+            .clone()?;
+        let (modified, size) = match self.follow_mtimes.get(&tab) {
+            Some(baseline) => *baseline,
+            None => recovery::file_stamp(&path)?,
+        };
+        let edits: Vec<(u64, u64, String)> = editor
+            .buffer()
+            .edits_since_saved(recovery::MAX_PIECEWISE_BYTES)?
+            .into_iter()
+            .map(|edit| (edit.start.0, edit.end.0, edit.text))
+            .collect();
+        if edits.is_empty() {
+            return None;
+        }
+        let (line, column) = editor.cursor_position();
+        Some(UnsavedContent {
+            content: String::new(),
+            path: Some(path),
+            spreadsheet_source: None,
+            odt_source: None,
+            sheet: false,
+            line: (line + 1) as u32,
+            col: (column + 1) as u32,
+            edits: Some(oxi_session::FileEdits {
+                size,
+                modified_ns: recovery::stamp_ns(modified),
+                edits,
+            }),
+        })
+    }
+
+    /// Riapre un documento enorme e gli riapplica le modifiche del
+    /// ripristino. `false` se il file non c'è più o è cambiato: le modifiche
+    /// valgono solo per il testo da cui sono nate.
+    pub(crate) fn restore_file_edits(
+        &mut self,
+        buffer: &UnsavedContent,
+        saved: &oxi_session::FileEdits,
+    ) -> bool {
+        let Some(path) = buffer.path.clone() else {
+            return false;
+        };
+        let same_file = recovery::file_stamp(&path).is_some_and(|(modified, size)| {
+            size == saved.size && recovery::stamp_ns(modified) == saved.modified_ns
+        });
+        if !same_file || !self.open_path_at(path.clone(), 1, 1) {
+            return false;
+        }
+        let Some(tab) = self
+            .model
+            .snapshot()
+            .tabs
+            .iter()
+            .find(|tab| {
+                tab.path
+                    .as_deref()
+                    .is_some_and(|open| same_file_path(open, &path))
+            })
+            .map(|tab| tab.id)
+        else {
+            return false;
+        };
+        let Some(editor) = self.documents.get_mut(&tab) else {
+            return false;
+        };
+        let edits = saved
+            .edits
+            .iter()
+            .map(|(start, end, text)| (*start as usize, *end as usize, text.clone()))
+            .collect();
+        if editor.is_modified() || !editor.apply_edits_as_step(edits) {
+            return false;
+        }
+        let line = u64::from(buffer.line.saturating_sub(1));
+        let column = u64::from(buffer.col.saturating_sub(1));
+        editor.set_selection(Selection::caret(editor.offset_for(line, column)));
+        self.doc_stats
+            .insert(tab, (editor.line_count(), editor.buffer().len_bytes()));
+        self.model.apply(Command::SetModified {
+            tab,
+            modified: true,
+        });
+        true
     }
 
     /// Sostituisce lo stato corrente con una sessione salvata.

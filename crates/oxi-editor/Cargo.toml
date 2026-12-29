@@ -23,6 +23,9 @@ highlight = ["dep:oxi-latex-lexer", "dep:oxi-syntax", "dep:typst-syntax"]
 elsa = "1.11"
 memchr = "2"
 memmap2 = "0.9"
+# Grafemi e larghezza in celle (già nel grafo via iced/cosmic-text).
+unicode-segmentation = "1.12"
+unicode-width = "0.2"
 oxi-text = { path = "../oxi-text" }
 oxi-latex-lexer = { path = "../oxi-latex-lexer", optional = true }
 oxi-syntax = { path = "../oxi-syntax", optional = true }

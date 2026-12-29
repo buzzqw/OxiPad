@@ -2809,6 +2809,7 @@ strings:
   "Scarta li conserva in recovery.prev.json.": "Descartar los conserva en recovery.prev.json."
   "Ripristinati {} documenti non salvati": "Restaurados {} documentos sin guardar"
   "Ripristino scartato: copia in recovery.prev.json": "Recuperación descartada: copia en recovery.prev.json"
+  "{}: file cambiato, modifiche non ripristinate (restano in recovery.prev.json)": "{}: el archivo ha cambiado, modificaciones no restauradas (quedan en recovery.prev.json)"
   "Impossibile creare {}: {error}": "No se puede crear {}: {error}"
   "Impossibile scrivere {}: {error}": "No se puede escribir {}: {error}"
   "Linguaggi utente con errori: {}": "Lenguajes de usuario con errores: {}"

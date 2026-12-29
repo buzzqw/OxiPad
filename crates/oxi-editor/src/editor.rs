@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 use oxi_text::{BufferError, ByteOffset, Edit, TextBuffer};
 
+use crate::cells::{self, cells};
 use crate::highlight::{HighlightClass, HighlightMode, HighlightSpan, Highlighter, StyledRun};
 use crate::line_index::LineIndex;
 use crate::wrap_index::WrapIndex;
@@ -1837,6 +1838,20 @@ impl Editor {
         ByteOffset(self.byte_at_column(self.clamp_line(line), column as usize) as u64)
     }
 
+    /// Offset di byte di riga e colonna contata in caratteri (0-based), come
+    /// la danno compilatori, ricerche e riga di comando: il tab e i
+    /// caratteri larghi valgono uno.
+    pub fn offset_for_char(&self, line: u64, column: u64) -> ByteOffset {
+        let line = self.clamp_line(line);
+        let start = self.line_starts.get(line);
+        let text = self.slice(start, self.line_end(line));
+        let byte = text
+            .char_indices()
+            .nth(column as usize)
+            .map_or(text.len(), |(at, _)| at);
+        ByteOffset((start + byte) as u64)
+    }
+
     pub fn cursor(&self) -> ByteOffset {
         self.selection.head
     }
@@ -2158,6 +2173,7 @@ impl Editor {
     /// riuscito o al caricamento).
     pub fn mark_saved(&mut self) {
         self.saved_depth = Some(self.buffer.undo_depth());
+        self.buffer.mark_saved();
     }
 
     /// Vero se il contenuto differisce dallo stato salvato: tenere
@@ -2316,16 +2332,17 @@ impl Editor {
             let mut content_row = 0usize;
             let mut nonws = vec![0usize; columns.len()];
             let mut column = 0usize;
-            for (byte, c) in text.char_indices() {
+            for cell in cells(text) {
+                let byte = cell.at;
                 while byte_row < columns.len() && columns[byte_row] <= column {
                     bytes[byte_row] = byte;
                     byte_row += 1;
                 }
-                let next = self.advance(column, c);
+                let next = self.advance(column, &cell);
                 while content_row + 1 < columns.len() && next > columns[content_row + 1] {
                     content_row += 1;
                 }
-                if !c.is_whitespace() {
+                if !cell.first().is_whitespace() {
                     nonws[content_row] = next;
                 }
                 column = next;
@@ -2514,8 +2531,7 @@ impl Editor {
     fn word_wrap_starts_into(&self, line: usize, width: usize, starts: &mut Vec<usize>) {
         starts.clear();
         starts.push(0);
-        // Ogni carattere tranne il tab avanza di una colonna e occupa
-        // almeno un byte: una riga senza tab con al più `width` byte
+        // Ogni grafema tranne il tab occupa non più colonne che byte: una riga senza tab con al più `width` byte
         // sta in una riga visuale. Evita il ciclo per carattere sulla
         // gran parte delle righe quando un resize ricalcola tutto il wrap.
         let text = self.line_text(line as u64);
@@ -2525,9 +2541,9 @@ impl Editor {
         let mut column = 0_usize;
         let mut row_start = 0_usize;
         let mut last_space: Option<usize> = None;
-        for c in text.chars() {
-            let next = self.advance(column, c);
-            if c == ' ' || c == '\t' {
+        for cell in cells(text) {
+            let next = self.advance(column, &cell);
+            if matches!(cell.text, " " | "\t") {
                 last_space = Some(next);
             }
             if next.saturating_sub(row_start) > width {
@@ -2536,7 +2552,7 @@ impl Editor {
                 {
                     starts.push(space);
                     row_start = space;
-                } else {
+                } else if column > row_start {
                     starts.push(column);
                     row_start = column;
                 }
@@ -3041,8 +3057,7 @@ impl Editor {
             'h' => {
                 let mut to = head;
                 for _ in 0..n {
-                    let at = to.min(self.doc_len());
-                    to = self.char_before(at).map_or(to, |c| at - c.len_utf8());
+                    to = self.prev_boundary(to.min(self.doc_len()));
                 }
                 self.vim_move(to)
             }
@@ -3051,7 +3066,7 @@ impl Editor {
                 for _ in 0..n {
                     let line_end = self.line_end(self.line_of(self.clamp_offset(to)));
                     if to < line_end {
-                        to += self.char_at(to).map_or(1, char::len_utf8);
+                        to = self.next_boundary(to);
                     }
                     to = to.min(line_end);
                 }
@@ -3183,7 +3198,7 @@ impl Editor {
                         if end >= self.doc_len() {
                             break;
                         }
-                        end += self.char_at(end).map_or(1, char::len_utf8);
+                        end = self.next_boundary(end);
                     }
                     if end > start {
                         let register = self.slice(start, end).to_string();
@@ -4480,6 +4495,15 @@ impl Editor {
         self.apply_line_edits(edits)
     }
 
+    /// Applica edit `(inizio, fine, testo)` ordinati e non sovrapposti come
+    /// un solo passo annullabile. `false` se non sono validi per il testo.
+    pub fn apply_edits_as_step(&mut self, edits: Vec<(usize, usize, String)>) -> bool {
+        self.buffer.break_undo_group();
+        let changed = self.apply_line_edits(edits);
+        self.buffer.break_undo_group();
+        changed
+    }
+
     /// Applica edit ordinati e non sovrapposti in una sola
     /// transazione rimappando le selezioni (ancora e cursore)
     /// attraverso gli edit, invece di collassarle come
@@ -5038,7 +5062,7 @@ impl Editor {
                     .max(1)
             } else {
                 text.split('\n')
-                    .map(|line| line.strip_suffix('\r').unwrap_or(line).chars().count())
+                    .map(|line| cells::text_width(line.strip_suffix('\r').unwrap_or(line)))
                     .max()
                     .unwrap_or(0)
                     .max(1)
@@ -5122,7 +5146,7 @@ impl Editor {
             // sarebbe O(riga) e su una riga da 1 MB si sentirebbe.
             let longest = inserted
                 .split('\n')
-                .map(|line| line.chars().count())
+                .map(cells::text_width)
                 .max()
                 .unwrap_or(0);
             if longest > self.max_columns_value.get() {
@@ -5429,22 +5453,40 @@ impl Editor {
         if byte >= 2 && self.byte(byte - 1) == Some(b'\n') && self.byte(byte - 2) == Some(b'\r') {
             return byte - 2;
         }
-        self.char_before(byte).map_or(0, |c| byte - c.len_utf8())
+        // Percorso veloce: due byte ASCII non si combinano.
+        if self.byte(byte - 1).is_some_and(|b| b.is_ascii())
+            && (byte < 2 || self.byte(byte - 2).is_some_and(|b| b.is_ascii()))
+        {
+            return byte - 1;
+        }
+        let mut from = byte.saturating_sub(CLUSTER_REACH);
+        while !self.is_boundary(from) {
+            from += 1;
+        }
+        from + cells::last_start(&self.read_range(from, byte))
     }
 
     fn next_boundary(&self, byte: usize) -> usize {
         if self.byte(byte) == Some(b'\r') && self.byte(byte + 1) == Some(b'\n') {
             return byte + 2;
         }
-        self.char_at(byte).map_or(byte, |c| byte + c.len_utf8())
+        if self.byte(byte).is_some_and(|b| b.is_ascii())
+            && self.byte(byte + 1).is_none_or(|b| b.is_ascii())
+        {
+            return byte + 1;
+        }
+        let ahead = self.read_range(byte, byte.saturating_add(CLUSTER_REACH));
+        cells(&ahead)
+            .next()
+            .map_or(byte, |cell| byte + cell.text.len())
     }
 
-    fn advance(&self, column: usize, c: char) -> usize {
-        if c == '\t' {
+    fn advance(&self, column: usize, cell: &cells::Cell<'_>) -> usize {
+        if cell.text == "\t" {
             let tab = self.metrics.tab_width.max(1);
             (column / tab + 1) * tab
         } else {
-            column + 1
+            column + cell.width
         }
     }
 
@@ -5453,18 +5495,13 @@ impl Editor {
         let start = self.line_starts.get(line);
         let byte = byte.clamp(start, self.line_end(line));
         let text = self.slice(start, byte);
-        // Senza tab la colonna è il numero di caratteri: `chars().count()`
-        // conta a blocchi invece di piegare carattere per carattere (la
-        // funzione gira per ogni riga visibile a ogni frame).
+        // Senza tab basta la larghezza del testo, che per ASCII e latino
+        // non passa dai grafemi (la funzione gira per ogni riga visibile a
+        // ogni frame).
         if memchr::memchr(b'\t', text.as_bytes()).is_none() {
-            // ASCII (la stragrande maggioranza del codice): la colonna è la
-            // lunghezza in byte; `is_ascii` evita la decodifica UTF-8.
-            if text.is_ascii() {
-                return text.len();
-            }
-            return text.chars().count();
+            return cells::text_width(text);
         }
-        text.chars().fold(0, |column, c| self.advance(column, c))
+        cells(text).fold(0, |column, cell| self.advance(column, &cell))
     }
 
     /// Byte più vicino alla colonna `column` dentro una riga visuale.
@@ -5478,13 +5515,13 @@ impl Editor {
         let start = self.line_starts.get(line);
         let end = self.line_end(line);
         let mut column = 0;
-        for (index, c) in self.slice(start, end).char_indices() {
-            let next = self.advance(column, c);
+        for cell in cells(self.slice(start, end)) {
+            let next = self.advance(column, &cell);
             if target < next {
                 return if (target - column) * 2 < next - column {
-                    start + index
+                    start + cell.at
                 } else {
-                    start + index + c.len_utf8()
+                    start + cell.at + cell.text.len()
                 };
             }
             column = next;
@@ -5561,10 +5598,23 @@ impl Editor {
     /// Testo visibile della riga dalla colonna `left` per `columns` celle:
     /// tab espansi in spazi, caratteri di controllo come `U+FFFD`.
     pub fn visible_segment(&self, line: u64, left: usize, columns: usize) -> String {
-        self.visible_segment_abs(line, left, left.saturating_add(columns))
+        self.plain_runs(line, left, columns)
+            .into_iter()
+            .map(|(_, text)| text)
+            .collect()
     }
 
-    /// Segmento visibile di una singola riga visuale in modalità wrap.
+    /// Tratti visibili della riga senza sintassi: `(colonna, testo)`. Uno
+    /// solo per ASCII e latino; i caratteri larghi ne aprono uno ciascuno.
+    pub fn plain_runs(&self, line: u64, left: usize, columns: usize) -> Vec<(u64, String)> {
+        let right = left.saturating_add(columns);
+        self.cell_runs(line, 0, 0, left, right, |_| ())
+            .into_iter()
+            .map(|(column, text, ())| (column, text))
+            .collect()
+    }
+
+    /// Testo visibile di una singola riga visuale in modalità wrap.
     pub fn visible_segment_for_row(
         &self,
         line: u64,
@@ -5572,64 +5622,105 @@ impl Editor {
         left: usize,
         columns: usize,
     ) -> String {
-        if let Some((byte_start, row_start, row_end)) = self.wrap_row_geometry(line, row) {
-            let start = left.max(row_start);
-            let end = start.saturating_add(columns).min(row_end as usize);
-            return self.visible_segment_slice_abs(line, byte_start, row_start, start, end);
+        self.plain_runs_for_row(line, row, left, columns)
+            .into_iter()
+            .map(|(_, text)| text)
+            .collect()
+    }
+
+    /// Come [`Self::plain_runs`], per una riga visuale in modalità wrap.
+    pub fn plain_runs_for_row(
+        &self,
+        line: u64,
+        row: u64,
+        left: usize,
+        columns: usize,
+    ) -> Vec<(u64, String)> {
+        let (byte_start, start_column, row_start, row_end) = self.row_bounds(line, row);
+        let left = left.max(row_start);
+        let right = left.saturating_add(columns).min(row_end);
+        self.cell_runs(line, byte_start, start_column, left, right, |_| ())
+            .into_iter()
+            .map(|(column, text, ())| (column, text))
+            .collect()
+    }
+
+    /// `(byte, colonna di quel byte, inizio, fine)` di una riga visuale.
+    fn row_bounds(&self, line: u64, row: u64) -> (usize, usize, usize, usize) {
+        if let Some((byte, start, end)) = self.wrap_row_geometry(line, row) {
+            return (byte, start, start, end as usize);
         }
-        let row_start = self.visual_row_start(line, row) as usize;
-        let row_end = self.visual_row_content_end(line, row) as usize;
-        let start = left.max(row_start);
-        let end = start.saturating_add(columns).min(row_end);
-        self.visible_segment_abs(line, start, end)
+        let start = self.visual_row_start(line, row) as usize;
+        (0, 0, start, self.visual_row_content_end(line, row) as usize)
     }
 
-    fn visible_segment_abs(&self, line: u64, left: usize, right: usize) -> String {
-        self.visible_segment_slice_abs(line, 0, 0, left, right)
-    }
-
-    fn visible_segment_slice_abs(
+    /// Tratti di celle contigue della stessa classe fra le colonne `left` e
+    /// `right`, leggendo la riga da `start_byte` (colonna `start_column`).
+    ///
+    /// Un solo passaggio: i grafemi si accodano al tratto corrente finché la
+    /// classe non cambia. Quelli che il font principale potrebbe non avere
+    /// ([`cells::Cell::flows`]) fanno tratto a sé, così ciò che segue
+    /// riparte dalla colonna giusta.
+    fn cell_runs<C: Copy + PartialEq>(
         &self,
         line: u64,
         start_byte: usize,
         start_column: usize,
         left: usize,
         right: usize,
-    ) -> String {
+        mut class_at: impl FnMut(usize) -> C,
+    ) -> Vec<(u64, String, C)> {
+        let mut runs: Vec<(u64, String, C)> = Vec::new();
         if right <= left {
-            return String::new();
+            return runs;
         }
-        let text = self.line_text(line);
-        let source = text.get(start_byte..).unwrap_or("");
-        let capacity = (right - left).min(source.len());
-        let mut out = String::with_capacity(capacity);
+        // Colonna a cui il tratto corrente accetta il grafema successivo.
+        let mut merge_at = usize::MAX;
         let mut column = start_column;
-        for c in source.chars() {
-            let next = self.advance(column, c);
+        let source = self.line_text(line).get(start_byte..).unwrap_or("");
+        for cell in cells(source) {
+            let next = self.advance(column, &cell);
             if next > left {
-                if c == '\t' {
-                    let start = column.max(left);
-                    let end = next.min(right);
-                    if self.show_whitespace && column >= left {
-                        out.push('→');
-                        out.extend(std::iter::repeat_n(' ', end - start - 1));
-                    } else {
-                        out.extend(std::iter::repeat_n(' ', end - start));
-                    }
-                } else if c == ' ' && self.show_whitespace {
-                    out.push('·');
-                } else if c.is_control() {
-                    out.push('\u{FFFD}');
-                } else {
-                    out.push(c);
+                let class = class_at(start_byte + cell.at);
+                let start = column.max(left);
+                let clipped = column < left;
+                let flows = cell.flows() || clipped;
+                let same_run = flows
+                    && merge_at == start
+                    && runs.last().is_some_and(|(_, _, last)| *last == class);
+                if !same_run {
+                    runs.push((start as u64, String::new(), class));
                 }
+                let text = &mut runs.last_mut().expect("tratto appena inserito").1;
+                let first = cell.first();
+                let mut end = next;
+                if first == '\t' {
+                    end = next.min(right);
+                    let width = end - start;
+                    if self.show_whitespace && !clipped {
+                        text.push('→');
+                        text.extend(std::iter::repeat_n(' ', width - 1));
+                    } else {
+                        text.extend(std::iter::repeat_n(' ', width));
+                    }
+                } else if clipped {
+                    // Metà di un carattere largo oltre il bordo sinistro.
+                    text.extend(std::iter::repeat_n(' ', next - start));
+                } else if first == ' ' && self.show_whitespace {
+                    text.push('·');
+                } else if first.is_control() {
+                    text.push('\u{FFFD}');
+                } else {
+                    text.push_str(cell.text);
+                }
+                merge_at = if flows { end } else { usize::MAX };
             }
             column = next;
             if column >= right {
                 break;
             }
         }
-        out
+        runs
     }
 
     /// Colonna di fine del contenuto della riga (senza terminatore).
@@ -5674,16 +5765,10 @@ impl Editor {
         columns: usize,
         spans: &[HighlightSpan],
     ) -> Vec<StyledRun> {
-        if let Some((byte_start, row_start, row_end)) = self.wrap_row_geometry(line, row) {
-            let left = left.max(row_start);
-            let right = left.saturating_add(columns).min(row_end as usize);
-            return self.styled_runs_slice_abs(line, byte_start, row_start, left, right, spans);
-        }
-        let row_start = self.visual_row_start(line, row) as usize;
-        let row_end = self.visual_row_content_end(line, row) as usize;
+        let (byte_start, start_column, row_start, row_end) = self.row_bounds(line, row);
         let left = left.max(row_start);
         let right = left.saturating_add(columns).min(row_end);
-        self.styled_runs_abs(line, left, right, spans)
+        self.styled_runs_slice_abs(line, byte_start, start_column, left, right, spans)
     }
 
     fn styled_runs_abs(
@@ -5705,69 +5790,23 @@ impl Editor {
         right: usize,
         spans: &[HighlightSpan],
     ) -> Vec<StyledRun> {
-        // Un solo passaggio: i caratteri si accodano direttamente al run
-        // corrente. Prima: una `String` per carattere visibile e, a ogni
-        // fusione, `chars().count()` dell'intero run (O(run²) per riga).
-        // `merge_at` è la colonna a cui il run corrente accetta il carattere
-        // successivo: colonna iniziale + caratteri emessi (come prima, un
-        // carattere largo interrompe il run).
-        let mut runs: Vec<StyledRun> = Vec::new();
-        let mut merge_at = usize::MAX;
-        let mut column = start_column;
         let mut span_index = 0usize;
-        let text = self.line_text(line);
-        let source = text.get(start_byte..).unwrap_or("");
-        for (offset, c) in source.char_indices() {
-            let index = start_byte + offset;
-            let next = self.advance(column, c);
-            if next > left && column < right {
-                while span_index < spans.len() && spans[span_index].end <= index {
-                    span_index += 1;
-                }
-                let class = spans
-                    .get(span_index)
-                    .filter(|span| span.start <= index && index < span.end)
-                    .map_or(HighlightClass::Default, |span| span.class);
-                let start = column.max(left);
-                let end = next.min(right);
-                let same_run =
-                    merge_at == start && runs.last().is_some_and(|last| last.class == class);
-                if !same_run {
-                    runs.push(StyledRun {
-                        column: start as u64,
-                        text: String::new(),
-                        class,
-                    });
-                    merge_at = start;
-                }
-                let text = &mut runs.last_mut().expect("run appena inserito").text;
-                let emitted = if c == '\t' {
-                    let width = end - start;
-                    if self.show_whitespace && column >= left {
-                        text.push('→');
-                        text.extend(std::iter::repeat_n(' ', width - 1));
-                    } else {
-                        text.extend(std::iter::repeat_n(' ', width));
-                    }
-                    width
-                } else {
-                    text.push(if c == ' ' && self.show_whitespace {
-                        '·'
-                    } else if c.is_control() {
-                        '\u{FFFD}'
-                    } else {
-                        c
-                    });
-                    1
-                };
-                merge_at += emitted;
+        self.cell_runs(line, start_byte, start_column, left, right, |index| {
+            while span_index < spans.len() && spans[span_index].end <= index {
+                span_index += 1;
             }
-            column = next;
-            if column >= right {
-                break;
-            }
-        }
-        runs
+            spans
+                .get(span_index)
+                .filter(|span| span.start <= index && index < span.end)
+                .map_or(HighlightClass::Default, |span| span.class)
+        })
+        .into_iter()
+        .map(|(column, text, class)| StyledRun {
+            column,
+            text,
+            class,
+        })
+        .collect()
     }
 
     /// Passa alla lettura a pezzi come un documento enorme alla prima
@@ -5879,6 +5918,9 @@ mod environment_tests {
         }
     }
 }
+
+/// Byte letti attorno al cursore per trovare i confini di un grafema.
+const CLUSTER_REACH: usize = 256;
 
 /// Modifiche ricordate da [`Editor::unchanged_prefix_since`].
 const CHANGE_LOG_LEN: usize = 256;

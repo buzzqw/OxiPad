@@ -2037,6 +2037,7 @@ strings:
   "Scarta li conserva in recovery.prev.json.": "त्यागें उन्हें recovery.prev.json में रखता है।"
   "Ripristinati {} documenti non salvati": "{} बिना सहेजे दस्तावेज़ पुनर्स्थापित किए गए"
   "Ripristino scartato: copia in recovery.prev.json": "पुनर्प्राप्ति त्यागी गई: प्रति recovery.prev.json में"
+  "{}: file cambiato, modifiche non ripristinate (restano in recovery.prev.json)": "{}: फ़ाइल बदल गई है, परिवर्तन पुनर्स्थापित नहीं हुए (recovery.prev.json में सुरक्षित हैं)"
   "Impossibile creare {}: {error}": "{} नहीं बनाया जा सका: {error}"
   "Impossibile scrivere {}: {error}": "{} नहीं लिखा जा सका: {error}"
   "Linguaggi utente con errori: {}": "त्रुटियों वाली उपयोगकर्ता भाषाएँ: {}"

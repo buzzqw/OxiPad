@@ -736,6 +736,17 @@ impl State {
     pub(crate) fn restore_buffers(&mut self, buffers: &[UnsavedContent]) -> Vec<TabId> {
         let mut created = Vec::new();
         for buffer in buffers {
+            if let Some(edits) = &buffer.edits {
+                if !self.restore_file_edits(buffer, edits) {
+                    let path = buffer.path.clone().unwrap_or_default();
+                    let message = format!(
+                        "{}: file cambiato, modifiche non ripristinate (restano in recovery.prev.json)",
+                        path.display()
+                    );
+                    show_toast(self, message, None);
+                }
+                continue;
+            }
             let target = buffer.path.as_ref().and_then(|path| {
                 self.model
                     .snapshot()

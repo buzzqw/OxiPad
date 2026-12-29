@@ -68,7 +68,7 @@ Command-line options (`oxipad --help` prints this list):
 | `-d`, `--diff FILE FILE` | Compare two files. |
 | `--user-data-dir DIR` | Use `DIR` as the home for this launch (config/data/sessions below it), like `OXIPAD_HOME`. |
 | `--plugins-dir DIR` | Use `DIR` as the folder of signed external plugins, like `OXIPAD_PLUGINS_DIR`. |
-| `--disable-gpu` | Software rendering (no GPU). |
+| `--disable-gpu` | CPU rendering: no GPU, no OpenGL/Vulkan driver involved. |
 | `--status` | Print status information and exit (headless). |
 | `--list-plugins` | List the installed signed external plugins and exit (headless). |
 | `--install-plugin DIR` | Install a plugin from the folder `DIR` and exit (headless). |
@@ -3164,7 +3164,8 @@ Highlights:
 - **No TeX Live/pandoc/hunspell on the dev machine:** entries needing them are skipped in the menu collaudo (626 run, 20 skipped on the Intel N97; a 642/642 zero-skip run exists from the retired test PC). SyncTeX with Tectonic was verified on a machine with Tectonic 0.17 (live round-trip test), never on the N97. The Rust fallbacks are used and tested when the tools are missing.
 - **Windows/macOS:** Windows compiles (`cargo check --target x86_64-pc-windows-gnu`) but a full Windows build/run is not yet verified; macOS is untouched. GitHub Actions is enabled (`windows` active, `tests` disabled manually).
 - **Catalog:** no signed catalog is published in `catalog/` yet (only an unsigned, empty placeholder `index.json`); the default URL is reachable because the repository is public, but catalog installs still require a signed index and a build with the official signing key.
-- **Huge files (≥ 64 MB, piece mode):** no syntax colours, folding or local completion; a match longer than 64 KB across two search windows can be missed; no save-format/local-history snapshot; non-UTF-8/BOM huge files, Replace All and a few rare commands (Vim registers, sorting) still build one full copy; crash recovery does not cover documents over 64 MB.
+- **Huge files (≥ 64 MB, piece mode):** no syntax colours, folding or local completion; a match longer than 64 KB across two search windows can be missed; no save-format/local-history snapshot; non-UTF-8/BOM huge files, Replace All and a few rare commands (Vim registers, sorting) still build one full copy; crash recovery keeps only the edits made to the file (up to 64 MB of new text) and reapplies them if the file on disk has not changed since. Unsaved documents over 64 MB that have never been saved to a file are not covered.
+- **Unicode grid:** a character as perceived (emoji sequences, letters with combining accents, Indic syllables) is one step for the caret, the selection, Backspace and Delete, and takes one or two cells as in a terminal. Fallback fonts are drawn cell by cell, so Indic scripts look slightly spaced. Right-to-left text is displayed but the caret still moves in logical order.
 - **Panels:** floating (in-window) and detached (OS window) panels are implemented (section 11). Markdown books over 600 lines are handled in rendered parts.
 - **LSP client:** diagnostics can be requested on demand and refresh automatically on save when Autocomplete → LSP is enabled; hover is automatic as a tooltip on code files and available as a menu action; semantic highlighting is applied from server semantic tokens; inlay hints are shown as end-of-line annotations; call hierarchy and workspace file create/rename/delete edits are supported (deleted or overwritten files go to the trash; the project root and files with unsaved changes are refused); type definition/implementation are used as fallback for Go to Definition and server commands from code actions are executed; see section 20.
 - **Debugger:** requires an external DAP adapter (`debugpy`, `dlv`, `lldb-dap`/`lldb-vscode`, or `OXIPAD_DAP_COMMAND`/`.oxipad/debug.json`); breakpoints persist per project in `.oxipad/breakpoints.json`, while watch expressions are kept for the current session; no disassembly/register view or exception-filter UI yet.
@@ -3184,7 +3185,7 @@ TOML files in `<config>/languages/` (`name`, `extensions`, line/block comment, k
 The Hex Viewer dock (Plugins → Hex Viewer, `Ctrl+Alt+H`; left tab 8) edits files on disk: click a byte to place the cursor, overwrite/insert/delete, Replace All on byte sequences, undo/redo, changed bytes in red. **Byte/riga** selects 8/16/24/32/48/64 bytes per row directly in the toolbar. Under the hex rows an **encoding preview** decodes the bytes at the cursor in UTF-8, UTF-16 LE/BE, Windows-1252, Shift-JIS and GBK. A byte piece table keeps the original on disk — only visible rows are read, at any file size. Saving streams to a temp file in the same folder, syncs, keeps permissions and renames over the original; a text tab of the same file is reloaded, and saving is refused while that tab has unsaved edits. Unsaved documents stay read-only in the dock.
 
 ### Crash recovery
-See [section 14](#14-sessions-and-restore): 30-second atomic snapshots to `<data>/recovery.json`, restore/discard dialog on the next start.
+See [section 14](#14-sessions-and-restore): 30-second atomic snapshots to `<data>/recovery.json`, restore/discard dialog on the next start. For documents over 64 MB the snapshot holds only the edits; if the file changed in the meantime they are not applied and stay in `recovery.prev.json`.
 
 ---
 

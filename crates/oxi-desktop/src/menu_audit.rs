@@ -2903,7 +2903,10 @@ fn check(
             let acted = match command {
                 BarCmd::Do(_) => now != before.text,
                 BarCmd::Table(_) => state.status.contains("tabella") || now != before.text,
-                BarCmd::ExportHtml | BarCmd::ExportPdf => !state.status.is_empty(),
+                // Il PDF di un Markdown chiede prima da dove generarlo.
+                BarCmd::ExportHtml | BarCmd::ExportPdf => {
+                    !state.status.is_empty() || state.chooser.is_some()
+                }
                 _ => {
                     state.prompt.is_some() || state.chooser.is_some() || state.bar_dialog.is_some()
                 }
@@ -8660,6 +8663,7 @@ fn opening_a_file_from_the_file_manager_restores_the_previous_session() {
             sheet: false,
             line: 1,
             col: 0,
+            edits: None,
         }],
     };
     let (mut state, task) = State::create(
@@ -10178,6 +10182,59 @@ fn recovery_includes_medium_piecewise_documents() {
         copy.content.len(),
         state.active_editor().unwrap().len_bytes()
     );
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+/// Oltre 64 MB il ripristino conserva le sole differenze dal file: le
+/// riapplica se il file è lo stesso, le rifiuta se è cambiato.
+#[test]
+fn recovery_restores_the_edits_of_huge_documents() {
+    isolate_network();
+    let env = Env::new("ripristino-enorme");
+    paths::set_test_home(Some(env.root.join("home-recovery")));
+    let (mut state, _rt) = fresh(&env, 1608, Doc::Tex);
+    let path = env.file("enorme.txt");
+    fs::write(&path, "riga di prova\n".repeat(65 * 1024 * 1024 / 14 + 1)).unwrap();
+    let _ = update(&mut state, Msg::OpenPicked(vec![path.clone()]));
+    let tab = state.active().unwrap();
+    let edits = vec![
+        (0, 4, "RIGA".to_string()),
+        (28, 42, String::new()),
+        (56, 56, "perché\n".to_string()),
+    ];
+    assert!(
+        state
+            .documents
+            .get_mut(&tab)
+            .unwrap()
+            .apply_edits_as_step(edits)
+    );
+    state.model.apply(Command::SetModified {
+        tab,
+        modified: true,
+    });
+    let expected = state.active_editor().unwrap().len_bytes();
+    recovery::write_now(&state);
+    assert!(fs::metadata(recovery::path()).unwrap().len() < 4096);
+    let buffers = recovery::pending().expect("file di ripristino scritto");
+
+    let (mut next, _rt2) = fresh(&env, 1609, Doc::Tex);
+    next.offer_recovery(Some(buffers.clone()));
+    let _ = update(&mut next, Msg::RecoveryAccept);
+    let editor = next.active_editor().unwrap();
+    assert_eq!(editor.len_bytes(), expected, "{}", next.status);
+    assert_eq!(
+        editor.read_range(0, 56),
+        "RIGA di prova\nriga di prova\nriga di prova\nperché\nriga d"
+    );
+    assert!(editor.is_modified());
+
+    fs::write(&path, "altro contenuto\n").unwrap();
+    let (mut changed, _rt3) = fresh(&env, 1610, Doc::Tex);
+    changed.offer_recovery(Some(buffers));
+    let _ = update(&mut changed, Msg::RecoveryAccept);
+    assert!(changed.toast.is_some(), "il rifiuto va segnalato");
+    paths::set_test_home(None);
     let _ = fs::remove_dir_all(&env.root);
 }
 

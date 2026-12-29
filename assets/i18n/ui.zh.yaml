@@ -2037,6 +2037,7 @@ strings:
   "Scarta li conserva in recovery.prev.json.": "“放弃”会将其保留在 recovery.prev.json 中。"
   "Ripristinati {} documenti non salvati": "已恢复 {} 个未保存的文档"
   "Ripristino scartato: copia in recovery.prev.json": "已放弃恢复：副本保存在 recovery.prev.json"
+  "{}: file cambiato, modifiche non ripristinate (restano in recovery.prev.json)": "{}：文件已更改，未恢复修改（保留在 recovery.prev.json 中）"
   "Impossibile creare {}: {error}": "无法创建 {}：{error}"
   "Impossibile scrivere {}: {error}": "无法写入 {}：{error}"
   "Linguaggi utente con errori: {}": "有错误的用户语言：{}"

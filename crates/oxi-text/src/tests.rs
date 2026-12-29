@@ -780,3 +780,66 @@ fn edit_bytes_are_compacted_after_many_edits() {
         buffer.edit_bytes.len()
     );
 }
+
+/// Le modifiche rispetto al salvato, riapplicate al testo salvato, danno
+/// il testo corrente: anche dopo salvataggi, annulla e ripeti.
+#[test]
+fn edits_since_saved_rebuild_the_current_text() {
+    let mut buffer = TextBuffer::from_string("àbcdefghijklmnopqrstuvwxyz".repeat(8));
+    let mut saved = buffer.text();
+    assert_eq!(buffer.edits_since_saved(0), Some(Vec::new()));
+    let mut seed = 7u64;
+    let mut random = |limit: u64| {
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+        (seed >> 33) % limit.max(1)
+    };
+    for step in 0..400 {
+        match random(10) {
+            0 => {
+                buffer.undo();
+            }
+            1 => {
+                buffer.redo();
+            }
+            2 if step % 3 == 0 => {
+                buffer.mark_saved();
+                saved = buffer.text();
+            }
+            _ => {
+                let text = buffer.text();
+                let mut start = random(text.len() as u64 + 1) as usize;
+                while !text.is_char_boundary(start) {
+                    start -= 1;
+                }
+                let mut end = (start + random(9) as usize).min(text.len());
+                while !text.is_char_boundary(end) {
+                    end += 1;
+                }
+                let new = ["", "X", "éè", "lungo"][random(4) as usize];
+                buffer
+                    .apply(vec![Edit::replace(
+                        ByteOffset(start as u64),
+                        ByteOffset(end as u64),
+                        new,
+                    )])
+                    .unwrap();
+            }
+        }
+        let edits = buffer.edits_since_saved(usize::MAX).unwrap();
+        let mut rebuilt = TextBuffer::from_string(saved.clone());
+        if !edits.is_empty() {
+            rebuilt.apply(edits).unwrap();
+        }
+        assert_eq!(rebuilt.text(), buffer.text(), "passo {step}");
+    }
+}
+
+#[test]
+fn edits_since_saved_respect_the_text_limit() {
+    let mut buffer = TextBuffer::from_string("base".to_string());
+    buffer
+        .apply(vec![Edit::insert(ByteOffset(4), "0123456789")])
+        .unwrap();
+    assert!(buffer.edits_since_saved(9).is_none());
+    assert_eq!(buffer.edits_since_saved(10).unwrap().len(), 1);
+}

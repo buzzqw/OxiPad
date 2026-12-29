@@ -163,6 +163,14 @@ struct Piece {
     len: u64,
 }
 
+/// `len` byte del testo originale che nel file salvato stanno a `saved`.
+#[derive(Debug, Clone, Copy)]
+struct SavedSpan {
+    original: u64,
+    len: u64,
+    saved: u64,
+}
+
 /// Default gap between successive [`TextBuffer::apply`] calls within which
 /// consecutive edits may merge into a single undo step (300 ms, as in Zed).
 pub const DEFAULT_UNDO_GROUP_WINDOW: Duration = Duration::from_millis(300);
@@ -279,6 +287,10 @@ pub struct TextBuffer {
     /// Testo cancellato all'indietro accumulato al contrario per il gruppo
     /// undo attivo: evita `insert_str(0, ...)` O(n²) a ogni backspace.
     delete_pending: String,
+    /// Tratti del testo originale nell'ultima versione salvata (o aperta),
+    /// ordinati: base di [`Self::edits_since_saved`].
+    saved: Vec<SavedSpan>,
+    saved_len: u64,
     /// Prossima lunghezza di `edit_bytes` a cui vale la pena riscansionare
     /// tutti i pezzi per decidere se compattare: dopo la soglia di 1 MiB un
     /// tasto non deve più pagare O(pezzi) quando la ratio live/allocata è
@@ -330,6 +342,12 @@ impl TextBuffer {
             last_group: None,
             last_edit_at: None,
             delete_pending: String::new(),
+            saved: vec![SavedSpan {
+                original: 0,
+                len,
+                saved: 0,
+            }],
+            saved_len: len,
             compact_check_at: 0,
             now_override: None,
         }
@@ -398,6 +416,12 @@ impl TextBuffer {
             last_group: None,
             last_edit_at: None,
             delete_pending: String::new(),
+            saved: vec![SavedSpan {
+                original: start as u64,
+                len,
+                saved: 0,
+            }],
+            saved_len: len,
             compact_check_at: 0,
             now_override: None,
         })
@@ -1116,6 +1140,81 @@ impl TextBuffer {
             out.write_all(&source[start..start + piece.len as usize])?;
         }
         Ok(())
+    }
+
+    /// The current text is now what the file on disk holds.
+    pub fn mark_saved(&mut self) {
+        let mut at = 0;
+        self.saved.clear();
+        for piece in &self.pieces {
+            if piece.source == Source::Original {
+                self.saved.push(SavedSpan {
+                    original: piece.start,
+                    len: piece.len,
+                    saved: at,
+                });
+            }
+            at += piece.len;
+        }
+        self.saved_len = at;
+    }
+
+    /// Edits (in coordinates of the text last saved or opened) that turn
+    /// that text into the current one, without reading the unchanged part:
+    /// the crash-recovery copy of a huge document. `None` when they carry
+    /// more than `max_text` bytes of text.
+    ///
+    /// Pieces never change order, so the original spans of the current text
+    /// and of the saved one can be walked together.
+    pub fn edits_since_saved(&self, max_text: usize) -> Option<Vec<Edit>> {
+        let mut edits = Vec::new();
+        let mut position = 0u64;
+        let mut pending: Vec<u8> = Vec::new();
+        let mut total = 0usize;
+        let mut add = |pending: &mut Vec<u8>, bytes: &[u8]| {
+            total += bytes.len();
+            let fits = total <= max_text;
+            if fits {
+                pending.extend_from_slice(bytes);
+            }
+            fits
+        };
+        let mut flush = |pending: &mut Vec<u8>, from: u64, to: u64| -> Option<()> {
+            if from < to || !pending.is_empty() {
+                let text = String::from_utf8(std::mem::take(pending)).ok()?;
+                edits.push(Edit::replace(ByteOffset(from), ByteOffset(to), text));
+            }
+            Some(())
+        };
+        for piece in &self.pieces {
+            let source = self.source(piece.source);
+            let end = piece.start + piece.len;
+            let mut at = piece.start;
+            if piece.source == Source::Original {
+                let first = self
+                    .saved
+                    .partition_point(|span| span.original + span.len <= at);
+                for span in &self.saved[first..] {
+                    if span.original >= end {
+                        break;
+                    }
+                    let from = span.original.max(at);
+                    let to = (span.original + span.len).min(end);
+                    if !add(&mut pending, &source[at as usize..from as usize]) {
+                        return None;
+                    }
+                    let kept = span.saved + (from - span.original);
+                    flush(&mut pending, position, kept)?;
+                    position = kept + (to - from);
+                    at = to;
+                }
+            }
+            if !add(&mut pending, &source[at as usize..end as usize]) {
+                return None;
+            }
+        }
+        flush(&mut pending, position, self.saved_len)?;
+        Some(edits)
     }
 
     /// Number of pieces (diagnostics and tests).
