@@ -12,7 +12,9 @@ use std::sync::Arc;
 use oxi_cwl::CwlModel;
 use oxi_latex::index::LatexIndex;
 
-use crate::completion_data as data;
+pub mod code;
+pub mod data;
+pub mod matching;
 
 pub const MAX_CANDIDATES: usize = 80;
 
@@ -946,7 +948,7 @@ pub struct LatexContext {
     pub label_lines: HashMap<String, usize>,
     /// Argomenti già usati con il comando corrente, dal più frequente
     /// (`\\textbf{` → `Livello` ×365), e quali seguono quali.
-    pub arguments: Arc<crate::completion_match::ArgumentModel>,
+    pub arguments: Arc<crate::matching::ArgumentModel>,
     /// Passi prima del comando corrente: l'ultimo argomento dello stesso
     /// comando (`arg:Livello`) e il comando subito prima
     /// (`cmd:\\incantesimo`).
@@ -1153,9 +1155,9 @@ fn starts_with_ci(label: &str, prefix_key: &str) -> bool {
     match_candidate(label, prefix_key).is_some()
 }
 
-fn match_candidate(label: &str, prefix_key: &str) -> Option<crate::completion_match::Match> {
+fn match_candidate(label: &str, prefix_key: &str) -> Option<crate::matching::Match> {
     let fuzzy = prefix_key.starts_with('\\') || label.contains([':', '-', '_', '.', '/']);
-    crate::completion_match::match_label(prefix_key, label, fuzzy)
+    crate::matching::match_label(prefix_key, label, fuzzy)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1357,7 +1359,7 @@ pub fn candidates_with_scoring(
     {
         // `\\sec` (secante) fuori formula: chi scrive `\\sec` vuole
         // `\\section`, la voce identica va in coda.
-        if crate::completion_match::is_math_command(&exact_cand.label) && !inputs.latex.in_math {
+        if crate::matching::is_math_command(&exact_cand.label) && !inputs.latex.in_math {
             out.push(exact_cand);
         } else {
             out.insert(0, exact_cand);
@@ -1412,7 +1414,7 @@ fn merge_command_variants(out: &mut Vec<Candidate>) {
 }
 
 /// Riduce un'etichetta al nome comando per i conteggi uso upstream.
-pub(crate) fn usage_command(value: &str) -> &str {
+pub fn usage_command(value: &str) -> &str {
     let text = value.split("  [").next().unwrap_or(value).trim();
     let mut end = text.len();
     for separator in ['[', '{', '(', '<'] {
@@ -1426,7 +1428,7 @@ pub(crate) fn usage_command(value: &str) -> &str {
 }
 
 /// Categoria di ranking per contesto (nomi upstream).
-pub(crate) fn usage_category(detected: &Detected) -> Option<&'static str> {
+pub fn usage_category(detected: &Detected) -> Option<&'static str> {
     match detected {
         Detected::Word => Some("cmd"),
         Detected::Options { .. } => Some("option"),
@@ -1604,7 +1606,7 @@ fn rank_candidates(
 /// formula sopra, fuori sotto; etichette del tipo atteso e vicine al
 /// cursore prima.
 fn context_bonus(cand: &Candidate, inputs: &Inputs<'_>) -> i64 {
-    use crate::completion_match::{is_math_command, label_kind};
+    use crate::matching::{is_math_command, label_kind};
     let context = inputs.latex;
     let mut bonus = 0i64;
     if cand.label.starts_with('\\') && is_math_command(&cand.label) {
@@ -1667,8 +1669,8 @@ fn context_bonus(cand: &Candidate, inputs: &Inputs<'_>) -> i64 {
             bonus += 1_500;
         }
         let name = usage_command(&cand.label);
-        bonus += crate::completion_match::common_command_prior(name);
-        if crate::completion_match::is_preamble_command(name) {
+        bonus += crate::matching::common_command_prior(name);
+        if crate::matching::is_preamble_command(name) {
             bonus += if context.in_preamble { 1_500 } else { -2_500 };
         }
     }
@@ -1753,7 +1755,7 @@ pub fn option_filter(options: &[String], token: &str) -> Vec<String> {
 
 fn code_language_terms() -> Vec<String> {
     // Alias Pygments upstream via le tabelle `oxi-syntax` (33 linguaggi).
-    let mut terms: Vec<String> = oxi_editor::languages::LANGUAGES
+    let mut terms: Vec<String> = oxi_syntax::languages::LANGUAGES
         .iter()
         .map(|language| language.alias.to_string())
         .collect();
@@ -2071,10 +2073,7 @@ fn word_candidates(
     let prefix_key = prefix.to_lowercase();
     // Snippet del linguaggio (trigger come etichetta).
     if inputs.snippets_enabled {
-        for (lang, defs) in data::SNIPPETS
-            .iter()
-            .chain(crate::completion_code::SNIPPETS.iter())
-        {
+        for (lang, defs) in data::SNIPPETS.iter().chain(crate::code::SNIPPETS.iter()) {
             if *lang != inputs.language {
                 continue;
             }
@@ -2242,7 +2241,7 @@ fn word_candidates(
         let matched = if command_query {
             word.starts_with('\\') && starts_with_ci(word, &prefix_key)
         } else {
-            crate::completion_match::starts_with_lower(word, &prefix_key)
+            crate::matching::starts_with_lower(word, &prefix_key)
         };
         if matched {
             // Un comando usato nel documento ma di un pacchetto non
@@ -2699,7 +2698,7 @@ mod tests {
         let words: Vec<String> = Vec::new();
         let mut inp = inputs(&words, None, None, &[]);
         let context = LatexContext {
-            arguments: Arc::new(crate::completion_match::ArgumentModel {
+            arguments: Arc::new(crate::matching::ArgumentModel {
                 values: vec![
                     ("description".to_string(), 839),
                     ("tabularx".to_string(), 146),
@@ -2767,7 +2766,7 @@ mod tests {
     fn code_languages_have_snippets_and_api_terms() {
         for language in ["c++", "go", "rust", "typescript"] {
             assert!(
-                crate::completion_code::SNIPPETS
+                crate::code::SNIPPETS
                     .iter()
                     .any(|(lang, defs)| *lang == language && !defs.is_empty()),
                 "snippet mancanti per {language}"
@@ -2775,7 +2774,7 @@ mod tests {
         }
         for language in ["go", "rust"] {
             assert!(
-                crate::completion_code::API_TERMS
+                crate::code::API_TERMS
                     .iter()
                     .any(|(lang, terms)| *lang == language && !terms.is_empty()),
                 "termini API mancanti per {language}"

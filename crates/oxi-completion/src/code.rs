@@ -1,11 +1,11 @@
 //! Snippet e dizionari API statici per i linguaggi di programmazione.
 //!
-//! Complementano i dati LaTeX di `completion_data.rs`: senza un server LSP
+//! Complementano i dati LaTeX di `data.rs`: senza un server LSP
 //! il completamento locale propone parole chiave, tipi e snippet idiomatici
 //! per C/C++, Go, Rust e TypeScript (sintassi `$1`/`${1:default}` espansa da
-//! `completion::expand_snippet_full`).
+//! `expand_snippet_full`).
 
-use crate::completion_data::SnippetDef;
+use crate::data::SnippetDef;
 
 /// Parole chiave, tipi e funzioni comuni (formato `nome?priorità`).
 pub static API_TERMS: &[(&str, &[&str])] = &[

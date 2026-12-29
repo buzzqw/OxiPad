@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate crates/oxi-desktop/src/completion_data.rs from upstream 2.3.0 data.
+"""Generate crates/oxi-completion/src/data.rs from upstream 2.3.0 data.
 
 Reads (via ast.literal_eval, no imports of the Qt modules):
 - editor/autocomplete.py: _API_* lists and _LANGUAGE_APIS mapping

@@ -4787,6 +4787,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxi-completion"
+version = "1.0.0"
+dependencies = [
+ "memchr",
+ "oxi-cwl",
+ "oxi-latex",
+ "oxi-syntax",
+ "rustc-hash 2.1.4",
+]
+
+[[package]]
 name = "oxi-config"
 version = "1.0.0"
 dependencies = [
@@ -4862,6 +4873,7 @@ dependencies = [
  "oxi-arcade",
  "oxi-bibtex",
  "oxi-build",
+ "oxi-completion",
  "oxi-config",
  "oxi-crypto",
  "oxi-cwl",

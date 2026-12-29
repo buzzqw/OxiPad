@@ -1208,7 +1208,7 @@ mod tests {
         const SKIP_FILES: &[&str] = &[
             "menu_audit.rs",
             "visual_tests.rs",
-            "completion_data.rs",
+            "data.rs",
             "css_colors.rs",
         ];
         // Falsi positivi documentati: titoli tooltip già in francese/
@@ -1316,6 +1316,7 @@ mod tests {
         let mut files = Vec::new();
         collect(&root.join("src"), &mut files);
         collect(&root.join("../oxi-arcade/src"), &mut files);
+        collect(&root.join("../oxi-completion/src"), &mut files);
         files.sort();
         let mut missing: std::collections::BTreeMap<String, String> =
             std::collections::BTreeMap::new();
@@ -1490,7 +1491,7 @@ mod tests {
                 .expect("regex unwrap_or"),
         ];
         let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src");
-        let mut stack = vec![root.clone()];
+        let mut stack = vec![root.clone(), root.join("../../oxi-completion/src")];
         let mut missing = Vec::new();
         while let Some(dir) = stack.pop() {
             let Ok(entries) = std::fs::read_dir(&dir) else {
@@ -1509,7 +1510,7 @@ mod tests {
                 if !name.ends_with(".rs")
                     || matches!(
                         name,
-                        "menu_audit.rs" | "visual_tests.rs" | "completion_data.rs" | "i18n.rs"
+                        "menu_audit.rs" | "visual_tests.rs" | "data.rs" | "i18n.rs"
                     )
                 {
                     continue;

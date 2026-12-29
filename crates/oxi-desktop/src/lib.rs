@@ -33,6 +33,10 @@ use oxi_build::profiles::{
     BuildAction, BuildProfile, LaunchCommand, ProfileSource, ProfileStore, build_env,
     launch_command, project_profiles,
 };
+use oxi_completion::{
+    self as completion, code as completion_code, data as completion_data,
+    matching as completion_match,
+};
 use oxi_editor::{ByteOffset, Editor, HighlightMode, Message as EditorMsg, Palette, Selection};
 use oxi_latex::index::{IndexedSource, LatexIndex};
 use oxi_latex_project::{collect_included_files, resolve_project_root};
@@ -59,10 +63,6 @@ mod cli;
 mod clip_history;
 mod column_dialog;
 mod compare_view;
-mod completion;
-mod completion_code;
-mod completion_data;
-mod completion_match;
 mod context_menu;
 mod css_colors;
 mod customize_toolbar;
@@ -2461,7 +2461,7 @@ struct State {
     lsp_quiet_diagnostics: bool,
     lsp_completions: Vec<CompletionItem>,
     completion_open: bool,
-    /// Voci del popup locale (motore `completion.rs`); vuote se il popup
+    /// Voci del popup locale (motore `oxi-completion`); vuote se il popup
     /// viene dai soli completamenti LSP.
     completion_items: Vec<completion::Candidate>,
     completion_selected: usize,

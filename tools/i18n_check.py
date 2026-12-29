@@ -19,7 +19,7 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
-SKIP_FILES = ("menu_audit.rs", "visual_tests.rs", "completion_data.rs", "css_colors.rs")
+SKIP_FILES = ("menu_audit.rs", "visual_tests.rs", "data.rs", "css_colors.rs")
 # Parole che rendono una stringa «testo italiano per l'utente».
 ITALIAN = re.compile(
     r"\b(di|il|la|le|lo|per|non|un|una|del|della|con|nel|alla|dei|gli|è|riga|righe|"
@@ -79,7 +79,7 @@ def main() -> int:
     missing = {}
     sources = [
         path
-        for crate in ("oxi-desktop", "oxi-arcade")
+        for crate in ("oxi-desktop", "oxi-arcade", "oxi-completion")
         for path in sorted((ROOT / "crates" / crate / "src").rglob("*.rs"))
     ]
     for path in sources:

@@ -1,0 +1,16 @@
+[package]
+name = "oxi-completion"
+version = "1.0.0"
+description = "Local completion engine: LaTeX commands and arguments, snippets, API terms, document words."
+edition.workspace = true
+rust-version = "1.88"
+license.workspace = true
+authors.workspace = true
+publish = false
+
+[dependencies]
+memchr = "2"
+rustc-hash = "2.1"
+oxi-cwl = { path = "../oxi-cwl" }
+oxi-latex = { path = "../oxi-latex" }
+oxi-syntax = { path = "../oxi-syntax" }
