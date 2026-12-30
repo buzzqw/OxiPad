@@ -67,6 +67,52 @@ impl IndexedSource {
             .saturating_sub(1)
     }
 
+    /// Byte offset in the original text for a character offset.
+    pub fn byte_for_char(&self, offset: usize) -> usize {
+        let line = self.line_for_offset(offset);
+        let line_char = self.line_starts.get(line).copied().unwrap_or(0);
+        let line_byte = self.byte_line_starts.get(line).copied().unwrap_or(0);
+        let column = offset.saturating_sub(line_char);
+        self.text
+            .get(line_byte..)
+            .and_then(|rest| rest.char_indices().nth(column))
+            .map_or(self.text.len(), |(byte, _)| line_byte + byte)
+    }
+
+    /// Byte offset in the original text for a character column on a line.
+    pub fn byte_for_line_col(&self, line: usize, column: usize) -> usize {
+        let line_byte = self
+            .byte_line_starts
+            .get(line)
+            .copied()
+            .unwrap_or(self.text.len());
+        self.text
+            .get(line_byte..)
+            .and_then(|rest| rest.char_indices().nth(column))
+            .map_or_else(
+                || self.raw_line_byte_range(line).1,
+                |(byte, _)| line_byte + byte,
+            )
+    }
+
+    /// `(start, end)` byte range of a line without its line ending.
+    pub fn raw_line_byte_range(&self, line: usize) -> (usize, usize) {
+        let Some(&start) = self.byte_line_starts.get(line) else {
+            return (self.text.len(), self.text.len());
+        };
+        let end = self
+            .byte_line_starts
+            .get(line + 1)
+            .copied()
+            .unwrap_or(self.text.len());
+        let bytes = self.text.as_bytes();
+        let mut end = end.min(bytes.len());
+        while end > start && matches!(bytes[end - 1], b'\n' | b'\r') {
+            end -= 1;
+        }
+        (start.min(end), end)
+    }
+
     /// Text of a zero-based line, without its line ending.
     pub fn line_text(&self, line: usize) -> &str {
         let Some(&start) = self.byte_line_starts.get(line) else {
@@ -88,9 +134,13 @@ impl IndexedSource {
 pub struct AnnotationItem {
     pub kind: String,
     pub key: String,
+    /// Character offsets in the source.
     pub start: usize,
     pub end: usize,
     pub command_start: usize,
+    /// Byte offsets in the original text (for editor diagnostics).
+    pub start_byte: usize,
+    pub end_byte: usize,
     pub line: usize,
     pub file: Option<PathBuf>,
 }
@@ -123,6 +173,16 @@ pub struct CustomDeclaration {
     pub signature: String,
 }
 
+/// A structural diagnostic produced while building the index.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckDiagnostic {
+    pub file: Option<PathBuf>,
+    pub start_byte: usize,
+    pub end_byte: usize,
+    pub error: bool,
+    pub message: String,
+}
+
 /// A citation occurrence.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CitationOccurrence {
@@ -130,6 +190,9 @@ pub struct CitationOccurrence {
     /// Character offsets of the key in the source.
     pub start: usize,
     pub end: usize,
+    /// Byte offsets of the key in the original text.
+    pub start_byte: usize,
+    pub end_byte: usize,
     pub line: usize,
     pub column: usize,
     pub file: Option<PathBuf>,
@@ -185,6 +248,8 @@ pub struct LatexIndex {
     pub label_contexts: Vec<(String, String)>,
     /// `\index{…}` entries already used (direct or through a macro).
     pub index_entries: BTreeSet<String>,
+    /// Problemi strutturali (ambienti, tabelle, TikZ) con offset byte.
+    pub check_diagnostics: Vec<CheckDiagnostic>,
     /// Which command follows which in the document: `previous → next →
     /// count`, with `\begin{env}`/`\end{env}` as their own tokens.
     pub command_bigrams: HashMap<String, HashMap<String, u32>>,
@@ -271,20 +336,35 @@ fn macro_effects(body: &str) -> MacroEffects {
     }
 }
 
-/// First mandatory argument of every `\name{…}` / `\name[…]{…}` in `code`,
-/// as `(command byte start, content byte start, content byte end)`. Arguments with nested
-/// braces, `#` or line breaks are skipped.
-fn first_arguments(code: &str, name: &str) -> Vec<(usize, usize, usize)> {
-    let mut out = Vec::new();
+/// First mandatory argument of every `\name{…}` / `\name[…]{…}` in `code`
+/// for all maker names in one pass, as
+/// `(command byte start, content byte start, content byte end, maker index)`.
+/// Args with nested braces, `#` or line breaks are skipped.
+fn maker_arguments(
+    code: &str,
+    makers: &[(String, MacroEffects)],
+) -> Vec<(usize, usize, usize, usize)> {
+    let by_name: HashMap<&str, usize> = makers
+        .iter()
+        .enumerate()
+        .map(|(index, (name, _))| (name.strip_prefix('\\').unwrap_or(name), index))
+        .collect();
     let bytes = code.as_bytes();
-    for at in memchr::memmem::find_iter(bytes, name) {
-        let mut cursor = at + name.len();
-        if bytes
-            .get(cursor)
-            .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'@')
-        {
+    let mut out = Vec::new();
+    let mut from = 0usize;
+    while let Some(offset) = memchr::memchr(b'\\', &bytes[from..]) {
+        let at = from + offset;
+        from = at + 1;
+        if crate::escaped_at_byte(bytes, at) {
             continue;
         }
+        let Some((end, name)) = crate::command_name(code, at) else {
+            continue;
+        };
+        let Some(&maker_index) = by_name.get(name) else {
+            continue;
+        };
+        let mut cursor = end;
         if bytes.get(cursor) == Some(&b'*') {
             cursor += 1;
         }
@@ -302,7 +382,7 @@ fn first_arguments(code: &str, name: &str) -> Vec<(usize, usize, usize)> {
             continue;
         };
         if bytes[start + len] == b'}' && len > 0 && len <= 120 {
-            out.push((at, start, start + len));
+            out.push((at, start, start + len, maker_index));
         }
     }
     out
@@ -319,6 +399,14 @@ impl LatexIndex {
         let mut makers: Vec<(String, MacroEffects)> = Vec::new();
 
         for source in &index.sources {
+            let is_bib = source
+                .path
+                .as_ref()
+                .and_then(|path| path.extension())
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("bib"));
+            if !is_bib {
+                collect_check_diagnostics(source, &mut index.check_diagnostics);
+            }
             let annotations = scan_annotations(&source.code, true, true);
             for Token {
                 kind,
@@ -326,6 +414,7 @@ impl LatexIndex {
                 start,
                 end,
                 command_start,
+                ..
             } in annotations.tokens
             {
                 let item = AnnotationItem {
@@ -334,6 +423,8 @@ impl LatexIndex {
                     start,
                     end,
                     command_start,
+                    start_byte: source.byte_for_char(start),
+                    end_byte: source.byte_for_char(end),
                     line: source.line_for_offset(command_start),
                     file: source.path.clone(),
                 };
@@ -401,6 +492,8 @@ impl LatexIndex {
                     key: occurrence.key,
                     start: occurrence.start,
                     end: occurrence.end,
+                    start_byte: source.byte_for_char(occurrence.start),
+                    end_byte: source.byte_for_char(occurrence.end),
                     line: source.line_for_offset(occurrence.start),
                     column: occurrence.column,
                     file: source.path.clone(),
@@ -452,15 +545,15 @@ impl LatexIndex {
             index.bibtex_keys.extend(scan_bib_entries(&source.code));
             index.bibtex_keys.extend(scan_bibitems(&source.code));
             bib_details(&source.code, &mut index.bibtex_details);
-            if !spans.bibliography_references.is_empty() {
-                if let Some(path) = &source.path {
-                    load_bibliographies(
-                        &mut index.bibtex_keys,
-                        &mut index.bibtex_details,
-                        path,
-                        &spans.bibliography_references,
-                    );
-                }
+            if !spans.bibliography_references.is_empty()
+                && let Some(path) = &source.path
+            {
+                load_bibliographies(
+                    &mut index.bibtex_keys,
+                    &mut index.bibtex_details,
+                    path,
+                    &spans.bibliography_references,
+                );
             }
         }
 
@@ -476,43 +569,43 @@ impl LatexIndex {
         ));
         let mut macro_labels: Vec<AnnotationItem> = Vec::new();
         for source in &index.sources {
-            for (name, effects) in &makers {
-                // Offsets come from the masked `code` (comments blanked
-                // one space per character): keys and character offsets are
-                // read from it too, never mixed with `text` byte offsets.
-                let code = &source.code;
-                let mut counted_byte = 0usize;
-                let mut counted_chars = 0usize;
-                let mut char_at = |byte: usize| {
-                    counted_chars += code[counted_byte..byte].chars().count();
-                    counted_byte = byte;
-                    counted_chars
-                };
-                for (command_at, start, end) in first_arguments(code, name) {
-                    let key = code[start..end].trim();
-                    if key.is_empty() {
-                        continue;
-                    }
-                    if effects.target {
-                        index.hypertargets.insert(key.to_string());
-                    }
-                    if effects.index {
-                        index.index_entries.insert(key.to_string());
-                    }
-                    if effects.label {
-                        let command_start = char_at(command_at);
-                        let key_start = char_at(start);
-                        let key_end = char_at(end);
-                        macro_labels.push(AnnotationItem {
-                            kind: "label".to_string(),
-                            key: key.to_string(),
-                            start: key_start,
-                            end: key_end,
-                            command_start,
-                            line: source.line_for_offset(command_start),
-                            file: source.path.clone(),
-                        });
-                    }
+            // Un solo passaggio sui comandi per sorgente, invece di una
+            // scansione completa per ogni macro definita nel documento.
+            let code = &source.code;
+            let mut counted_byte = 0usize;
+            let mut counted_chars = 0usize;
+            let mut char_at = |byte: usize| {
+                counted_chars += code[counted_byte..byte].chars().count();
+                counted_byte = byte;
+                counted_chars
+            };
+            for (command_at, start, end, maker_index) in maker_arguments(code, &makers) {
+                let effects = &makers[maker_index].1;
+                let key = code[start..end].trim();
+                if key.is_empty() {
+                    continue;
+                }
+                if effects.target {
+                    index.hypertargets.insert(key.to_string());
+                }
+                if effects.index {
+                    index.index_entries.insert(key.to_string());
+                }
+                if effects.label {
+                    let command_start = char_at(command_at);
+                    let key_start = char_at(start);
+                    let key_end = char_at(end);
+                    macro_labels.push(AnnotationItem {
+                        kind: "label".to_string(),
+                        key: key.to_string(),
+                        start: key_start,
+                        end: key_end,
+                        command_start,
+                        start_byte: source.byte_for_char(key_start),
+                        end_byte: source.byte_for_char(key_end),
+                        line: source.line_for_offset(command_start),
+                        file: source.path.clone(),
+                    });
                 }
             }
         }
@@ -654,6 +747,98 @@ impl LatexIndex {
     }
 }
 
+/// Command length in characters for `\begin{env}`/`\end{env}` at a char offset.
+fn begin_end_char_len(code: &str, start_char: usize) -> usize {
+    let mut chars = code.chars().skip(start_char);
+    let mut len = 0usize;
+    for ch in chars.by_ref() {
+        len += 1;
+        if ch == '}' {
+            break;
+        }
+        if len > 128 || ch == '\n' {
+            break;
+        }
+    }
+    len.max(1)
+}
+
+fn collect_check_diagnostics(source: &IndexedSource, out: &mut Vec<CheckDiagnostic>) {
+    let file = source.path.clone();
+    for issue in crate::checks::environment_balance(&source.code) {
+        let len = begin_end_char_len(&source.code, issue.offset);
+        let message = match issue.kind {
+            "unmatched_end" => format!(
+                "\\end{{{}}} senza un \\begin corrispondente",
+                issue.environment
+            ),
+            "mismatch" => format!(
+                "\\end{{{}}} mentre l'ambiente aperto è {}",
+                issue.environment,
+                issue.open_environment.as_deref().unwrap_or("sconosciuto")
+            ),
+            _ => format!("Ambiente {} non chiuso", issue.environment),
+        };
+        out.push(CheckDiagnostic {
+            file: file.clone(),
+            start_byte: source.byte_for_char(issue.offset),
+            end_byte: source.byte_for_char(issue.offset + len),
+            error: true,
+            message,
+        });
+    }
+    for issue in crate::tabular::tabular_column_issues(&source.code, true) {
+        let (line, start_col, end_col, message) = match issue {
+            crate::tabular::TabularIssue::Row {
+                line,
+                col_line,
+                col_start,
+                col_end,
+                msg,
+                highlight_start,
+                highlight_end,
+            } => {
+                if highlight_start >= 0 {
+                    (
+                        line,
+                        highlight_start as usize,
+                        highlight_end.max(highlight_start) as usize,
+                        msg,
+                    )
+                } else {
+                    (col_line, col_start, col_end, msg)
+                }
+            }
+            crate::tabular::TabularIssue::Spec {
+                col_line,
+                col_start,
+                col_end,
+                msg,
+                ..
+            } => (col_line, col_start, col_end, msg),
+        };
+        let start = source.byte_for_line_col(line, start_col);
+        let end = source.byte_for_line_col(line, end_col).max(start);
+        out.push(CheckDiagnostic {
+            file: file.clone(),
+            start_byte: start,
+            end_byte: end,
+            error: false,
+            message,
+        });
+    }
+    for issue in crate::tikz::tikz_semicolon_issues(&source.code, true) {
+        let (start, end) = source.raw_line_byte_range(issue.line);
+        out.push(CheckDiagnostic {
+            file: file.clone(),
+            start_byte: start,
+            end_byte: end.max(start),
+            error: false,
+            message: issue.msg,
+        });
+    }
+}
+
 /// Dettagli `autore anno` dalle voci BibTeX (popup citazioni upstream).
 fn bib_details(text: &str, details: &mut std::collections::HashMap<String, String>) {
     for (key, entry) in oxi_bibtex::parse_bibtex_entries(text) {
@@ -679,6 +864,7 @@ fn load_bibliographies(
     let Some(base) = source_path.parent() else {
         return;
     };
+    let base_canonical = base.canonicalize().ok();
     for name in references {
         // Rifiuta percorsi assoluti (es. \bibliography{/etc/passwd}) e
         // limita la lettura dei .bib a 16 MiB.
@@ -696,6 +882,13 @@ fn load_bibliographies(
         }
         for path in candidates {
             if !path.is_file() {
+                continue;
+            }
+            // Confina i .bib sotto la cartella del sorgente (niente
+            // `../segreto.bib` come per gli include).
+            if let (Some(base), Ok(full)) = (&base_canonical, path.canonicalize())
+                && !full.starts_with(base)
+            {
                 continue;
             }
             const MAX_BIB_BYTES: u64 = 16 * 1024 * 1024;
@@ -829,6 +1022,58 @@ mod tests {
         assert!(index.custom_commands.contains(&"\\foo[]{}?1".to_string()));
         assert!(index.custom_environments.contains("bar"));
         assert_eq!(index.custom_declarations.len(), 2);
+    }
+
+    #[test]
+    fn unicode_diagnostics_keep_byte_offsets_and_checks_are_collected() {
+        let text = "àè \\ref{manca}\n\\begin{itemize}\n\\begin{tabular}{cc}\nA & B & C \\\\\n\\end{tabular}\n\\begin{tikzpicture}\n\\draw (0,0) -- (1,1)\n\\end{tikzpicture}\n";
+        let index = LatexIndex::build(vec![IndexedSource::new(None, text)], None);
+        let missing = &index.undefined[0];
+        assert_eq!(missing.key, "manca");
+        assert_eq!(missing.start_byte, text.find("manca").unwrap());
+        assert_eq!(
+            missing.start,
+            text[..text.find("manca").unwrap()].chars().count()
+        );
+        assert!(
+            index
+                .check_diagnostics
+                .iter()
+                .any(|d| d.message.contains("non chiuso"))
+        );
+        assert!(
+            index
+                .check_diagnostics
+                .iter()
+                .any(|d| d.message.contains("Colonne"))
+        );
+        assert!(
+            index
+                .check_diagnostics
+                .iter()
+                .any(|d| d.message.contains("TikZ"))
+        );
+        for diagnostic in &index.check_diagnostics {
+            assert!(diagnostic.start_byte <= diagnostic.end_byte);
+            assert!(text.is_char_boundary(diagnostic.start_byte));
+            assert!(text.is_char_boundary(diagnostic.end_byte));
+        }
+    }
+
+    #[test]
+    fn commented_and_verbatim_sections_are_ignored() {
+        let text = "% \\section{commentata}\n\\begin{verbatim}\n\\section{verbatim}\n\\label{finto}\n\\end{verbatim}\n\\section{vera}\n\\label{vera}\n";
+        let index = LatexIndex::build(vec![IndexedSource::new(None, text)], None);
+        assert_eq!(
+            index
+                .sections
+                .iter()
+                .map(|s| s.name.as_str())
+                .collect::<Vec<_>>(),
+            ["vera"]
+        );
+        assert_eq!(index.definitions.len(), 1);
+        assert_eq!(index.definitions[0].key, "vera");
     }
 
     #[test]

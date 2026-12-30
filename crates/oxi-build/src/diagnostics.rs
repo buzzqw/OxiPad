@@ -172,6 +172,14 @@ fn latex_lref_re() -> &'static Regex {
     RE.get_or_init(|| Regex::new(r"l\.(\d+)").expect("constant regex is valid"))
 }
 
+fn latex_warn_line_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"(?i)\b(?:on\s+input\s+line|at\s+lines?|on\s+line)\s+(\d+)")
+            .expect("constant regex is valid")
+    })
+}
+
 fn latex_lnum_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| Regex::new(r"^l\.(\d+)").expect("constant regex is valid"))
@@ -184,6 +192,51 @@ fn has_tex_ext(file: &str) -> bool {
 
 fn strip_dot_slash(file: &str) -> &str {
     file.strip_prefix("./").unwrap_or(file)
+}
+
+/// Sostituisce con spazi i testi dei messaggi (warning, bad box, errori)
+/// mantenendo le stesse posizioni in byte: le parentesi dentro i messaggi
+/// non devono alterare lo stack dei file aperti.
+fn mask_latex_messages(line: &str) -> String {
+    let mut ranges: Vec<(usize, usize)> = Vec::new();
+    let trimmed = line.trim_start();
+    if let Some(rest) = trimmed.strip_prefix('!') {
+        let start = line.len() - rest.len() - 1;
+        ranges.push((start, line.len()));
+    }
+    if let Some(captures) = latex_modern_re().captures(line)
+        && let Some(found) = captures.get(0)
+    {
+        ranges.push((found.start(), found.end()));
+    }
+    for captures in latex_warn_re().captures_iter(line) {
+        if let Some(found) = captures.get(0) {
+            ranges.push((found.start(), found.end()));
+        }
+    }
+    for captures in latex_box_re().captures_iter(line) {
+        if let Some(found) = captures.get(0) {
+            ranges.push((found.start(), found.end()));
+        }
+    }
+    if ranges.is_empty() {
+        return line.to_string();
+    }
+    let mut masked = String::with_capacity(line.len());
+    for (offset, character) in line.char_indices() {
+        let end = offset + character.len_utf8();
+        if ranges
+            .iter()
+            .any(|(start, stop)| offset < *stop && end > *start)
+        {
+            for _ in 0..character.len_utf8() {
+                masked.push(' ');
+            }
+        } else {
+            masked.push(character);
+        }
+    }
+    masked
 }
 
 /// Parser completo del `.log` LaTeX (port di `_parse_latex_log`
@@ -232,33 +285,55 @@ pub fn parse_latex_log(output: &str, source_file: Option<&Path>) -> Vec<Diagnost
         }
     };
 
-    let mut file_stack: Vec<String> = Vec::new();
+    let mut file_stack: Vec<Option<String>> = Vec::new();
     let mut current_file = String::new();
     let mut main_file = String::new();
     let lines: Vec<&str> = output.lines().collect();
     let mut offset = 0usize;
     for (index, raw) in lines.iter().enumerate() {
-        for captures in latex_file_re().captures_iter(raw) {
-            let file = strip_dot_slash(&captures[1]).to_string();
-            current_file = file.clone();
-            file_stack.push(file.clone());
-            if main_file.is_empty() && has_tex_ext(&file) {
-                main_file = file;
+        // Stack a profondita': ogni `(` apre un livello e ogni `)` ne chiude
+        // uno solo; i messaggi sono mascherati prima di scorrere le parentesi.
+        let masked = mask_latex_messages(raw);
+        let mut file_matches = latex_file_re().captures_iter(&masked).peekable();
+        for (byte_index, character) in masked.char_indices() {
+            match character {
+                '(' => {
+                    let matched = file_matches.peek().is_some_and(|captures| {
+                        captures
+                            .get(0)
+                            .is_some_and(|found| found.start() == byte_index)
+                    });
+                    let file = if matched {
+                        let captures = file_matches.next().expect("capture gia' osservata");
+                        let file = strip_dot_slash(&captures[1]).to_string();
+                        if main_file.is_empty() && has_tex_ext(&file) {
+                            main_file = file.clone();
+                        }
+                        current_file = file.clone();
+                        Some(file)
+                    } else {
+                        None
+                    };
+                    file_stack.push(file);
+                }
+                ')' => {
+                    if let Some(closed) = file_stack.pop()
+                        && closed.is_some()
+                    {
+                        current_file = file_stack
+                            .iter()
+                            .rev()
+                            .find_map(Clone::clone)
+                            .unwrap_or_default();
+                    }
+                }
+                _ => {}
             }
         }
-        let net_close = raw
-            .matches(')')
-            .count()
-            .saturating_sub(raw.matches('(').count());
-        for _ in 0..net_close.min(file_stack.len()) {
-            file_stack.pop();
-        }
-        if net_close > 0 {
-            current_file = file_stack.last().cloned().unwrap_or_default();
-        }
 
-        let bang = raw.find('!').and_then(|at| {
-            let msg = raw[at + 1..].trim_start();
+        // Errore `!` solo se il marcatore apre la riga (dopo spazi iniziali).
+        let bang = raw.trim_start().strip_prefix('!').and_then(|rest| {
+            let msg = rest.trim_start();
             (!msg.is_empty()).then_some(msg.to_string())
         });
         let modern = latex_modern_re().captures(raw);
@@ -314,7 +389,11 @@ pub fn parse_latex_log(output: &str, source_file: Option<&Path>) -> Vec<Diagnost
         for captures in latex_warn_re().captures_iter(raw) {
             let message = captures[1].trim();
             let truncated: String = message.chars().take(120).collect();
-            let line_num = line_at(offset + captures.get(0).map_or(0, |m| m.start()));
+            let matched = captures.get(0).map_or("", |found| found.as_str());
+            let line_num = latex_warn_line_re()
+                .captures(matched)
+                .and_then(|found| found[1].parse().ok())
+                .unwrap_or_else(|| line_at(offset + captures.get(0).map_or(0, |m| m.start())));
             push(
                 &effective,
                 line_num,
@@ -325,7 +404,10 @@ pub fn parse_latex_log(output: &str, source_file: Option<&Path>) -> Vec<Diagnost
         for captures in latex_box_re().captures_iter(raw) {
             let message = captures[0].trim();
             let truncated: String = message.chars().take(120).collect();
-            let line_num = line_at(offset + captures.get(0).map_or(0, |m| m.start()));
+            let line_num = latex_warn_line_re()
+                .captures(message)
+                .and_then(|found| found[1].parse().ok())
+                .unwrap_or_else(|| line_at(offset + captures.get(0).map_or(0, |m| m.start())));
             push(
                 &effective,
                 line_num,
@@ -441,24 +523,93 @@ fn auxiliary_patterns() -> [(&'static str, Regex); 3] {
     ]
 }
 
+fn find_verbatim_end(text: &str) -> Option<(usize, usize)> {
+    ["\\end{verbatim}", "\\end{verbatim*}"]
+        .iter()
+        .filter_map(|marker| text.find(marker).map(|position| (position, marker.len())))
+        .min_by_key(|(position, _)| *position)
+}
+
+/// Rimuove i commenti `%` rispettando la parita' dei backslash (`\%` e'
+/// letterale, `\\%` apre un commento) e ignora il contenuto di
+/// `verbatim`/`verbatim*` e `\verb`, mantenendo le righe.
+pub(crate) fn strip_tex_comments(text: &str) -> String {
+    let mut code = String::with_capacity(text.len());
+    let mut in_verbatim = false;
+    for raw_line in text.split_inclusive('\n') {
+        let (line, newline) = match raw_line.strip_suffix('\n') {
+            Some(line) => (line.strip_suffix('\r').unwrap_or(line), true),
+            None => (raw_line, false),
+        };
+        let bytes = line.as_bytes();
+        let mut index = 0usize;
+        while index < bytes.len() {
+            if in_verbatim {
+                let rest = &line[index..];
+                if let Some((position, marker_len)) = find_verbatim_end(rest) {
+                    index += position + marker_len;
+                    in_verbatim = false;
+                } else {
+                    break;
+                }
+                continue;
+            }
+            if bytes[index] == b'%' {
+                let mut backslashes = 0usize;
+                let mut cursor = index;
+                while cursor > 0 && bytes[cursor - 1] == b'\\' {
+                    backslashes += 1;
+                    cursor -= 1;
+                }
+                if backslashes % 2 == 0 {
+                    break;
+                }
+                code.push('%');
+                index += 1;
+                continue;
+            }
+            if line[index..].starts_with("\\begin{verbatim}") {
+                in_verbatim = true;
+                index += "\\begin{verbatim}".len();
+                continue;
+            }
+            if line[index..].starts_with("\\begin{verbatim*}") {
+                in_verbatim = true;
+                index += "\\begin{verbatim*}".len();
+                continue;
+            }
+            if line[index..].starts_with("\\verb") {
+                let mut cursor = index + "\\verb".len();
+                if bytes.get(cursor) == Some(&b'*') {
+                    cursor += 1;
+                }
+                if let Some(delimiter) = line[cursor..].chars().next()
+                    && !delimiter.is_ascii_alphabetic()
+                    && !delimiter.is_whitespace()
+                {
+                    let search_start = cursor + delimiter.len_utf8();
+                    if let Some(offset) = line[search_start..].find(delimiter) {
+                        index = search_start + offset + delimiter.len_utf8();
+                        code.push(' ');
+                        continue;
+                    }
+                    break;
+                }
+            }
+            let character = line[index..].chars().next().expect("indice su confine");
+            code.push(character);
+            index += character.len_utf8();
+        }
+        if newline {
+            code.push('\n');
+        }
+    }
+    code
+}
+
 /// Auxiliary index/glossary tools requested by LaTeX source.
 pub fn detect_latex_auxiliary_tools(text: &str) -> Vec<&'static str> {
-    let mut code = String::with_capacity(text.len());
-    let mut in_comment = false;
-    let mut previous = '\0';
-    for character in text.chars() {
-        if character == '\n' {
-            in_comment = false;
-        }
-        if !in_comment {
-            if character == '%' && previous != '\\' {
-                in_comment = true;
-            } else {
-                code.push(character);
-            }
-        }
-        previous = character;
-    }
+    let code = strip_tex_comments(text);
     auxiliary_patterns()
         .iter()
         .filter(|(_, pattern)| pattern.is_match(&code))
@@ -486,9 +637,9 @@ Overfull \\hbox (10.0pt too wide) in paragraph at lines 3--5
         let diagnostics = parse_latex_log(log, Some(Path::new("main.tex")));
         assert_eq!(diagnostics.len(), 3, "{diagnostics:?}");
         assert_eq!(diagnostics[0].file.as_deref(), Some("main.tex"));
-        // Nessun `l.N` precede il warning nel log: come upstream,
-        // la riga resta senza attribuzione.
-        assert_eq!(diagnostics[0].line, None);
+        // Warning con `on input line 12`: la riga viene dal riferimento nel
+        // messaggio, non dall'ultimo `l.N` globale.
+        assert_eq!(diagnostics[0].line, Some(12));
         assert_eq!(diagnostics[0].severity, "warning");
         assert!(diagnostics[0].message.starts_with("Warning: Reference"));
         assert_eq!(diagnostics[1].file.as_deref(), Some("chapter.tex"));
@@ -496,8 +647,59 @@ Overfull \\hbox (10.0pt too wide) in paragraph at lines 3--5
         assert_eq!(diagnostics[1].severity, "error");
         assert_eq!(diagnostics[1].message, "Undefined control sequence.");
         assert_eq!(diagnostics[2].file.as_deref(), Some("chapter.tex"));
-        assert_eq!(diagnostics[2].line, Some(7));
+        // `at lines 3--5`: vale la prima riga dell'intervallo.
+        assert_eq!(diagnostics[2].line, Some(3));
         assert!(diagnostics[2].message.starts_with("Warning: Overfull"));
+    }
+
+    #[test]
+    fn latex_log_warning_line_prefers_message_reference() {
+        let log = "\
+(main.tex
+l.40
+LaTeX Warning: Reference `sec:x' on page 1 undefined on input line 12.
+Overfull \\hbox (10.0pt too wide) in paragraph at lines 3--5
+)
+";
+        let diagnostics = parse_latex_log(log, Some(Path::new("main.tex")));
+        assert_eq!(diagnostics.len(), 2, "{diagnostics:?}");
+        assert_eq!(diagnostics[0].line, Some(12));
+        assert_eq!(diagnostics[1].line, Some(3));
+    }
+
+    #[test]
+    fn latex_log_bang_in_message_is_not_an_error() {
+        let log = "\
+(main.tex
+LaTeX Warning: Attenzione! Non e' un errore.
+Riga con ! dentro il testo.
+)
+";
+        let diagnostics = parse_latex_log(log, Some(Path::new("main.tex")));
+        assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+        assert_eq!(diagnostics[0].severity, "warning");
+        assert_eq!(diagnostics[0].file.as_deref(), Some("main.tex"));
+        assert!(diagnostics[0].message.starts_with("Warning: Attenzione!"));
+    }
+
+    #[test]
+    fn latex_log_parentheses_in_messages_keep_file_stack() {
+        let log = "\
+(main.tex
+(chapter.tex
+LaTeX Warning: Parentesi chiusa ) nel messaggio.
+! Undefined control sequence ) here.
+l.9 \\foo
+)
+)
+";
+        let diagnostics = parse_latex_log(log, Some(Path::new("main.tex")));
+        assert_eq!(diagnostics.len(), 2, "{diagnostics:?}");
+        assert_eq!(diagnostics[0].file.as_deref(), Some("chapter.tex"));
+        assert_eq!(diagnostics[0].severity, "warning");
+        assert_eq!(diagnostics[1].file.as_deref(), Some("chapter.tex"));
+        assert_eq!(diagnostics[1].line, Some(9));
+        assert_eq!(diagnostics[1].severity, "error");
     }
 
     #[test]
@@ -567,5 +769,21 @@ Overfull \\hbox (10.0pt too wide) in paragraph at lines 3--5
             detect_latex_auxiliary_tools(source),
             vec!["makeglossaries", "nomencl", "makeindex"]
         );
+    }
+
+    #[test]
+    fn auxiliary_tools_handle_escaped_percent_and_verbatim() {
+        // `\%` e' un percento letterale: il comando resta codice.
+        assert_eq!(
+            detect_latex_auxiliary_tools("\\% \\makeindex"),
+            vec!["makeindex"]
+        );
+        // `\\%` (parita' dei backslash) apre un commento.
+        assert!(detect_latex_auxiliary_tools("\\\\% \\makeindex").is_empty());
+        assert!(detect_latex_auxiliary_tools(
+            "\\begin{verbatim}\n\\makeindex\n\\end{verbatim}\n\\begin{verbatim*}\n\\makeglossaries\n\\end{verbatim*}"
+        )
+        .is_empty());
+        assert!(detect_latex_auxiliary_tools("\\verb|\\makenomenclature|").is_empty());
     }
 }

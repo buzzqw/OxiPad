@@ -31,7 +31,10 @@ pub struct BibEntry {
 /// Metadata blocks (`@comment`, `@preamble`, `@string`) are skipped, and a
 /// malformed header is stepped over instead of aborting the scan.
 pub fn parse_bib_entries(text: &str) -> Vec<BibEntry> {
-    let chars = to_chars(text);
+    // Commenti `%` fuori dai valori: spazi al posto dei caratteri, così
+    // gli span in caratteri restano quelli del testo originale.
+    let masked = crate::table::blank_bib_comments(text);
+    let chars = to_chars(&masked);
     let mut entries: Vec<BibEntry> = Vec::new();
     let mut position = 0usize;
     while let Some(header) = find_header(&chars, position) {
@@ -336,6 +339,41 @@ mod tests {
 
     fn format(text: &str) -> String {
         format_bibtex(text, "  ", true, true)
+    }
+
+    #[test]
+    fn commented_entries_are_not_formatted_sorted_or_counted() {
+        let text = "% @article{old, title={vecchia}}\n@article{live, title={viva}}\n@book{live, title={dup}}\n";
+        let formatted = format_bibtex(text, "  ", true, true);
+        assert!(
+            formatted.contains("% @article{old, title={vecchia}}"),
+            "{formatted}"
+        );
+        assert_eq!(
+            formatted.lines().next(),
+            Some("% @article{old, title={vecchia}}"),
+            "commento riformattato"
+        );
+        assert_eq!(formatted.matches("@article{old").count(), 1);
+        let entries = parse_bib_entries(text);
+        assert_eq!(entries.len(), 2, "{entries:?}");
+        let sorted = sort_bibtex(text, "key");
+        assert!(
+            sorted.contains("@article{old, title={vecchia}}") || sorted.contains("@article{old")
+        );
+        assert_eq!(find_duplicate_keys(text), vec![("live".to_string(), 2)]);
+    }
+
+    #[test]
+    fn balanced_parentheses_inside_braced_values_do_not_split_fields() {
+        let entries = parse_bib_entries(
+            "@article{a, title={Una funzione (senza chiusura}, note={x}, year={2020}}",
+        );
+        assert_eq!(entries.len(), 1);
+        let names: Vec<&str> = entries[0].fields.iter().map(|(n, _)| n.as_str()).collect();
+        assert!(names.contains(&"title"), "{names:?}");
+        assert!(names.contains(&"note"), "{names:?}");
+        assert!(names.contains(&"year"), "{names:?}");
     }
 
     #[test]

@@ -210,25 +210,25 @@ fn tabular_col_positions(spec: &[char], base_offset: usize) -> Vec<usize> {
                     while rep_cursor < spec.len() && spec[rep_cursor].is_whitespace() {
                         rep_cursor += 1;
                     }
-                    if let Some((repeated, after_repeated)) = read_group(spec, rep_cursor) {
-                        if let Ok(repeat_count) = number.trim().parse::<usize>() {
-                            let repeat_count = repeat_count.min(MAX_COLS);
-                            if repeat_count > 0 {
-                                let repeated_chars: Vec<char> = repeated.chars().collect();
-                                let sub =
-                                    inner(&repeated_chars, base_offset + rep_cursor + 1, depth + 1);
-                                'repeat: for _ in 0..repeat_count {
-                                    for position in &sub {
-                                        if positions.len() >= MAX_COLS {
-                                            break 'repeat;
-                                        }
-                                        positions.push(*position);
+                    if let Some((repeated, after_repeated)) = read_group(spec, rep_cursor)
+                        && let Ok(repeat_count) = number.trim().parse::<usize>()
+                    {
+                        let repeat_count = repeat_count.min(MAX_COLS);
+                        if repeat_count > 0 {
+                            let repeated_chars: Vec<char> = repeated.chars().collect();
+                            let sub =
+                                inner(&repeated_chars, base_offset + rep_cursor + 1, depth + 1);
+                            'repeat: for _ in 0..repeat_count {
+                                for position in &sub {
+                                    if positions.len() >= MAX_COLS {
+                                        break 'repeat;
                                     }
+                                    positions.push(*position);
                                 }
                             }
-                            index = after_repeated;
-                            continue;
                         }
+                        index = after_repeated;
+                        continue;
                     }
                 }
             }
@@ -240,18 +240,20 @@ fn tabular_col_positions(spec: &[char], base_offset: usize) -> Vec<usize> {
                     if let Some((_, end)) = read_group(spec, index) {
                         index = end;
                     }
-                } else if index < spec.len() && spec[index] == '[' {
-                    if let Some(close) = spec[index..].iter().position(|&c| c == ']') {
-                        index += close + 1;
-                    }
+                } else if index < spec.len()
+                    && spec[index] == '['
+                    && let Some(close) = spec[index..].iter().position(|&c| c == ']')
+                {
+                    index += close + 1;
                 }
                 continue;
             }
-            if matches!(character, '>' | '<' | '!' | '@') && index + 1 < spec.len() {
-                if let Some((_, end)) = read_group(spec, index + 1) {
-                    index = end;
-                    continue;
-                }
+            if matches!(character, '>' | '<' | '!' | '@')
+                && index + 1 < spec.len()
+                && let Some((_, end)) = read_group(spec, index + 1)
+            {
+                index = end;
+                continue;
             }
             index += 1;
         }

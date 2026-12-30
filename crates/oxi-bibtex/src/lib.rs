@@ -144,15 +144,15 @@ pub(crate) fn find_header(chars: &[char], from: usize) -> Option<Header> {
         while j < chars.len() && chars[j].is_whitespace() {
             j += 1;
         }
-        if let Some(&opening) = chars.get(j) {
-            if opening == '{' || opening == '(' {
-                return Some(Header {
-                    entry_type: chars[i + 1..type_end].to_vec(),
-                    opening,
-                    start: i,
-                    end: j + 1,
-                });
-            }
+        if let Some(&opening) = chars.get(j)
+            && (opening == '{' || opening == '(')
+        {
+            return Some(Header {
+                entry_type: chars[i + 1..type_end].to_vec(),
+                opening,
+                start: i,
+                end: j + 1,
+            });
         }
         i += 1;
     }
@@ -197,7 +197,8 @@ pub(crate) fn find_end(chars: &[char], opening_index: usize, opening: char) -> O
 pub(crate) fn split_items(chars: &[char]) -> Vec<String> {
     let mut items: Vec<String> = Vec::new();
     let mut start = 0usize;
-    let mut depth = 0usize;
+    let mut brace_depth = 0usize;
+    let mut paren_depth = 0usize;
     let mut quoted = false;
     let mut escaped = false;
     for (index, &c) in chars.iter().enumerate() {
@@ -207,15 +208,25 @@ pub(crate) fn split_items(chars: &[char]) -> Vec<String> {
         }
         if c == '\\' {
             escaped = true;
-        } else if c == '"' && depth == 0 {
-            quoted = !quoted;
-        } else if !quoted && (c == '{' || c == '(') {
-            depth += 1;
-        } else if !quoted && (c == '}' || c == ')') {
-            depth = depth.saturating_sub(1);
-        } else if c == ',' && !quoted && depth == 0 {
-            items.push(collect(&chars[start..index]));
-            start = index + 1;
+            continue;
+        }
+        if quoted {
+            if c == '"' {
+                quoted = false;
+            }
+            continue;
+        }
+        match c {
+            '"' if brace_depth == 0 && paren_depth == 0 => quoted = true,
+            '{' => brace_depth += 1,
+            '}' => brace_depth = brace_depth.saturating_sub(1),
+            '(' if brace_depth == 0 => paren_depth += 1,
+            ')' if brace_depth == 0 => paren_depth = paren_depth.saturating_sub(1),
+            ',' if brace_depth == 0 && paren_depth == 0 => {
+                items.push(collect(&chars[start..index]));
+                start = index + 1;
+            }
+            _ => {}
         }
     }
     items.push(collect(&chars[start..]));
@@ -310,10 +321,10 @@ pub fn parse_bibtex_entries(text: &str) -> Vec<(String, Entry)> {
         }
         let author = fields.get("author").cloned().unwrap_or_default();
         let mut year = fields.get("year").cloned().unwrap_or_default();
-        if year.is_empty() {
-            if let Some(date) = fields.get("date") {
-                year = date.chars().take(4).collect();
-            }
+        if year.is_empty()
+            && let Some(date) = fields.get("date")
+        {
+            year = date.chars().take(4).collect();
         }
         let entry = Entry {
             entry_type,

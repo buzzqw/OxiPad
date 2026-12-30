@@ -26,27 +26,45 @@ const STEP: usize = 16 * 1024;
 /// aver letto (con ampio margine).
 const MARGIN: usize = 64;
 
-const VERBATIM_ENVS: &[&[u8]] = &[
-    b"verbatim",
-    b"Verbatim",
-    b"lstlisting",
-    b"minted",
-    b"BVerbatim",
-    b"LVerbatim",
-];
+/// Riconosce `\begin{env}` / `\end{env}` a `i` (byte) e restituisce
+/// `(fine, is_begin, nome)`.
+fn env_command_at(bytes: &[u8], i: usize) -> Option<(usize, bool, String)> {
+    if bytes.get(i) != Some(&b'\\') {
+        return None;
+    }
+    let (is_begin, word): (bool, &[u8]) = if bytes.get(i + 1..)?.starts_with(b"begin") {
+        (true, b"begin")
+    } else if bytes.get(i + 1..)?.starts_with(b"end") {
+        (false, b"end")
+    } else {
+        return None;
+    };
+    let name_at = i + 1 + word.len();
+    if bytes.get(name_at) != Some(&b'{') {
+        return None;
+    }
+    let close = name_at + 1 + bytes[name_at + 1..].iter().position(|&b| b == b'}')?;
+    let name = std::str::from_utf8(&bytes[name_at + 1..close])
+        .ok()?
+        .to_string();
+    Some((close + 1, is_begin, name))
+}
 
 /// Stato di [`latex_completion_blocked`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct BlockedState {
     backslashes: usize,
     in_comment: bool,
-    verbatim_depth: usize,
+    verbatim: Option<String>,
 }
 
 /// Stato di [`open_environments_before`]: ambienti aperti, dal più esterno.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct EnvState {
     stack: Vec<String>,
+    backslashes: usize,
+    in_comment: bool,
+    verbatim: Option<String>,
 }
 
 /// Commento (`%` non escapato) o verbatim aperto, da `i` a fine `bytes`.
@@ -58,9 +76,8 @@ fn scan_blocked(
     mut checkpoint: impl FnMut(usize, &BlockedState),
 ) {
     let mut next_checkpoint = i + STEP;
-    let mut reliable = true;
     while i < bytes.len() {
-        if reliable && i >= next_checkpoint && i + MARGIN <= bytes.len() {
+        if i >= next_checkpoint && i + MARGIN <= bytes.len() {
             checkpoint(i, state);
             next_checkpoint = i + STEP;
         }
@@ -68,35 +85,37 @@ fn scan_blocked(
         if state.in_comment {
             if b == b'\n' {
                 state.in_comment = false;
+                state.backslashes = 0;
             }
             i += 1;
             continue;
         }
+        if let Some(open) = state.verbatim.clone() {
+            if b == b'\\'
+                && let Some((end, is_begin, name)) = env_command_at(bytes, i)
+                && !is_begin
+                && name.trim_end_matches('*') == open
+            {
+                state.verbatim = None;
+                state.backslashes = 0;
+                i = end;
+                continue;
+            }
+            state.backslashes = 0;
+            i += 1;
+            continue;
+        }
         if b == b'\\' {
-            // \begin{verbatim} / \end{verbatim} (confronto senza allocazioni).
-            for (word, is_begin) in [(b"begin" as &[u8], true), (b"end" as &[u8], false)] {
-                let prefix_len = word.len() + 2;
-                if bytes.len() - i > prefix_len && bytes[i + 1..].starts_with(word) {
-                    let name_at = i + 1 + word.len();
-                    if bytes[name_at] == b'{' {
-                        let Some(close_rel) = bytes[name_at + 1..].iter().position(|&c| c == b'}')
-                        else {
-                            reliable = false;
-                            continue;
-                        };
-                        let name = &bytes[name_at + 1..name_at + 1 + close_rel];
-                        if VERBATIM_ENVS.contains(&name) {
-                            if is_begin {
-                                state.verbatim_depth += 1;
-                            } else {
-                                state.verbatim_depth = state.verbatim_depth.saturating_sub(1);
-                            }
-                            i = name_at + 1 + close_rel + 1;
-                            state.backslashes = 0;
-                            break;
-                        }
-                    }
+            if state.backslashes.is_multiple_of(2)
+                && let Some((end, is_begin, name)) = env_command_at(bytes, i)
+                && oxi_latex::is_verbatim_environment(&name)
+            {
+                if is_begin {
+                    state.verbatim = Some(name.trim_end_matches('*').to_string());
                 }
+                state.backslashes = 0;
+                i = end;
+                continue;
             }
             state.backslashes += 1;
             i += 1;
@@ -119,37 +138,62 @@ fn scan_envs(
 ) {
     let bytes = text.as_bytes();
     let mut next_checkpoint = i + STEP;
-    let mut reliable = true;
-    while i + 1 < bytes.len() {
-        if reliable && i >= next_checkpoint && i + MARGIN <= bytes.len() {
+    while i < bytes.len() {
+        if i >= next_checkpoint && i + MARGIN <= bytes.len() {
             checkpoint(i, state);
             next_checkpoint = i + STEP;
         }
-        if bytes[i] == b'\\' {
-            for (word, is_begin) in [(b"begin" as &[u8], true), (b"end" as &[u8], false)] {
-                let name_at = i + 1 + word.len();
-                if bytes.len() - i >= word.len() + 2
-                    && &bytes[i + 1..name_at] == word
-                    && bytes[name_at] == b'{'
-                {
-                    let Some(close_rel) = bytes[name_at + 1..].iter().position(|&c| c == b'}')
-                    else {
-                        reliable = false;
-                        continue;
-                    };
-                    let name = &text[name_at + 1..name_at + 1 + close_rel];
-                    if is_begin {
-                        state.stack.push(name.to_string());
-                    } else if let Some(pos) = state.stack.iter().rposition(|open| open == name) {
-                        state.stack.truncate(pos);
-                    }
-                    i = name_at + 1 + close_rel + 1;
-                    break;
-                }
+        let b = bytes[i];
+        if state.in_comment {
+            if b == b'\n' {
+                state.in_comment = false;
+                state.backslashes = 0;
             }
             i += 1;
             continue;
         }
+        if let Some(open) = state.verbatim.clone() {
+            if b == b'\\'
+                && let Some((end, is_begin, name)) = env_command_at(bytes, i)
+                && !is_begin
+                && name.trim_end_matches('*') == open
+            {
+                state.verbatim = None;
+                if let Some(pos) = state.stack.iter().rposition(|item| item == &name) {
+                    state.stack.truncate(pos);
+                }
+                state.backslashes = 0;
+                i = end;
+                continue;
+            }
+            state.backslashes = 0;
+            i += 1;
+            continue;
+        }
+        if b == b'\\' {
+            if state.backslashes.is_multiple_of(2)
+                && let Some((end, is_begin, name)) = env_command_at(bytes, i)
+            {
+                if is_begin {
+                    if oxi_latex::is_verbatim_environment(&name) {
+                        state.verbatim = Some(name.trim_end_matches('*').to_string());
+                    }
+                    state.stack.push(name);
+                } else if let Some(pos) = state.stack.iter().rposition(|open| open == &name) {
+                    state.stack.truncate(pos);
+                }
+                state.backslashes = 0;
+                i = end;
+                continue;
+            }
+            state.backslashes += 1;
+            i += 1;
+            continue;
+        }
+        if b == b'%' && state.backslashes.is_multiple_of(2) {
+            state.in_comment = true;
+        }
+        state.backslashes = 0;
         i += 1;
     }
 }
@@ -160,7 +204,7 @@ fn scan_envs(
 pub(crate) fn latex_completion_blocked(before_caret: &str) -> bool {
     let mut state = BlockedState::default();
     scan_blocked(before_caret.as_bytes(), 0, &mut state, |_, _| {});
-    state.verbatim_depth > 0 || state.in_comment
+    state.verbatim.is_some() || state.in_comment
 }
 
 /// Ambienti aperti prima del cursore, dal più interno. Scansione completa.
@@ -233,7 +277,7 @@ impl PrefixScanCache {
             saved.push((point, state.clone()));
         });
         envs.stack.reverse();
-        (blocked.verbatim_depth > 0 || blocked.in_comment, envs.stack)
+        (blocked.verbatim.is_some() || blocked.in_comment, envs.stack)
     }
 }
 
@@ -242,134 +286,42 @@ mod tests {
     use super::*;
     use oxi_editor::{ByteOffset, Key, KeyInput, Message, Selection};
 
-    /// Le scansioni originali (finestra di 1 MiB), copiate dal commit
-    /// precedente: su testi sotto 1 MiB i risultati devono coincidere.
-    fn original_blocked(before_caret: &str) -> bool {
-        let bytes = before_caret.as_bytes();
-        let start = bytes.len().saturating_sub(1_048_576);
-        let bytes = &bytes[start..];
-        let mut backslashes = 0usize;
-        let mut in_comment = false;
-        let mut verbatim_depth = 0usize;
-        let mut i = 0usize;
-        while i < bytes.len() {
-            let b = bytes[i];
-            if in_comment {
-                if b == b'\n' {
-                    in_comment = false;
-                }
-                i += 1;
-                continue;
-            }
-            if b == b'\\' {
-                for (word, is_begin) in [(b"begin" as &[u8], true), (b"end" as &[u8], false)] {
-                    let prefix_len = word.len() + 2;
-                    if bytes.len() - i > prefix_len && bytes[i + 1..].starts_with(word) {
-                        let name_at = i + 1 + word.len();
-                        if bytes[name_at] == b'{'
-                            && let Some(close_rel) =
-                                bytes[name_at + 1..].iter().position(|&c| c == b'}')
-                        {
-                            let name = &bytes[name_at + 1..name_at + 1 + close_rel];
-                            if VERBATIM_ENVS.contains(&name) {
-                                if is_begin {
-                                    verbatim_depth += 1;
-                                } else {
-                                    verbatim_depth = verbatim_depth.saturating_sub(1);
-                                }
-                                i = name_at + 1 + close_rel + 1;
-                                backslashes = 0;
-                                break;
-                            }
-                        }
-                    }
-                }
-                backslashes += 1;
-                i += 1;
-                continue;
-            }
-            if b == b'%' && backslashes.is_multiple_of(2) {
-                in_comment = true;
-            }
-            backslashes = 0;
-            i += 1;
-        }
-        verbatim_depth > 0 || in_comment
-    }
-
-    fn original_envs(before_caret: &str) -> Vec<String> {
-        let bytes_all = before_caret.as_bytes();
-        let start = bytes_all.len().saturating_sub(1_048_576);
-        let bytes = &bytes_all[start..];
-        let mut stack: Vec<String> = Vec::new();
-        let mut i = 0usize;
-        while i + 1 < bytes.len() {
-            if bytes[i] == b'\\' {
-                for (word, is_begin) in [(b"begin" as &[u8], true), (b"end" as &[u8], false)] {
-                    let name_at = i + 1 + word.len();
-                    if bytes.len() - i >= word.len() + 2
-                        && &bytes[i + 1..name_at] == word
-                        && bytes[name_at] == b'{'
-                        && let Some(close_rel) =
-                            bytes[name_at + 1..].iter().position(|&c| c == b'}')
-                    {
-                        let name =
-                            &before_caret[start + name_at + 1..start + name_at + 1 + close_rel];
-                        if is_begin {
-                            stack.push(name.to_string());
-                        } else if let Some(pos) = stack.iter().rposition(|open| open == name) {
-                            stack.truncate(pos);
-                        }
-                        i = name_at + 1 + close_rel + 1;
-                        break;
-                    }
-                }
-                i += 1;
-                continue;
-            }
-            i += 1;
-        }
-        stack.reverse();
-        stack
-    }
-
     #[test]
-    fn full_scans_match_the_original_ones() {
-        let samples = [
-            "",
-            "\\",
-            "% commento",
-            "\\% non commento",
-            "\\\\% commento",
-            "\\begin{verbatim}\nx",
-            "\\begin{verbatim}\nx\\end{verbatim}\n",
-            "\\begin{verbatim}x\\end{verbatim}y",
-            "\\begin{a}\\begin{b}\\end{a}",
-            "\\begin{a}\\begin{b",
-            "\\begin{a}\\end{",
-            "\\begin{lstlisting}% dentro",
-            "\\end{verbatim}%",
-            "\\begin{a}\\begin{a}\\end{a}",
-            "testo \\begin{equation} a % x\n \\end{equation} \\begin{itemize}",
-        ];
-        for sample in samples {
-            for end in 0..=sample.len() {
-                if !sample.is_char_boundary(end) {
-                    continue;
-                }
-                let before = &sample[..end];
-                assert_eq!(
-                    latex_completion_blocked(before),
-                    original_blocked(before),
-                    "{before:?}"
-                );
-                assert_eq!(
-                    open_environments_before(before),
-                    original_envs(before),
-                    "{before:?}"
-                );
-            }
-        }
+    fn comments_and_verbatim_edge_cases() {
+        assert!(latex_completion_blocked("\\begin{verbatim}\nx"));
+        assert!(!latex_completion_blocked(
+            "\\begin{verbatim}\nx\\end{verbatim}\n"
+        ));
+        assert!(latex_completion_blocked("\\begin{verbatim*}x"));
+        assert!(!latex_completion_blocked("\\begin{comment}x\\end{comment}"));
+        // Un \begin dentro un commento non apre nulla.
+        assert!(!latex_completion_blocked("% \\begin{verbatim}\nx"));
+        assert!(latex_completion_blocked("% commento"));
+        // `\\` è un a capo e `%` che segue apre un commento; `\%` no.
+        assert!(latex_completion_blocked("\\\\% commento"));
+        assert!(!latex_completion_blocked("\\% non commento"));
+        assert!(latex_completion_blocked("\\begin{lstlisting}% dentro"));
+
+        assert_eq!(
+            open_environments_before("\\begin{a}\\begin{b}"),
+            vec!["b", "a"]
+        );
+        assert_eq!(
+            open_environments_before("\\begin{a}\\begin{b}\\end{b}"),
+            vec!["a"]
+        );
+        assert!(open_environments_before("% \\begin{itemize}\n").is_empty());
+        assert_eq!(open_environments_before("\\begin{a}\\end"), vec!["a"]);
+        assert!(open_environments_before("\\end{only}").is_empty());
+        // I comandi dentro un verbatim non cambiano lo stack.
+        assert!(
+            open_environments_before("\\begin{verbatim}\\begin{fake}\\end{fake}\\end{verbatim}")
+                .is_empty()
+        );
+        assert_eq!(
+            open_environments_before("\\begin{a}\\begin{verbatim}\\begin{fake}"),
+            vec!["verbatim", "a"]
+        );
     }
 
     /// Cache e scansione completa coincidono comunque si scriva o si

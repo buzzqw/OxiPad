@@ -126,8 +126,8 @@ impl State {
             for item in &index.undefined {
                 if same_file(&item.file) {
                     diags.push(oxi_editor::Diagnostic {
-                        start: item.start as u64,
-                        end: item.end as u64,
+                        start: item.start_byte as u64,
+                        end: item.end_byte as u64,
                         kind: oxi_editor::DiagKind::Error,
                     });
                 }
@@ -135,8 +135,8 @@ impl State {
             for item in &index.duplicates {
                 if same_file(&item.file) {
                     diags.push(oxi_editor::Diagnostic {
-                        start: item.start as u64,
-                        end: item.end as u64,
+                        start: item.start_byte as u64,
+                        end: item.end_byte as u64,
                         kind: oxi_editor::DiagKind::Warning,
                     });
                 }
@@ -144,9 +144,22 @@ impl State {
             for item in &index.citation_occurrences {
                 if !index.bibtex_keys.contains(&item.key) && same_file(&item.file) {
                     diags.push(oxi_editor::Diagnostic {
-                        start: item.start as u64,
-                        end: item.end as u64,
+                        start: item.start_byte as u64,
+                        end: item.end_byte as u64,
                         kind: oxi_editor::DiagKind::Warning,
+                    });
+                }
+            }
+            for item in &index.check_diagnostics {
+                if same_file(&item.file) && item.end_byte > item.start_byte {
+                    diags.push(oxi_editor::Diagnostic {
+                        start: item.start_byte as u64,
+                        end: item.end_byte as u64,
+                        kind: if item.error {
+                            oxi_editor::DiagKind::Error
+                        } else {
+                            oxi_editor::DiagKind::Warning
+                        },
                     });
                 }
             }
@@ -810,25 +823,14 @@ impl State {
             return;
         }
         let is_latex = mode == HighlightMode::Latex;
+        let user_constructs = is_latex && self.settings.latex_user_constructs();
         // Input indipendenti dal testo: prima (chiamate &mut self),
         // poi il borrow scoped dell'editor per i dati testuali —
         // niente clone dell'intero documento a ogni tasto.
         let doc_words = self.completion_document_words(tab);
         let all_words = self.completion_all_words();
         let latex_index = if is_latex {
-            let constructs = self.settings.latex_user_constructs();
-            self.completion_latex_index(tab).map(|index| {
-                if constructs {
-                    index
-                } else {
-                    let mut copy = (*index).clone();
-                    copy.custom_commands.clear();
-                    copy.custom_command_completions.clear();
-                    copy.custom_environments.clear();
-                    copy.custom_declarations.clear();
-                    Arc::new(copy)
-                }
-            })
+            self.completion_latex_index(tab)
         } else {
             None
         };
@@ -1101,6 +1103,7 @@ impl State {
             snippets_enabled: self.settings.autocomplete_flag("snippets"),
             language,
             latex_index: latex_index.as_deref(),
+            user_constructs,
             cwl: cwl.as_deref(),
             packages: &packages,
             file_candidates: &file_candidates,

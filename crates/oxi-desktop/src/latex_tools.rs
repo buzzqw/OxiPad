@@ -10,7 +10,6 @@
 //! temporaneo e non leggono mai dati utente.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 /// Ambienti tabella riconosciuti (come `editor/table_editor.py`).
 pub const TABULAR_ENVS: &[&str] = &[
@@ -754,6 +753,12 @@ pub fn parse_table_model(text: &str, cursor: usize) -> Result<ParsedTable, Strin
         return Err("Tabella fuori dai limiti del dialog (colonne)".to_string());
     }
     let (start, end, body, newline) = table_region(text, &info);
+    if info.begin_line == info.end_line || body.len() < 2 {
+        return Err(
+            "Tabella su una sola riga: usa le operazioni testuali dal menu Modifica tabelle"
+                .to_string(),
+        );
+    }
     let trailing_newline = text[start..end].ends_with('\n');
 
     let mut rows: Vec<TableRow> = Vec::new();
@@ -990,24 +995,8 @@ fn delete_cell(cells: &mut Vec<String>, position: usize) {
 /// Riferimenti `.bib` dichiarati nel documento (`\bibliography`, `\addbibresource`).
 #[must_use]
 pub fn bibliography_references(tex: &str) -> Vec<String> {
-    let mut references = Vec::new();
-    for command in ["\\bibliography", "\\addbibresource"] {
-        let mut from = 0usize;
-        while let Some(found) = tex[from..].find(command) {
-            let start = from + found + command.len();
-            let rest = tex[start..].trim_start();
-            if let Some(inner) = rest.strip_prefix('{').and_then(|tail| tail.split_once('}')) {
-                for name in inner.0.split(',') {
-                    let name = name.trim();
-                    if !name.is_empty() {
-                        references.push(name.to_string());
-                    }
-                }
-            }
-            from = start;
-        }
-    }
-    references
+    let masked = oxi_latex::mask_latex_comments(tex);
+    oxi_latex::tokenizer::scan_document(&masked).bibliography_references
 }
 
 /// File `.bib` esistenti per un progetto, partendo dai suoi sorgenti.
@@ -1102,38 +1091,201 @@ pub fn citations_from_bib(text: &str) -> Vec<CitationEntry> {
     entries
 }
 
-/// Inserisce `\cite{key}` alla selezione, completando un `\cite{` parziale.
+fn command_name_at(text: &str, at: usize) -> Option<usize> {
+    let bytes = text.as_bytes();
+    if bytes.get(at) != Some(&b'\\') {
+        return None;
+    }
+    let mut end = at + 1;
+    if !(bytes
+        .get(end)
+        .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'@'))
+    {
+        return None;
+    }
+    while bytes
+        .get(end)
+        .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'@')
+    {
+        end += 1;
+    }
+    Some(end)
+}
+
+fn skip_spaces_only(bytes: &[u8], mut at: usize) -> usize {
+    while at < bytes.len() && matches!(bytes[at], b' ' | b'\t' | b'\r' | b'\n') {
+        at += 1;
+    }
+    at
+}
+
+fn bracket_end(text: &str, at: usize) -> Option<usize> {
+    let bytes = text.as_bytes();
+    if bytes.get(at) != Some(&b'[') {
+        return None;
+    }
+    let mut depth = 0i32;
+    let mut index = at;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'\\' if index + 1 < bytes.len() => index += 2,
+            b'[' => {
+                depth += 1;
+                index += 1;
+            }
+            b']' => {
+                depth -= 1;
+                index += 1;
+                if depth == 0 {
+                    return Some(index);
+                }
+            }
+            _ => index += 1,
+        }
+    }
+    None
+}
+
+/// Fine del gruppo `{...}` che inizia a `at` (byte), con graffe annidate.
+fn brace_end(text: &str, at: usize) -> Option<usize> {
+    let bytes = text.as_bytes();
+    if bytes.get(at) != Some(&b'{') {
+        return None;
+    }
+    let mut depth = 0i32;
+    let mut index = at;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'\\' if index + 1 < bytes.len() => index += 2,
+            b'%' => {
+                index = bytes[index..]
+                    .iter()
+                    .position(|&b| b == b'\n')
+                    .map_or(bytes.len(), |offset| index + offset + 1);
+            }
+            b'{' => {
+                depth += 1;
+                index += 1;
+            }
+            b'}' => {
+                depth -= 1;
+                index += 1;
+                if depth == 0 {
+                    return Some(index - 1);
+                }
+            }
+            _ => index += 1,
+        }
+    }
+    None
+}
+
+/// Trova il comando citazione il cui argomento `{...}` contiene `offset`.
+/// Restituisce `(open_brace, close_brace)`.
+fn citation_group_at(text: &str, offset: usize) -> Option<(usize, usize)> {
+    let bytes = text.as_bytes();
+    if oxi_latex::is_latex_literal(text, offset.min(bytes.len().saturating_sub(1))) {
+        return None;
+    }
+    let mut search = offset.min(bytes.len());
+    while let Some(relative) = text[..search].rfind('\\') {
+        let at = relative;
+        let escaped = text.as_bytes()[..at]
+            .iter()
+            .rev()
+            .take_while(|&&b| b == b'\\')
+            .count()
+            % 2
+            == 1;
+        if escaped {
+            search = at;
+            continue;
+        }
+        let Some(name_end) = command_name_at(text, at) else {
+            search = at;
+            continue;
+        };
+        let name = &text[at + 1..name_end];
+        if !oxi_latex::annotations::is_citation_command_name(name) {
+            search = at;
+            continue;
+        }
+        let mut cursor = name_end;
+        if bytes.get(cursor) == Some(&b'*') {
+            cursor += 1;
+        }
+        cursor = skip_spaces_only(bytes, cursor);
+        while bytes.get(cursor) == Some(&b'[') {
+            let Some(end) = bracket_end(text, cursor) else {
+                break;
+            };
+            cursor = skip_spaces_only(bytes, end);
+        }
+        if bytes.get(cursor) == Some(&b'{')
+            && let Some(close) = brace_end(text, cursor)
+            && offset >= cursor
+            && offset <= close
+        {
+            return Some((cursor, close));
+        }
+        search = at;
+    }
+    None
+}
+
+/// Inserisce `\cite{key}` alla selezione o completa l'argomento di un
+/// comando citazione esistente senza perdere le chiavi già presenti.
 #[must_use]
 pub fn citation_edit(text: &str, selection: (usize, usize), key: &str) -> TableEdit {
     let (anchor, head) = (selection.0.min(selection.1), selection.0.max(selection.1));
-    let line_start = text[..anchor].rfind('\n').map_or(0, |index| index + 1);
-    let prefix = &text[line_start..anchor];
-    if let Some(open) = prefix.rfind('{') {
-        let command = prefix[..open].trim_end();
-        let is_cite = command.contains("\\cite")
-            || command.contains("\\parencite")
-            || command.contains("\\textcite")
-            || command.contains("\\footcite")
-            || command.contains("\\autocite")
-            || command.contains("\\supercite");
-        if is_cite && !prefix[open..].contains('}') {
-            let mut end = head;
-            let closing = text[end..].starts_with('}');
-            if closing {
-                end += 1;
-            }
-            let replacement = if closing {
-                key.to_string()
-            } else {
-                format!("{key}}}")
+    let anchor = anchor.min(text.len());
+    let head = head.min(text.len());
+    if let Some((open, close)) = citation_group_at(text, anchor) {
+        // Selezione non vuota dentro l'argomento: si sostituisce solo la
+        // parte selezionata, preservando le altre chiavi.
+        if head > anchor && anchor > open && head <= close {
+            return TableEdit {
+                start: anchor,
+                end: head,
+                text: key.to_string(),
+                selection: (anchor + key.len(), anchor + key.len()),
             };
+        }
+        let content = &text[open + 1..close];
+        let trimmed = content.trim();
+        if trimmed.is_empty() {
             return TableEdit {
                 start: open + 1,
-                end,
-                text: replacement,
+                end: close,
+                text: key.to_string(),
                 selection: (open + 1 + key.len(), open + 1 + key.len()),
             };
         }
+        if trimmed.contains(',') {
+            // Più chiavi: si aggiunge in coda invece di azzerare l'elenco.
+            let body_trimmed = content.trim_end();
+            let trailing = &content[body_trimmed.len()..];
+            let separator = if body_trimmed.ends_with(',') {
+                " "
+            } else {
+                ", "
+            };
+            let replacement = format!("{body_trimmed}{separator}{key}{trailing}");
+            let caret = open + 1 + body_trimmed.len() + separator.len() + key.len();
+            return TableEdit {
+                start: open + 1,
+                end: close,
+                text: replacement,
+                selection: (caret, caret),
+            };
+        }
+        // Una sola chiave (anche parziale): si sostituisce l'intero contenuto.
+        return TableEdit {
+            start: open + 1,
+            end: close,
+            text: key.to_string(),
+            selection: (open + 1 + key.len(), open + 1 + key.len()),
+        };
     }
     let citation = format!("\\cite{{{key}}}");
     TableEdit {
@@ -1662,17 +1814,17 @@ pub fn resolve_in_path(name: &str) -> Option<PathBuf> {
 /// Interroga un programma senza shell (`--version`; `makeindex` senza argomenti).
 #[must_use]
 pub fn probe_tool(name: &str) -> ToolStatus {
-    let mut command = Command::new(name);
-    if name != "makeindex" {
-        command.arg("--version");
-    }
-    match command.output() {
-        Ok(output) => {
-            let stdout = String::from_utf8_lossy(&output.stdout);
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            let version = stdout
+    let args = if name == "makeindex" {
+        Vec::new()
+    } else {
+        vec!["--version".to_string()]
+    };
+    match oxi_build::process::run(name, &args, None, std::time::Duration::from_secs(10)) {
+        Ok(output) if !output.timed_out && !output.cancelled => {
+            let version = output
+                .stdout
                 .lines()
-                .chain(stderr.lines())
+                .chain(output.stderr.lines())
                 .map(str::trim)
                 .find(|line| !line.is_empty())
                 .unwrap_or("")
@@ -1684,7 +1836,7 @@ pub fn probe_tool(name: &str) -> ToolStatus {
                 path: resolve_in_path(name),
             }
         }
-        Err(_) => ToolStatus {
+        _ => ToolStatus {
             name: name.to_string(),
             available: false,
             version: String::new(),
@@ -1995,15 +2147,27 @@ pub fn render_math_png_typst(formula: &str) -> Result<Vec<u8>, String> {
         .map_err(|e| e.to_string())?;
     let output = dir.path().join("math.png");
     (|| {
-        let run = Command::new("typst")
-            .args(["compile", "--format", "png", "--ppi", "200"])
-            .arg(&input)
-            .arg(&output)
-            .output()
-            .map_err(|e| format!("typst non avviabile: {e}"))?;
-        if !run.status.success() {
-            let stderr = String::from_utf8_lossy(&run.stderr);
-            let tail: String = stderr
+        let run = oxi_build::process::run(
+            "typst",
+            &[
+                "compile".to_string(),
+                "--format".to_string(),
+                "png".to_string(),
+                "--ppi".to_string(),
+                "200".to_string(),
+                input.to_string_lossy().into_owned(),
+                output.to_string_lossy().into_owned(),
+            ],
+            Some(dir.path()),
+            std::time::Duration::from_secs(20),
+        )
+        .map_err(|e| format!("typst non avviabile: {e}"))?;
+        if run.timed_out {
+            return Err("typst: tempo scaduto".to_string());
+        }
+        if !run.success() {
+            let tail: String = run
+                .stderr
                 .chars()
                 .rev()
                 .take(400)
@@ -2011,7 +2175,10 @@ pub fn render_math_png_typst(formula: &str) -> Result<Vec<u8>, String> {
                 .chars()
                 .rev()
                 .collect();
-            return Err(format!("typst: {tail}"));
+            return Err(format!(
+                "typst: {}",
+                if tail.is_empty() { run.stdout } else { tail }
+            ));
         }
         std::fs::read(&output).map_err(|e| e.to_string())
     })()
@@ -2034,8 +2201,11 @@ pub fn run_external_tool(tool: &str, text: &str) -> Result<ToolRun, String> {
         .write_file("source.tex", text)
         .map_err(|error| format!("File temporaneo: {error}"))?;
     let source_arg = source.to_string_lossy().into_owned();
+    let work_dir = work.path().to_path_buf();
     let run = |args: Vec<String>| -> Result<oxi_build::process::ProcessOutput, String> {
-        let output = oxi_build::process::run(tool, &args, None, EXTERNAL_TOOL_TIMEOUT)
+        // `latexindent` scrive `indent.log` nella cwd: restare nella
+        // cartella temporanea evita file spuri nel progetto dell'utente.
+        let output = oxi_build::process::run(tool, &args, Some(&work_dir), EXTERNAL_TOOL_TIMEOUT)
             .map_err(|error| format!("{tool}: {error}"))?;
         if output.timed_out {
             let secs = EXTERNAL_TOOL_TIMEOUT.as_secs();
@@ -2242,6 +2412,11 @@ mod tests {
         let multi = "\\begin{tabular}{ccc}\n\\multicolumn{2}{c}{A} & B \\\\\n\\end{tabular}\n";
         let err = parse_table_model(multi, cursor_at(multi, "multicolumn")).unwrap_err();
         assert!(err.contains("multicolumn"), "{err}");
+
+        // Tabella su una sola riga: il dialog rifiuta invece di duplicarla.
+        let inline = "\\begin{tabular}{cc} A & B \\\\ \\end{tabular}\n";
+        let err = parse_table_model(inline, 20).unwrap_err();
+        assert!(err.contains("una sola riga"), "{err}");
     }
 
     #[test]
@@ -2281,6 +2456,12 @@ mod tests {
             bibliography_references("\\bibliography{refs, extra}\n\\addbibresource{lib.bib}"),
             vec!["refs", "extra", "lib.bib"]
         );
+        assert_eq!(
+            bibliography_references(
+                "\\addbibresource[location=local]{lib.bib}\n% \\addbibresource{commentato.bib}\n"
+            ),
+            vec!["lib.bib"]
+        );
     }
 
     #[test]
@@ -2297,11 +2478,38 @@ mod tests {
     }
 
     #[test]
-    fn completes_partial_citation() {
-        let text = "Vedi \\cite{z}";
-        let edit = citation_edit(text, (11, 11), "rossi2020");
-        assert_eq!(&text[..edit.start], "Vedi \\cite{");
-        assert_eq!(edit.text, "rossi2020}");
+    fn completes_partial_citation_without_corrupting_braces() {
+        let apply = |text: &str, selection: (usize, usize), key: &str| {
+            let edit = citation_edit(text, selection, key);
+            format!("{}{}{}", &text[..edit.start], edit.text, &text[edit.end..])
+        };
+        assert_eq!(
+            apply("Vedi \\cite{z}", (11, 11), "rossi2020"),
+            "Vedi \\cite{rossi2020}"
+        );
+        assert_eq!(
+            apply("Vedi \\cite{}", (11, 11), "rossi2020"),
+            "Vedi \\cite{rossi2020}"
+        );
+        assert_eq!(
+            apply("Vedi \\cite{a,b}", (12, 12), "c"),
+            "Vedi \\cite{a,b, c}"
+        );
+        // Selezione dentro una chiave esistente: sostituisce solo quella.
+        let text = "Vedi \\cite{alpha,beta}";
+        let start = text.find("alpha").unwrap();
+        assert_eq!(
+            apply(text, (start, start + 5), "gamma"),
+            "Vedi \\cite{gamma,beta}"
+        );
+        // Comando non citazione e `\nocite` restano validi.
+        assert_eq!(apply("Vedi \\nocite{x}", (13, 13), "y"), "Vedi \\nocite{y}");
+        // Un `\cite` dentro un commento non viene scambiato per un
+        // argomento da completare: si ripiega sull'inserimento al cursore.
+        let text = "% \\cite{old}\n";
+        let edit = citation_edit(text, (10, 10), "new");
+        assert_eq!(edit.start, 10);
+        assert_eq!(edit.text, "\\cite{new}");
         let plain = citation_edit("testo", (5, 5), "key");
         assert_eq!(plain.text, "\\cite{key}");
     }

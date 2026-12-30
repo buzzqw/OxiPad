@@ -949,6 +949,9 @@ pub struct Inputs<'a> {
     pub snippets_enabled: bool,
     pub language: &'a str,
     pub latex_index: Option<&'a LatexIndex>,
+    /// Se `false`, i comandi/ambienti definiti nel documento non sono
+    /// proposti (preferenza `latex/user_constructs`).
+    pub user_constructs: bool,
     pub cwl: Option<&'a CwlModel>,
     pub packages: &'a [&'a str],
     /// Candidati file già calcolati dal glue per gli argomenti `\input` ecc.
@@ -1503,6 +1506,7 @@ fn api_priorities(inputs: &Inputs<'_>) -> HashMap<String, u32> {
     };
     collect(inputs.api_terms);
     if matches!(inputs.language, "latex" | "bibtex")
+        && inputs.user_constructs
         && let Some(index) = inputs.latex_index
     {
         let terms: Vec<&str> = index
@@ -1729,9 +1733,11 @@ fn available_environments(inputs: &Inputs<'_>) -> Vec<String> {
         .map(|s| s.to_string())
         .collect();
     if let Some(index) = inputs.latex_index {
-        for env in &index.custom_environments {
-            if !envs.contains(env) {
-                envs.push(env.clone());
+        if inputs.user_constructs {
+            for env in &index.custom_environments {
+                if !envs.contains(env) {
+                    envs.push(env.clone());
+                }
             }
         }
         for package in inputs.packages {
@@ -2159,7 +2165,9 @@ fn word_candidates(
     }
     // Comandi LaTeX: pacchetti caricati (statici + CWL) e custom.
     if inputs.language == "latex" || inputs.language == "bibtex" {
-        if let Some(index) = inputs.latex_index {
+        if let Some(index) = inputs.latex_index
+            && inputs.user_constructs
+        {
             for term in &index.custom_command_completions {
                 let parsed = parse_api_term(term);
                 if starts_with_ci(&parsed.label, &prefix_key) {
@@ -2453,6 +2461,7 @@ mod tests {
             snippets_enabled: true,
             language: "latex",
             latex_index: index,
+            user_constructs: true,
             cwl,
             packages,
             file_candidates: &[],

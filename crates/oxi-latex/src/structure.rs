@@ -610,14 +610,23 @@ pub fn move_section_same_file(text: &str, from_line: usize, to_line: usize) -> O
     if with_lines[tgt].0.2 > with_lines[src].0.2 {
         return None;
     }
-    let mut lines: Vec<&str> = pieces.clone();
-    let block: Vec<&str> = lines.drain(from_line..from_end).collect();
+    let mut lines: Vec<String> = pieces.iter().map(|piece| (*piece).to_string()).collect();
+    let block: Vec<String> = lines.drain(from_line..from_end).collect();
     let insert_at = if to_line < from_line {
         to_line
     } else {
         tgt_end - (from_end - from_line)
     };
-    for (offset, piece) in block.iter().enumerate() {
+    let mut block = block;
+    // Una sezione senza newline finale (ultima riga del file) spostata in
+    // mezzo deve riacquistare il newline o si incolla alla riga seguente.
+    if insert_at < lines.len()
+        && block.last().is_some_and(|line| !line.ends_with('\n'))
+        && let Some(last) = block.last_mut()
+    {
+        last.push('\n');
+    }
+    for (offset, piece) in block.into_iter().enumerate() {
         lines.insert(insert_at + offset, piece);
     }
     Some(SectionMove {
@@ -771,7 +780,7 @@ mod tests {
     fn move_sezione_starred_e_fine_senza_newline() {
         let text = "\\section*{A}\nx\n\\section*{B}\ny";
         let mv = move_section_same_file(text, 2, 0).expect("move B* prima di A*");
-        assert_eq!(mv.new_text, "\\section*{B}\ny\\section*{A}\nx\n");
+        assert_eq!(mv.new_text, "\\section*{B}\ny\n\\section*{A}\nx\n");
         assert_eq!(mv.caret_line, 0);
     }
     #[test]

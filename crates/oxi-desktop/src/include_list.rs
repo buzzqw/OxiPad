@@ -97,55 +97,44 @@ fn compiled(pattern: &str) -> regex::Regex {
 }
 
 pub fn parse_latex(text: &str, base: Option<&Path>) -> Vec<Entry> {
-    static PATTERNS: std::sync::LazyLock<Vec<(regex::Regex, &str)>> =
-        std::sync::LazyLock::new(|| {
-            [
-                (
-                    r"\\includegraphics(?:\[[^\]]*\])?\{([^}]+)\}",
-                    "includegraphics",
-                ),
-                (r"\\include\{([^}]+)\}", "include"),
-                (r"\\input\{([^}]+)\}", "input"),
-                (r"\\subfile\{([^}]+)\}", "subfile"),
-                (r"\\bibliography\{([^}]+)\}", "bibliography"),
-                (r"\\import\{([^}]*)\}\{([^}]+)\}", "import"),
-            ]
-            .into_iter()
-            .map(|(pattern, kind)| (compiled(pattern), kind))
-            .collect()
-        });
+    let masked = oxi_latex::mask_latex_comments(text);
+    let spans = oxi_latex::tokenizer::scan_document(&masked);
+    let newlines: Vec<usize> = masked
+        .bytes()
+        .enumerate()
+        .filter_map(|(index, byte)| (byte == b'\n').then_some(index))
+        .collect();
     let mut entries = Vec::new();
-    for (index, line) in text.lines().enumerate() {
-        if line.trim_start().starts_with('%') {
-            continue;
-        }
-        let number = index + 1;
-        for (regex, kind) in PATTERNS.iter() {
-            for found in regex.captures_iter(line) {
-                match *kind {
-                    "bibliography" => {
-                        for bib in found[1].split(',').map(str::trim) {
-                            if !bib.is_empty() {
-                                entries.push(entry(kind, bib, number, base, &["bib"]));
-                            }
-                        }
-                    }
-                    "import" => {
-                        let prefix = found[1].trim().trim_end_matches('/');
-                        let name = found[2].trim();
-                        let arg = if prefix.is_empty() {
-                            name.to_string()
-                        } else {
-                            format!("{prefix}/{name}")
-                        };
-                        entries.push(entry(kind, &arg, number, base, &["tex"]));
-                    }
-                    "includegraphics" => {
-                        entries.push(entry(kind, found[1].trim(), number, base, &IMG_EXTS));
-                    }
-                    _ => entries.push(entry(kind, found[1].trim(), number, base, &["tex"])),
-                }
-            }
+    for reference in spans.includes {
+        let byte = masked
+            .char_indices()
+            .nth(reference.offset)
+            .map_or(masked.len(), |(byte, _)| byte);
+        let number = newlines.partition_point(|&newline| newline < byte) + 1;
+        if reference.kind == "bibliography" {
+            entries.push(entry(
+                reference.kind,
+                &reference.argument,
+                number,
+                base,
+                &["bib"],
+            ));
+        } else if reference.kind == "includegraphics" {
+            entries.push(entry(
+                reference.kind,
+                &reference.argument,
+                number,
+                base,
+                &IMG_EXTS,
+            ));
+        } else {
+            entries.push(entry(
+                reference.kind,
+                &reference.argument,
+                number,
+                base,
+                &["tex"],
+            ));
         }
     }
     entries

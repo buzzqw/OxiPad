@@ -158,15 +158,15 @@ fn expand_user(reference: &Path) -> PathBuf {
     let Some(raw) = reference.to_str() else {
         return reference.to_path_buf();
     };
-    if let Some(rest) = raw.strip_prefix("~/").or_else(|| raw.strip_prefix("~\\")) {
-        if let Some(home) = home_dir() {
-            return home.join(rest);
-        }
+    if let Some(rest) = raw.strip_prefix("~/").or_else(|| raw.strip_prefix("~\\"))
+        && let Some(home) = home_dir()
+    {
+        return home.join(rest);
     }
-    if raw == "~" {
-        if let Some(home) = home_dir() {
-            return home;
-        }
+    if raw == "~"
+        && let Some(home) = home_dir()
+    {
+        return home;
     }
     reference.to_path_buf()
 }
@@ -181,11 +181,22 @@ pub fn resolve_relative_path(base_dir: &Path, reference: &Path) -> PathBuf {
     }
 }
 
-fn read_text(path: &Path) -> String {
-    match fs::read(path) {
-        Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
-        Err(_) => String::new(),
+const MAX_PROJECT_READ_BYTES: u64 = 16 * 1024 * 1024;
+
+fn read_text_limited(path: &Path, limit: u64) -> String {
+    use std::io::Read;
+    let Ok(file) = fs::File::open(path) else {
+        return String::new();
+    };
+    let mut bytes = Vec::new();
+    if file.take(limit).read_to_end(&mut bytes).is_err() {
+        return String::new();
     }
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
+fn read_text(path: &Path) -> String {
+    read_text_limited(path, MAX_PROJECT_READ_BYTES)
 }
 
 fn read_stripped(path: &Path) -> String {
@@ -324,18 +335,20 @@ pub fn resolve_project_root(current_file: &Path, content: Option<&str>) -> PathB
     // l'intero file a ogni tick.
     let source: Cow<str> = match content {
         Some(text) => Cow::Borrowed(text),
-        None => Cow::Owned(read_text(&current)),
+        // Solo testa: root marker, subfiles e \documentclass stanno nel
+        // preambolo; leggere un file da GB qui bloccava la UI.
+        None => Cow::Owned(read_text_limited(&current, 256 * 1024)),
     };
 
-    if let Some(marker) = root_marker().captures(head(&source)) {
-        if let Some(reference) = marker.name("path") {
-            let candidate = tex_candidate(
-                current.parent().unwrap_or(Path::new("")),
-                reference.as_str().trim(),
-            );
-            if candidate.is_file() {
-                return resolved(&candidate);
-            }
+    if let Some(marker) = root_marker().captures(head(&source))
+        && let Some(reference) = marker.name("path")
+    {
+        let candidate = tex_candidate(
+            current.parent().unwrap_or(Path::new("")),
+            reference.as_str().trim(),
+        );
+        if candidate.is_file() {
+            return resolved(&candidate);
         }
     }
 
@@ -344,12 +357,12 @@ pub fn resolve_project_root(current_file: &Path, content: Option<&str>) -> PathB
         if !latexmkrc.is_file() {
             continue;
         }
-        if let Some(found) = latexmk_root().captures(&read_text(&latexmkrc)) {
-            if let Some(reference) = found.get(1) {
-                let candidate = tex_candidate(&directory, reference.as_str());
-                if candidate.is_file() {
-                    return resolved(&candidate);
-                }
+        if let Some(found) = latexmk_root().captures(&read_text(&latexmkrc))
+            && let Some(reference) = found.get(1)
+        {
+            let candidate = tex_candidate(&directory, reference.as_str());
+            if candidate.is_file() {
+                return resolved(&candidate);
             }
         }
         break;
@@ -363,15 +376,15 @@ pub fn resolve_project_root(current_file: &Path, content: Option<&str>) -> PathB
     }
     let stripped = strip_latex_comments(&source[..scan_end]);
 
-    if let Some(found) = subfiles_root().captures(&stripped) {
-        if let Some(reference) = found.get(1) {
-            let candidate = tex_candidate(
-                current.parent().unwrap_or(Path::new("")),
-                reference.as_str().trim(),
-            );
-            if candidate.is_file() {
-                return resolved(&candidate);
-            }
+    if let Some(found) = subfiles_root().captures(&stripped)
+        && let Some(reference) = found.get(1)
+    {
+        let candidate = tex_candidate(
+            current.parent().unwrap_or(Path::new("")),
+            reference.as_str().trim(),
+        );
+        if candidate.is_file() {
+            return resolved(&candidate);
         }
     }
 
@@ -531,9 +544,14 @@ pub fn detect_spellcheck_language(content: Option<&str>) -> Option<String> {
 
 /// Encoding requested by a BOM or an in-file coding marker.
 pub fn detect_source_encoding(path: &Path) -> String {
-    let Ok(bytes) = fs::read(path) else {
+    use std::io::Read;
+    let Ok(mut file) = fs::File::open(path) else {
         return "utf-8".to_string();
     };
+    let mut bytes = Vec::with_capacity(4096);
+    if file.by_ref().take(4096).read_to_end(&mut bytes).is_err() {
+        return "utf-8".to_string();
+    }
     let prefix = &bytes[..bytes.len().min(4096)];
     if prefix.starts_with(b"\xef\xbb\xbf") {
         return "utf-8-sig".to_string();

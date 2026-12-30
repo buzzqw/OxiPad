@@ -1358,7 +1358,7 @@ OxiPad has comprehensive LaTeX support. The editor, checkers, PDF viewer and Syn
 - **BibTeX Wizard**: from **LaTeX → BibTeX Wizard**, create guided bibliography entries, generate a key, and look up bibliographic data from a DOI via Crossref; copy or insert the resulting entry.
 - **Balance checker**: detects unbalanced `\begin{}`/`\end{}` in real time with gutter markers
 - **Table column checker**: in `tabular`, `tabular*`, `tabularx`, `tabulary`, `array`, `longtable`, `supertabular`, and `xltabular` environments, compares the number of columns declared in the column spec (e.g. `{lXXXXXXX}`) against the actual number of columns in each body row. If a row has **more** columns than declared, only the excess part is underlined in amber (from the extra `&` onward); if the column spec declares **more** columns than any row actually uses, only the excess letters (`X`, `l`, `c`, `r`, `p`…) in the column spec itself are underlined. `\multicolumn{N}{...}{...}` is correctly counted as N columns.
-- **TikZ checker**: reports drawing commands (`\draw`, `\path`, `\node`, etc.) without a terminating semicolon inside `tikzpicture`. The control construct `\foreach` does not require its own semicolon.
+- **TikZ checker**: reports top-level drawing commands (`\draw`, `\path`, `\fill`, …) without a terminating semicolon inside `tikzpicture`; nested `\node`/`\foreach` inside a path are not treated as separate commands.
 - **LaTeX sections**: project structure also recognizes short titles such as `\section[Table of contents entry]{Full title}` and uses the short entry for navigation.
 
 ### External tools (optional system programs)

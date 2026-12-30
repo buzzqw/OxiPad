@@ -981,7 +981,7 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
             });
             state.set_editor_keyboard(false);
         }
-        Action::ProjectDashboard => project_dashboard(state),
+        Action::ProjectDashboard => return project_dashboard(state),
         Action::BuildRecipes => {
             let Some(path) = active_path(state) else {
                 state.status = "Nessun documento attivo".to_string();

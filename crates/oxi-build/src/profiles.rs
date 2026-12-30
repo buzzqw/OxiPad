@@ -14,6 +14,7 @@ use std::path::{Component, Path, PathBuf};
 
 use serde_json::{Map, Value};
 
+use crate::diagnostics::strip_tex_comments;
 use crate::{BuildContext, expand_shell_vars, expand_vars};
 
 /// Nome del file di progetto compatibile con l'upstream.
@@ -1206,22 +1207,48 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 #[must_use]
 pub fn detect_bib_backend(text: &str) -> String {
     for line in text.lines().take(80) {
-        let lower = line.to_lowercase();
-        if let Some(rest) = lower
-            .strip_prefix("% !bib program")
-            .or_else(|| lower.strip_prefix("% !bib program ="))
-        {
-            let rest = rest.trim_start_matches(['=', ' ', '\t']);
-            let name = rest.split_whitespace().next().unwrap_or_default();
-            if matches!(name, "bibtex" | "biber") {
-                return name.to_string();
-            }
+        let line = line.trim_start();
+        let Some(comment) = line.strip_prefix('%') else {
+            continue;
+        };
+        let Some(magic) = comment.trim_start().strip_prefix('!') else {
+            continue;
+        };
+        let lower = magic.trim_start().to_ascii_lowercase();
+        let Some(rest) = lower.strip_prefix("bib") else {
+            continue;
+        };
+        let rest = rest.trim_start();
+        let Some(rest) = rest.strip_prefix("program") else {
+            continue;
+        };
+        if !rest.chars().next().is_none_or(|character| {
+            character.is_whitespace() || character == '=' || character == ':'
+        }) {
+            continue;
+        }
+        let rest = rest.trim_start_matches(|character: char| {
+            character.is_whitespace() || character == '=' || character == ':'
+        });
+        let name = rest.split_whitespace().next().unwrap_or_default();
+        if matches!(name, "bibtex" | "biber") {
+            return name.to_string();
         }
     }
     let lower = strip_tex_comments(text).to_lowercase();
     let mut rest = lower.as_str();
-    while let Some(index) = rest.find("\\usepackage") {
-        let after = &rest[index + "\\usepackage".len()..];
+    while !rest.is_empty() {
+        let next = [
+            ("\\usepackage", rest.find("\\usepackage")),
+            ("\\requirepackage", rest.find("\\requirepackage")),
+        ]
+        .into_iter()
+        .filter_map(|(command, position)| position.map(|position| (position, command)))
+        .min_by_key(|(position, _)| *position);
+        let Some((index, command)) = next else {
+            break;
+        };
+        let after = &rest[index + command.len()..];
         let after = after.trim_start();
         let (options, after_options) = if let Some(bracket) = after.strip_prefix('[') {
             match bracket.split_once(']') {
@@ -1240,9 +1267,11 @@ pub fn detect_bib_backend(text: &str) -> String {
             .split(',')
             .any(|package| package.trim() == "biblatex")
         {
-            let bibtex = options
-                .split(',')
-                .any(|option| option.trim() == "backend=bibtex");
+            let bibtex = options.split(',').any(|option| {
+                option
+                    .split_once('=')
+                    .is_some_and(|(key, value)| key.trim() == "backend" && value.trim() == "bibtex")
+            });
             return if bibtex {
                 "bibtex".to_string()
             } else {
@@ -1257,39 +1286,80 @@ pub fn detect_bib_backend(text: &str) -> String {
     "none".to_string()
 }
 
-fn strip_tex_comments(text: &str) -> String {
-    let mut code = String::with_capacity(text.len());
-    let mut previous = '\0';
-    for line in text.lines() {
-        for character in line.chars() {
-            if character == '%' && previous != '\\' {
-                break;
-            }
-            code.push(character);
-            previous = character;
-        }
-        code.push('\n');
-        previous = '\n';
-    }
-    code
-}
-
 /// Aggiunge a latexmk solo le opzioni che supporta davvero (`-bibtex` /
 /// `-nobibtex`); Biber viene rilevato da latexmk dal file `.bcf`.
+/// Le opzioni vanno dopo il primo token eseguibile, non dopo una sottostringa
+/// contenuta in un percorso o in un'altra opzione.
 #[must_use]
 pub fn configure_bibliography(command: &str, backend: &str) -> String {
-    if !command.to_lowercase().contains("latexmk") {
+    let Some((end, program)) = first_token(command) else {
+        return command.to_string();
+    };
+    let name = program.rsplit(['/', '\\']).next().unwrap_or(&program);
+    let is_latexmk = {
+        let lower = name.to_ascii_lowercase();
+        lower == "latexmk" || lower == "latexmk.exe"
+    };
+    if !is_latexmk {
         return command.to_string();
     }
+    let tokens = split_tokens(command).unwrap_or_else(|| {
+        command
+            .split_whitespace()
+            .map(ToString::to_string)
+            .collect()
+    });
     match backend {
-        "bibtex" if !command.contains("-bibtex") => {
-            insert_after_first(command, "latexmk", " -bibtex")
+        "bibtex" if !tokens.iter().any(|token| token == "-bibtex") => {
+            format!("{} -bibtex{}", &command[..end], &command[end..])
         }
-        "none" if !command.contains("-nobibtex") => {
-            insert_after_first(command, "latexmk", " -nobibtex")
+        "none" if !tokens.iter().any(|token| token == "-nobibtex") => {
+            format!("{} -nobibtex{}", &command[..end], &command[end..])
         }
         _ => command.to_string(),
     }
+}
+
+/// Primo token del comando (rispettando virgolette semplici) come
+/// `(fine in byte, valore non quotato)`.
+fn first_token(command: &str) -> Option<(usize, String)> {
+    let bytes = command.as_bytes();
+    let mut start = 0usize;
+    while start < bytes.len() && bytes[start].is_ascii_whitespace() {
+        start += 1;
+    }
+    if start >= bytes.len() {
+        return None;
+    }
+    let quote = match bytes[start] {
+        b'\'' | b'"' => Some(bytes[start]),
+        _ => None,
+    };
+    let mut index = start + usize::from(quote.is_some());
+    let mut value = String::new();
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if let Some(active) = quote {
+            if byte == active {
+                return Some((index + 1, value));
+            }
+            if byte == b'\\' && active == b'"' && index + 1 < bytes.len() {
+                let next = command[index + 1..].chars().next()?;
+                value.push(next);
+                index += 1 + next.len_utf8();
+                continue;
+            }
+        } else if byte.is_ascii_whitespace() {
+            return Some((index, value));
+        }
+        let character = command[index..].chars().next()?;
+        value.push(character);
+        index += character.len_utf8();
+    }
+    if quote.is_some() {
+        return None;
+    }
+    Some((index, value))
 }
 
 /// Aggiunge `-draftmode` dopo il motore diretto (`pdflatex`/`xelatex`/
@@ -1388,23 +1458,6 @@ pub fn ramdisk_build_dir_in(root: &Path, runtime: Option<PathBuf>) -> Option<Pat
     let parent = root.parent()?;
     let mirrored = parent.strip_prefix("/").unwrap_or(parent);
     Some(runtime.join("oxipad-latex").join(mirrored))
-}
-
-fn insert_after_first(command: &str, needle: &str, addition: &str) -> String {
-    // Confronto ASCII-case-insensitive sui byte originali: il `to_lowercase`
-    // può cambiare la lunghezza (`İ` → `i̇`) e far slittare/panare gli indici.
-    let bytes = command.as_bytes();
-    let needle = needle.as_bytes();
-    if needle.is_empty() || bytes.len() < needle.len() {
-        return command.to_string();
-    }
-    let Some(index) = (0..=bytes.len() - needle.len())
-        .find(|&i| bytes[i..i + needle.len()].eq_ignore_ascii_case(needle))
-    else {
-        return command.to_string();
-    };
-    let end = index + needle.len();
-    format!("{}{}{}", &command[..end], addition, &command[end..])
 }
 
 /// Comando pronto per [`crate::process`].
@@ -1638,6 +1691,14 @@ mod tests {
             add_draftmode_flag("xelatex -draftmode ${FILE}"),
             "xelatex -draftmode ${FILE}"
         );
+        assert_eq!(
+            add_draftmode_flag("xelatex -synctex=1 ${FILE}"),
+            "xelatex -draftmode -synctex=1 ${FILE}"
+        );
+        assert_eq!(
+            add_draftmode_flag("lualatex -synctex=1 ${FILE}"),
+            "lualatex -draftmode -synctex=1 ${FILE}"
+        );
         // latexmk non ha un vero -draftmode: riscritto in un passaggio
         // diretto del motore (-pdf -> pdflatex), altre flag scartate.
         assert_eq!(
@@ -1669,6 +1730,93 @@ mod tests {
         assert_eq!(add_draftmode_flag("latexmk -pdf"), "latexmk -pdf");
         // Motori non supportati (tectonic) restano invariati.
         assert_eq!(add_draftmode_flag("tectonic ${FILE}"), "tectonic ${FILE}");
+    }
+
+    #[test]
+    fn configure_bibliography_inserts_after_the_latexmk_executable() {
+        assert_eq!(
+            configure_bibliography("latexmk -pdf ${FILE}", "bibtex"),
+            "latexmk -bibtex -pdf ${FILE}"
+        );
+        assert_eq!(
+            configure_bibliography("latexmk -pdf ${FILE}", "none"),
+            "latexmk -nobibtex -pdf ${FILE}"
+        );
+        assert_eq!(
+            configure_bibliography("latexmk -bibtex -pdf ${FILE}", "bibtex"),
+            "latexmk -bibtex -pdf ${FILE}"
+        );
+        assert_eq!(
+            configure_bibliography("latexmk -nobibtex -pdf ${FILE}", "none"),
+            "latexmk -nobibtex -pdf ${FILE}"
+        );
+        // La sottostringa `latexmk` in un percorso non e' il programma.
+        assert_eq!(
+            configure_bibliography(
+                "pdflatex -output-directory=/home/latexmk/out ${FILE}",
+                "bibtex"
+            ),
+            "pdflatex -output-directory=/home/latexmk/out ${FILE}"
+        );
+        assert_eq!(
+            configure_bibliography("/home/latexmk/bin/tool -pdf ${FILE}", "bibtex"),
+            "/home/latexmk/bin/tool -pdf ${FILE}"
+        );
+        assert_eq!(
+            configure_bibliography(
+                "latexmk -output-directory=/home/latexmk/out ${FILE}",
+                "bibtex"
+            ),
+            "latexmk -bibtex -output-directory=/home/latexmk/out ${FILE}"
+        );
+        // Percorso eseguibile e quoting semplice.
+        assert_eq!(
+            configure_bibliography("/usr/bin/latexmk -pdf ${FILE}", "bibtex"),
+            "/usr/bin/latexmk -bibtex -pdf ${FILE}"
+        );
+        assert_eq!(
+            configure_bibliography("\"/opt/my latexmk/bin/latexmk\" -pdf ${FILE}", "bibtex"),
+            "\"/opt/my latexmk/bin/latexmk\" -bibtex -pdf ${FILE}"
+        );
+    }
+
+    #[test]
+    fn bib_backend_detects_requirepackage_and_magic_comments() {
+        assert_eq!(detect_bib_backend("\\RequirePackage{biblatex}\n"), "biber");
+        assert_eq!(
+            detect_bib_backend("\\RequirePackage[backend=bibtex]{biblatex}\n"),
+            "bibtex"
+        );
+        assert_eq!(
+            detect_bib_backend("  % !BIB program = biber\n\\usepackage{biblatex}\n"),
+            "biber"
+        );
+        assert_eq!(
+            detect_bib_backend("% !bib program = BIBTEX\n\\usepackage{biblatex}\n"),
+            "bibtex"
+        );
+        // `% !TeX program` non riguarda il backend bibliografico.
+        assert_eq!(detect_bib_backend("% !TeX program = xelatex\n"), "none");
+    }
+
+    #[test]
+    fn bib_backend_comment_masking_handles_escapes_and_verbatim() {
+        // `\\%` (due backslash, parita' pari) apre un commento.
+        assert_eq!(detect_bib_backend("\\\\% \\usepackage{biblatex}\n"), "none");
+        // `\%` e' un percento letterale: il comando successivo resta codice.
+        assert_eq!(detect_bib_backend("\\% \\usepackage{biblatex}\n"), "biber");
+        assert_eq!(
+            detect_bib_backend("\\begin{verbatim}\n\\usepackage{biblatex}\n\\end{verbatim}\n"),
+            "none"
+        );
+        assert_eq!(
+            detect_bib_backend("\\begin{verbatim*}\n\\bibliography{refs}\n\\end{verbatim*}\n"),
+            "none"
+        );
+        assert_eq!(
+            detect_bib_backend("\\verb|\\usepackage{biblatex}|\n"),
+            "none"
+        );
     }
 
     #[test]

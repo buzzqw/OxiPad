@@ -31,9 +31,39 @@ const DOCUMENT_COMMAND_DEFINITIONS: &[&str] = &[
     "NewExpandableDocumentCommand",
 ];
 const OPERATOR_DEFINITION_COMMANDS: &[&str] = &["DeclareMathOperator", "def", "let"];
-const ENVIRONMENT_DEFINITION_COMMANDS: &[&str] = &["newenvironment", "renewenvironment"];
-const BIBLIOGRAPHY_COMMANDS: &[&str] = &["bibliography", "addbibresource"];
+const ENVIRONMENT_DEFINITION_COMMANDS: &[&str] = &[
+    "newenvironment",
+    "renewenvironment",
+    "NewDocumentEnvironment",
+    "RenewDocumentEnvironment",
+    "ProvideDocumentEnvironment",
+    "DeclareDocumentEnvironment",
+    "newtcolorbox",
+    "renewtcolorbox",
+    "newtcblisting",
+    "renewtcblisting",
+    "newtheorem",
+];
+const BIBLIOGRAPHY_COMMANDS: &[&str] = &["bibliography", "addbibresource", "addglobalbib"];
 const HYPERTARGET_COMMANDS: &[&str] = &["hypertarget"];
+const INCLUDE_COMMANDS: &[&str] = &["include", "input", "subfile", "includegraphics"];
+const IMPORT_COMMANDS: &[&str] = &[
+    "import",
+    "subimport",
+    "includefrom",
+    "subincludefrom",
+    "inputfrom",
+    "subinputfrom",
+];
+
+/// File referenziato da un comando LaTeX (`\input`, `\includegraphics`, …).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IncludeReference {
+    pub kind: &'static str,
+    pub argument: String,
+    /// Character offset of the command's backslash.
+    pub offset: usize,
+}
 
 /// A `(content_start, content_end)` span in bytes.
 type Span = (usize, usize);
@@ -76,6 +106,7 @@ pub struct DocumentSpans {
     pub custom_environments: Vec<CustomEnvironmentSpan>,
     pub hypertargets: BTreeSet<String>,
     pub bibliography_references: Vec<String>,
+    pub includes: Vec<IncludeReference>,
 }
 
 fn char_at_byte(text: &str, byte: usize) -> Option<(char, usize)> {
@@ -195,18 +226,19 @@ fn custom_command(
     let mut arguments: Option<usize> = None;
     let mut has_default = false;
     cursor = skip_space(text, cursor);
-    if cursor < text.len() && text.as_bytes()[cursor] == b'[' {
-        if let Some((bracket_start, bracket_end)) = read_bracket_bytes(text, cursor) {
-            let raw = text[bracket_start..bracket_end].trim();
-            if !raw.is_empty() && raw.chars().all(|c| c.is_ascii_digit()) {
-                arguments = raw.parse().ok();
-                cursor = skip_space(text, bracket_end + 1);
-                if cursor < text.len()
-                    && text.as_bytes()[cursor] == b'['
-                    && read_bracket_bytes(text, cursor).is_some()
-                {
-                    has_default = true;
-                }
+    if cursor < text.len()
+        && text.as_bytes()[cursor] == b'['
+        && let Some((bracket_start, bracket_end)) = read_bracket_bytes(text, cursor)
+    {
+        let raw = text[bracket_start..bracket_end].trim();
+        if !raw.is_empty() && raw.chars().all(|c| c.is_ascii_digit()) {
+            arguments = raw.parse().ok();
+            cursor = skip_space(text, bracket_end + 1);
+            if cursor < text.len()
+                && text.as_bytes()[cursor] == b'['
+                && read_bracket_bytes(text, cursor).is_some()
+            {
+                has_default = true;
             }
         }
     }
@@ -360,7 +392,49 @@ pub fn scan_document(code: &str) -> DocumentSpans {
                     let reference = reference.trim();
                     if !reference.is_empty() {
                         spans.bibliography_references.push(reference.to_string());
+                        spans.includes.push(IncludeReference {
+                            kind: "bibliography",
+                            argument: reference.to_string(),
+                            offset: backslash_char,
+                        });
                     }
+                }
+            }
+        } else if INCLUDE_COMMANDS.contains(&name) {
+            let (_, mandatories) = read_arguments(code, after, 1, 1);
+            if let Some(&(content_start, content_end)) = mandatories.first() {
+                let argument = code[content_start..content_end].trim();
+                if !argument.is_empty() {
+                    let kind: &'static str = match name {
+                        "include" => "include",
+                        "input" => "input",
+                        "subfile" => "subfile",
+                        _ => "includegraphics",
+                    };
+                    spans.includes.push(IncludeReference {
+                        kind,
+                        argument: argument.to_string(),
+                        offset: backslash_char,
+                    });
+                }
+            }
+        } else if IMPORT_COMMANDS.contains(&name) {
+            let (_, mandatories) = read_arguments(code, after, 0, 2);
+            if mandatories.len() >= 2 {
+                let (first, second) = (mandatories[0], mandatories[1]);
+                let directory = code[first.0..first.1].trim().trim_end_matches('/');
+                let name = code[second.0..second.1].trim();
+                if !name.is_empty() {
+                    let argument = if directory.is_empty() {
+                        name.to_string()
+                    } else {
+                        format!("{directory}/{name}")
+                    };
+                    spans.includes.push(IncludeReference {
+                        kind: "import",
+                        argument,
+                        offset: backslash_char,
+                    });
                 }
             }
         }
@@ -530,54 +604,13 @@ pub fn scan_bibitems(code: &str) -> BTreeSet<String> {
     keys
 }
 
-/// BibTeX entry keys from a `.bib` source.
+/// BibTeX entry keys from a `.bib` source (commenti e blocchi
+/// `@comment`/`@string`/`@preamble` esclusi).
 pub fn scan_bib_entries(code: &str) -> BTreeSet<String> {
     if !oxi_bibtex::may_contain_entries(code) {
         return BTreeSet::new();
     }
-    let chars: Vec<char> = code.chars().collect();
-    let mut keys = BTreeSet::new();
-    let mut i = 0usize;
-    while i < chars.len() {
-        if chars[i] != '@' {
-            i += 1;
-            continue;
-        }
-        let mut j = i + 1;
-        if j >= chars.len() || !chars[j].is_ascii_alphabetic() {
-            i += 1;
-            continue;
-        }
-        j += 1;
-        while j < chars.len() && (chars[j].is_alphanumeric() || chars[j] == '_' || chars[j] == '-')
-        {
-            j += 1;
-        }
-        while j < chars.len() && chars[j].is_whitespace() {
-            j += 1;
-        }
-        if j >= chars.len() || (chars[j] != '(' && chars[j] != '{') {
-            i += 1;
-            continue;
-        }
-        j += 1;
-        while j < chars.len() && chars[j].is_whitespace() {
-            j += 1;
-        }
-        let key_start = j;
-        while j < chars.len() && chars[j] != ',' && !chars[j].is_whitespace() {
-            j += 1;
-        }
-        let key_end = j;
-        while j < chars.len() && chars[j].is_whitespace() {
-            j += 1;
-        }
-        if key_end > key_start && j < chars.len() && chars[j] == ',' {
-            keys.insert(chars[key_start..key_end].iter().collect());
-        }
-        i = key_end.max(i + 1);
-    }
-    keys
+    oxi_bibtex::find_bibtex_keys(code).into_iter().collect()
 }
 
 /// Citation keys from a LaTeX source, ignoring `*` and `nocite` wildcards.
@@ -644,6 +677,32 @@ mod tests {
         assert_eq!(
             scan_bib_entries(code),
             BTreeSet::from(["key1".to_string(), "key2".to_string()])
+        );
+    }
+
+    #[test]
+    fn modern_environment_definitions_and_module_includes() {
+        let code = "\\NewDocumentEnvironment{narratore}{m}{}{}\n\\newtcolorbox{riquadro}[1][]{x}\n\\newtheorem{teorema}{Teorema}\n\\addbibresource[location=local]{lib.bib}\n\\import{capitoli/}{intro}\n\\includegraphics[width=1cm]{foto.png}\n";
+        let spans = scan_document(code);
+        let envs: Vec<&str> = spans
+            .custom_environments
+            .iter()
+            .map(|e| e.name.as_str())
+            .collect();
+        assert_eq!(envs, ["narratore", "riquadro", "teorema"]);
+        assert_eq!(spans.bibliography_references, ["lib.bib"]);
+        let includes: Vec<(&str, &str)> = spans
+            .includes
+            .iter()
+            .map(|i| (i.kind, i.argument.as_str()))
+            .collect();
+        assert_eq!(
+            includes,
+            [
+                ("bibliography", "lib.bib"),
+                ("import", "capitoli/intro"),
+                ("includegraphics", "foto.png")
+            ]
         );
     }
 

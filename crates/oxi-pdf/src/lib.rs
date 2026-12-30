@@ -474,7 +474,7 @@ impl PdfDocument {
             dir.ok_or_else(|| PdfError::Render("cartella temporanea non disponibile".into()))?;
         let prefix = dir.join("page");
         let result = (|| -> Result<Vec<RenderedPage>, PdfError> {
-            let output = std::process::Command::new("pdftoppm")
+            let mut child = std::process::Command::new("pdftoppm")
                 .arg("-png")
                 .arg("-r")
                 .arg(format!("{dpi:.2}"))
@@ -484,13 +484,42 @@ impl PdfDocument {
                 .arg((last + 1).to_string())
                 .arg(path)
                 .arg(&prefix)
-                .output()
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::piped())
+                .spawn()
                 .map_err(|e| PdfError::Render(e.to_string()))?;
-            if !output.status.success() {
+            let mut stderr_pipe = child
+                .stderr
+                .take()
+                .ok_or_else(|| PdfError::Render("pdftoppm: stderr non disponibile".into()))?;
+            let stderr_reader = std::thread::spawn(move || {
+                use std::io::Read as _;
+                let mut text = Vec::new();
+                let _ = stderr_pipe.by_ref().take(64 * 1024).read_to_end(&mut text);
+                String::from_utf8_lossy(&text).into_owned()
+            });
+            let started = std::time::Instant::now();
+            let status = loop {
+                match child.try_wait() {
+                    Ok(Some(status)) => break status,
+                    Ok(None) if started.elapsed() < std::time::Duration::from_secs(60) => {
+                        std::thread::sleep(std::time::Duration::from_millis(25));
+                    }
+                    _ => {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        let _ = stderr_reader.join();
+                        return Err(PdfError::Render("pdftoppm: tempo scaduto".into()));
+                    }
+                }
+            };
+            let stderr = stderr_reader.join().unwrap_or_default();
+            if !status.success() {
                 return Err(PdfError::Render(format!(
                     "pdftoppm uscita {:?}: {}",
-                    output.status,
-                    String::from_utf8_lossy(&output.stderr).trim()
+                    status,
+                    stderr.trim()
                 )));
             }
             let mut files: Vec<std::path::PathBuf> = Vec::new();

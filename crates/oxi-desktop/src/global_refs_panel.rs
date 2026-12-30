@@ -74,65 +74,36 @@ fn rebuild_visible(refs: &mut GlobalRefs) {
 /// File `.bib` referenziati nel sorgente (`\bibliography{a,b}`,
 /// `\addbibresource{x.bib}`), con il nome così scritto nel documento.
 pub fn bibliography_files(text: &str) -> Vec<String> {
+    let masked = oxi_latex::mask_latex_comments(text);
     let mut out = Vec::new();
-    let mut push = |name: &str| {
-        let name = name.trim().trim_matches(['{', '}', ' ', '"']).to_string();
-        if !name.is_empty() && !out.contains(&name) {
-            out.push(name);
-        }
-    };
-    let bytes = text.as_bytes();
-    for (needle, separator) in [
-        ("\\bibliography{", true),
-        ("\\addbibresource{", false),
-        ("\\addglobalbib{", false),
-    ] {
-        let mut from = 0;
-        while let Some(found) = text[from..].find(needle) {
-            let start = from + found + needle.len();
-            let Some(close) = text[start..].find('}') else {
-                break;
-            };
-            let body = &text[start..start + close];
-            if separator {
-                for item in body.split(',') {
-                    push(item);
-                }
-            } else {
-                push(body);
-            }
-            from = start + close;
-            if from >= bytes.len() {
-                break;
-            }
+    for reference in oxi_latex::tokenizer::scan_document(&masked).bibliography_references {
+        if !out.contains(&reference) {
+            out.push(reference);
         }
     }
     out
 }
 
-/// Voci `@tipo{chiave,` di un file BibTeX con riga 0-based.
+/// Voci `@tipo{chiave,` di un file BibTeX con riga 0-based (commenti e
+/// blocchi `@comment`/`@preamble`/`@string` esclusi).
 pub fn bib_entries(text: &str) -> Vec<(String, usize)> {
+    use oxi_bibtex::format::parse_bib_entries;
+    let entries = parse_bib_entries(text);
+    let mut chars = text.char_indices().enumerate().peekable();
+    let mut line = 0usize;
     let mut out = Vec::new();
-    for (line, raw) in text.lines().enumerate() {
-        let trimmed = raw.trim_start();
-        if !trimmed.starts_with('@') {
-            continue;
+    for entry in entries {
+        while let Some(&(char_index, (_, ch))) = chars.peek() {
+            if char_index >= entry.start {
+                break;
+            }
+            if ch == '\n' {
+                line += 1;
+            }
+            chars.next();
         }
-        let Some(open) = trimmed.find('{') else {
-            continue;
-        };
-        // Salta tipi di commento (@comment, @preamble, @string).
-        let kind = trimmed[1..open].trim().to_ascii_lowercase();
-        if matches!(kind.as_str(), "comment" | "preamble" | "string") {
-            continue;
-        }
-        let rest = &trimmed[open + 1..];
-        let key: String = rest
-            .chars()
-            .take_while(|ch| *ch != ',' && *ch != '}' && !ch.is_whitespace())
-            .collect();
-        if !key.is_empty() {
-            out.push((key, line));
+        if !entry.key.is_empty() {
+            out.push((entry.key, line));
         }
     }
     out

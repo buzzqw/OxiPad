@@ -1,6 +1,6 @@
 # OxiPad LaTeX Manual
 
-Version 2.0.0
+Version 1.x
 
 This is the complete LaTeX reference for OxiPad. It covers editing,
 project discovery, compilation, PDF preview, multi-file projects, SyncTeX,
@@ -25,7 +25,6 @@ On Debian or Ubuntu, a typical setup is:
 
 ```bash
 sudo apt install latexmk texlive-latex-extra biber
-python -m pip install -e ".[latex]"
 ```
 
 The exact package names vary by distribution. For a complete workflow, check
@@ -41,43 +40,35 @@ command -v biber
 command -v synctex
 ```
 
-Install optional OxiPad libraries with the setup script, selecting
-**[1] Advanced LaTeX** when prompted:
+The LaTeX integration in OxiPad is written in Rust and needs no Python
+packages. `./install.sh --deps` installs the desktop system libraries and can
+install the optional command-line tools listed below.
+
+On Arch Linux, a typical set of external tools is:
 
 ```bash
-bash install.sh
+sudo pacman -S texlive-bin texlive-latexextra biber poppler
+sudo pacman -S perl-yaml-tiny perl-file-homedir texlab typst
 ```
 
-Or install them directly:
-
-```bash
-pip install pymupdf matplotlib sympy
-```
-
-On Arch Linux, the corresponding packages include:
-
-```bash
-sudo pacman -S python-pymupdf python-matplotlib python-sympy texlive-bin
-sudo pacman -S biber perl-yaml-tiny perl-file-homedir texlab
-```
-
-`texlab` is optional. OxiPad keeps local completion and semantic-navigation
-fallbacks when no LSP server is installed. `perl-yaml-tiny` and
-`perl-file-homedir` are needed by `latexindent`.
+`texlab`, `typst` and Poppler are optional. OxiPad keeps local completion and
+semantic-navigation fallbacks when no LSP server is installed, renders PDF with
+its built-in engine (hayro) and optionally uses `pdftoppm`; formula previews
+use `typst` when it is installed. `perl-yaml-tiny` and `perl-file-homedir` are
+needed by `latexindent`.
 
 ### Feature dependencies
 
 | Feature | Requirement |
 |---|---|
-| Syntax highlighting, folding, completion and checkers | No extra Python library |
-| PDF preview and image hover preview | `pymupdf` |
-| Equation hover rendering | `matplotlib` |
-| Symbolic computation | `sympy` |
-| Editor/PDF SyncTeX navigation | `synctex` and a compiler built with SyncTeX support |
-| LSP diagnostics and navigation | `texlab` |
+| Syntax highlighting, folding, completion and checkers | Built in (Rust) |
+| PDF preview and image hover preview | Built in (hayro); optional `pdftoppm` from `poppler-utils` |
+| Equation preview | `typst` (optional; source fallback otherwise) |
+| Editor/PDF SyncTeX navigation | Built in parser; `synctex` CLI only as fallback; compiler built with SyncTeX support |
+| LSP diagnostics and navigation | `texlab` (optional) |
 | Package documentation | `texdoc` or an Internet connection for CTAN lookup |
-| External diagnostics | `chktex` or `lacheck` |
-| Formatting | `latexindent` |
+| External diagnostics | `chktex` or `lacheck` (optional) |
+| Formatting | `latexindent` or `tex-fmt` (optional) |
 
 Optional features activate automatically when their dependency is available.
 The editor remains usable without them.
@@ -336,7 +327,8 @@ The Preview panel has two LaTeX modes:
 
 Open the panel with `F12`. When a LaTeX document is active, click `▶` in the
 preview toolbar to compile the root project. The refresh button updates the
-current preview. PDF rendering in the panel requires `pymupdf`.
+current preview. PDF rendering is built in (hayro); set `OXIPAD_PDF_RENDERER=pdftoppm`
+or enable Poppler in Preferences to use `pdftoppm` instead.
 
 The preview recognizes included files and the resolved root, not only the
 currently selected tab. If the compiler is missing, inspect the Build panel
@@ -382,9 +374,9 @@ The internal checkers run independently of external tools:
   `array`, `longtable`, `supertabular` and `xltabular`. It understands
   `\multicolumn{N}` and highlights only the excess part of a row or column
   specification.
-- **TikZ** finds drawing commands such as `\draw`, `\path` and `\node`
-  without a terminating semicolon inside `tikzpicture`. A `\foreach` control
-  construct does not need its own semicolon.
+- **TikZ** finds top-level drawing commands such as `\draw`, `\path` and
+  `\fill` without a terminating semicolon inside `tikzpicture`; nested
+  `\node`/`\foreach` inside a path are not treated as separate commands.
 - **Structure** recognizes sections with short table-of-contents titles such
   as `\section[Short entry]{Full title}`.
 
@@ -455,8 +447,10 @@ profile.
 ### Preview falls back to the source tree
 
 This means that no usable compiled PDF is available. Install an engine and
-`latexmk`, fix the build error, or install `pymupdf` if compilation succeeds but
-the panel cannot render the PDF.
+`latexmk` and fix the build error; check also that the PDF was written to the
+profile's output directory. OxiPad renders PDFs with its built-in engine
+(hayro) and falls back to the structural source view only when no readable PDF
+is found.
 
 ### `latexindent` does not start
 

@@ -15,11 +15,6 @@ fn begin_end() -> &'static Regex {
     RE.get_or_init(|| Regex::new(r"\\(begin|end)\{([^}]+)\}").expect("constant regex is valid"))
 }
 
-fn begin_end_math() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"^\\(begin|end)\{([^}]+)\}").expect("constant regex is valid"))
-}
-
 fn word_runs() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| Regex::new(r"[\p{L}\p{N}_]+").expect("constant regex is valid"))
@@ -77,16 +72,11 @@ fn prefix_chars(text: &str, limit: usize) -> &str {
     &text[..byte]
 }
 
-/// True when the character at `index` is preceded by an odd number of
-/// backslashes (same rule as `is_latex_escaped`, without rescanning the text).
-fn escaped_at(chars: &[char], index: usize) -> bool {
-    let mut count = 0usize;
-    let mut cursor = index;
-    while cursor > 0 && chars[cursor - 1] == '\\' {
-        count += 1;
-        cursor -= 1;
-    }
-    count % 2 == 1
+/// Lunghezza in byte del carattere UTF-8 che inizia a `byte` (1 se invalido).
+fn char_len_at(text: &str, byte: usize) -> usize {
+    text.get(byte..)
+        .and_then(|rest| rest.chars().next())
+        .map_or(1, char::len_utf8)
 }
 
 /// Environments still open just before `(line, col)`, innermost first.
@@ -160,122 +150,105 @@ pub fn count_words(text: &str) -> WordCount {
     }
 }
 
-/// True when `position` sits inside a math delimiter or math environment.
+/// True when `position` (character index) sits inside a math delimiter or
+/// math environment. Scans bytes without allocating `Vec<char>`.
 pub fn is_in_math_mode(text: &str, position: usize) -> bool {
-    let chars: Vec<char> = text.chars().collect();
-    let limit = position.min(chars.len());
-    let mut byte_offsets: Vec<usize> = text.char_indices().map(|(byte, _)| byte).collect();
-    byte_offsets.push(text.len());
-    let limit_byte = byte_offsets[limit];
+    let limit_byte = text
+        .char_indices()
+        .nth(position)
+        .map_or(text.len(), |(byte, _)| byte);
+    let bytes = text.as_bytes();
     let mut index = 0usize;
-    let mut dollar_delimiter: Option<&'static str> = None;
-    let mut paired_delimiter: Option<&'static str> = None;
-    let mut env_stack: Vec<String> = Vec::new();
+    let mut dollar_delimiter: Option<&'static [u8]> = None;
+    let mut paired_delimiter: Option<u8> = None;
+    let mut env_stack: Vec<&str> = Vec::new();
 
-    while index < limit {
-        if chars[index] == '%' && !escaped_at(&chars, index) {
-            index = match chars[index..limit].iter().position(|&c| c == '\n') {
-                Some(offset) => index + offset + 1,
-                None => limit,
-            };
+    while index < limit_byte {
+        if bytes[index] == b'%' && !crate::escaped_at_byte(bytes, index) {
+            index = memchr::memchr(b'\n', &bytes[index..limit_byte])
+                .map_or(limit_byte, |offset| index + offset + 1);
             continue;
         }
 
         if !env_stack.is_empty() {
-            let rest = &text[byte_offsets[index]..limit_byte];
-            if let Some(found) = begin_end_math().captures(rest) {
-                let name = found
-                    .get(2)
-                    .map(|value| value.as_str().trim_end_matches('*'))
-                    .unwrap_or("");
-                if found.get(1).map(|value| value.as_str()) == Some("begin")
-                    && CommandTables::get().is_math_env(name)
-                {
-                    env_stack.push(name.to_string());
-                } else if found.get(1).map(|value| value.as_str()) == Some("end")
-                    && env_stack.last().is_some_and(|open| open == name)
-                {
+            if bytes[index] == b'\\'
+                && let Some((after, env, is_begin)) = crate::begin_end_at(text, index)
+                && after <= limit_byte
+            {
+                let name = env.trim_end_matches('*');
+                if is_begin && CommandTables::get().is_math_env(name) {
+                    env_stack.push(name);
+                } else if !is_begin && env_stack.last() == Some(&name) {
                     env_stack.pop();
                 }
-                index += rest[..found.get(0).map_or(0, |value| value.end())]
-                    .chars()
-                    .count();
+                index = after;
                 continue;
             }
-            index += 1;
+            index += char_len_at(text, index);
             continue;
         }
 
         if let Some(delimiter) = dollar_delimiter {
-            let starts = delimiter
-                .chars()
-                .enumerate()
-                .all(|(offset, expected)| chars.get(index + offset) == Some(&expected));
-            if starts && !escaped_at(&chars, index) {
-                index += delimiter.chars().count();
+            if bytes[index..limit_byte].starts_with(delimiter)
+                && !crate::escaped_at_byte(bytes, index)
+            {
+                index += delimiter.len();
                 dollar_delimiter = None;
             } else {
-                index += 1;
+                index += char_len_at(text, index);
             }
             continue;
         }
-        if let Some(delimiter) = paired_delimiter {
-            let closer = if delimiter == "\\(" { "\\)" } else { "\\]" };
-            let starts = closer
-                .chars()
-                .enumerate()
-                .all(|(offset, expected)| chars.get(index + offset) == Some(&expected));
-            if starts && !escaped_at(&chars, index) {
+        if let Some(close) = paired_delimiter {
+            if index + 1 < limit_byte
+                && bytes[index] == b'\\'
+                && bytes[index + 1] == close
+                && !crate::escaped_at_byte(bytes, index)
+            {
                 index += 2;
                 paired_delimiter = None;
             } else {
-                index += 1;
+                index += char_len_at(text, index);
             }
             continue;
         }
 
-        let escaped = escaped_at(&chars, index);
-        if chars.get(index) == Some(&'\\') && matches!(chars.get(index + 1), Some('(' | '[')) {
-            paired_delimiter = Some(if chars[index + 1] == '(' {
-                "\\("
-            } else {
-                "\\["
-            });
+        let escaped = crate::escaped_at_byte(bytes, index);
+        if bytes[index] == b'\\'
+            && index + 1 < limit_byte
+            && matches!(bytes[index + 1], b'(' | b'[')
+        {
+            paired_delimiter = Some(if bytes[index + 1] == b'(' { b')' } else { b']' });
             index += 2;
             continue;
         }
-        if chars.get(index) == Some(&'$') && chars.get(index + 1) == Some(&'$') && !escaped {
-            dollar_delimiter = Some("$$");
+        if bytes[index] == b'$' && index + 1 < limit_byte && bytes[index + 1] == b'$' && !escaped {
+            dollar_delimiter = Some(b"$$");
             index += 2;
             continue;
         }
-        if chars.get(index) == Some(&'$') && !escaped {
-            dollar_delimiter = Some("$");
+        if bytes[index] == b'$' && !escaped {
+            dollar_delimiter = Some(b"$");
             index += 1;
             continue;
         }
 
-        let rest = &text[byte_offsets[index]..limit_byte];
-        if let Some(found) = begin_end_math().captures(rest) {
-            if found.get(1).map(|value| value.as_str()) == Some("begin") {
-                let name = found
-                    .get(2)
-                    .map(|value| value.as_str().trim_end_matches('*'))
-                    .unwrap_or("");
-                if CommandTables::get().is_math_env(name) {
-                    env_stack.push(name.to_string());
-                    index += rest[..found.get(0).map_or(0, |value| value.end())]
-                        .chars()
-                        .count();
-                    continue;
-                }
+        if bytes[index] == b'\\'
+            && let Some((after, env, is_begin)) = crate::begin_end_at(text, index)
+            && after <= limit_byte
+        {
+            let name = env.trim_end_matches('*');
+            if is_begin && CommandTables::get().is_math_env(name) {
+                env_stack.push(name);
+                index = after;
+                continue;
             }
         }
-        index += if chars[index] == '\\' && index + 1 < limit {
-            2
+        if bytes[index] == b'\\' && index + 1 < limit_byte {
+            index += 1 + char_len_at(text, index + 1);
         } else {
-            1
-        };
+            index += char_len_at(text, index);
+        }
     }
 
     dollar_delimiter.is_some() || paired_delimiter.is_some() || !env_stack.is_empty()

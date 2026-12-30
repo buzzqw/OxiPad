@@ -9,10 +9,11 @@ use crate::strip_latex_comments;
 fn tikz_command() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
-        Regex::new(
-            r"\\(?:draw|path|fill|filldraw|shade|shadedraw|clip|useasboundingbox|node|coordinate|matrix|graph|pic|foreach)\b",
-        )
-        .expect("constant regex is valid")
+        // Solo i comandi di disegno di primo livello: `\node`, `\foreach`,
+        // `\pic` ecc. possono comparire dentro un `\draw ...;` e non vanno
+        // trattati come comandi indipendenti da terminare con `;`.
+        Regex::new(r"\\(?:draw|path|fill|filldraw|shade|shadedraw|clip|useasboundingbox)\b")
+            .expect("constant regex is valid")
     })
 }
 
@@ -39,7 +40,6 @@ pub fn tikz_semicolon_issues(text: &str, already_stripped: bool) -> Vec<TikzIssu
     enum EventKind {
         Begin,
         End,
-        Foreach,
         Command,
     }
     let mut events: Vec<(usize, EventKind)> = Vec::new();
@@ -60,14 +60,7 @@ pub fn tikz_semicolon_issues(text: &str, already_stripped: bool) -> Vec<TikzIssu
         }
     }
     for found in tikz_command().find_iter(&code) {
-        events.push((
-            found.start(),
-            if found.as_str().starts_with("\\foreach") {
-                EventKind::Foreach
-            } else {
-                EventKind::Command
-            },
-        ));
+        events.push((found.start(), EventKind::Command));
     }
     events.sort_by_key(|event| event.0);
 
@@ -75,14 +68,16 @@ pub fn tikz_semicolon_issues(text: &str, already_stripped: bool) -> Vec<TikzIssu
     let mut next_boundary = code.len();
     for index in (0..events.len()).rev() {
         next_boundaries[index] = next_boundary;
-        if matches!(
-            events[index].1,
-            EventKind::Command | EventKind::Foreach | EventKind::End
-        ) {
+        if matches!(events[index].1, EventKind::Command | EventKind::End) {
             next_boundary = events[index].0;
         }
     }
 
+    let newlines: Vec<usize> = code
+        .bytes()
+        .enumerate()
+        .filter_map(|(index, byte)| (byte == b'\n').then_some(index))
+        .collect();
     let mut issues = Vec::new();
     let mut tikz_depth = 0i64;
     for (index, (position, kind)) in events.iter().enumerate() {
@@ -95,7 +90,6 @@ pub fn tikz_semicolon_issues(text: &str, already_stripped: bool) -> Vec<TikzIssu
                 tikz_depth = (tikz_depth - 1).max(0);
                 continue;
             }
-            EventKind::Foreach => continue,
             EventKind::Command => {}
         }
         if tikz_depth <= 0 {
@@ -107,7 +101,7 @@ pub fn tikz_semicolon_issues(text: &str, already_stripped: bool) -> Vec<TikzIssu
             continue;
         }
         issues.push(TikzIssue {
-            line: code[..*position].matches('\n').count(),
+            line: newlines.partition_point(|&newline| newline < *position),
             msg: "TikZ command is missing a terminating ';'".to_string(),
         });
     }
@@ -130,5 +124,15 @@ mod tests {
     fn semicolon_and_comments_are_respected() {
         let text = "\\begin{tikzpicture}\n\\draw (0,0); % \\draw x\n\\end{tikzpicture}";
         assert!(tikz_semicolon_issues(text, false).is_empty());
+    }
+
+    #[test]
+    fn nodes_and_foreach_inside_a_path_are_not_separate_commands() {
+        let text = "\\begin{tikzpicture}\n\\draw (0,0) -- (1,1)\n  node[midway] {x}\n  foreach \\i in {1,2} { -- (\\i,0) };\n\\end{tikzpicture}";
+        assert!(tikz_semicolon_issues(text, false).is_empty());
+        let bad = "\\begin{tikzpicture}\n\\draw (0,0) -- (1,1)\n\\fill (2,2) circle (1pt);\n\\end{tikzpicture}";
+        let issues = tikz_semicolon_issues(bad, false);
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0].line, 1);
     }
 }

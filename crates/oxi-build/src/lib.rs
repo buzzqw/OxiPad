@@ -78,16 +78,37 @@ fn direct_engine(profile: &str, draft: bool) -> Option<BuildCommand> {
     })
 }
 
+fn tectonic_command(file: &str) -> BuildCommand {
+    BuildCommand {
+        program: "tectonic".to_string(),
+        args: vec![
+            "--synctex".to_string(),
+            "--keep-logs".to_string(),
+            file.to_string(),
+        ],
+    }
+}
+
 /// Comando per «Compila» (`build`) o «Esegui» (`run`).
 ///
 /// `file` è il nome del sorgente nella cartella di lavoro. In modalità bozza
 /// i motori che lo supportano ricevono `-draftmode` (niente PDF); `latexmk`
 /// viene sostituito da `pdflatex -draftmode`, perché non ha un equivalente.
+/// `tectonic` non supporta `-draftmode` e mantiene il comando normale.
 #[must_use]
 pub fn latex_build_command(engine: &str, file: &str, draft: bool, run: bool) -> BuildCommand {
     let profile = normalize_profile(engine);
     if draft {
-        let mut command = direct_engine("pdflatex", true).expect("pdflatex diretto");
+        if profile == "tectonic" {
+            return tectonic_command(file);
+        }
+        let draft_profile = if matches!(profile, "pdflatex" | "lualatex" | "xelatex") {
+            profile
+        } else {
+            // latexmk non ha un `-draftmode` diretto: un passaggio di pdflatex.
+            "pdflatex"
+        };
+        let mut command = direct_engine(draft_profile, true).expect("motore diretto noto");
         command.args.push(file.to_string());
         return command;
     }
@@ -105,14 +126,7 @@ pub fn latex_build_command(engine: &str, file: &str, draft: bool, run: bool) -> 
         return command;
     }
     if profile == "tectonic" {
-        return BuildCommand {
-            program: "tectonic".to_string(),
-            args: vec![
-                "--synctex".to_string(),
-                "--keep-logs".to_string(),
-                file.to_string(),
-            ],
-        };
+        return tectonic_command(file);
     }
     let mut args = vec!["-pdf".to_string()];
     if profile != "latexmk" {
@@ -192,6 +206,33 @@ mod build_command_tests {
         let draft = latex_build_command("latexmk", "doc.tex", true, false);
         assert_eq!(draft.program, "pdflatex");
         assert!(draft.args.contains(&"-draftmode".to_string()));
+    }
+
+    #[test]
+    fn draft_mode_uses_the_requested_engine() {
+        let pdflatex = latex_build_command("pdflatex", "doc.tex", true, false);
+        assert_eq!(pdflatex.program, "pdflatex");
+        assert!(pdflatex.args.contains(&"-draftmode".to_string()));
+        assert_eq!(pdflatex.args.last().unwrap(), "doc.tex");
+
+        let xelatex = latex_build_command("xelatex", "doc.tex", true, false);
+        assert_eq!(xelatex.program, "xelatex");
+        assert!(xelatex.args.contains(&"-draftmode".to_string()));
+        assert_eq!(xelatex.args.last().unwrap(), "doc.tex");
+
+        let lualatex = latex_build_command("lualatex", "doc.tex", true, false);
+        assert_eq!(lualatex.program, "lualatex");
+        assert!(lualatex.args.contains(&"-draftmode".to_string()));
+        assert_eq!(lualatex.args.last().unwrap(), "doc.tex");
+
+        let tectonic = latex_build_command("tectonic", "doc.tex", true, false);
+        assert_eq!(
+            tectonic,
+            latex_build_command("tectonic", "doc.tex", false, false)
+        );
+        assert_eq!(tectonic.program, "tectonic");
+        assert!(!tectonic.args.contains(&"-draftmode".to_string()));
+        assert_eq!(tectonic.args.last().unwrap(), "doc.tex");
     }
 
     #[test]

@@ -46,14 +46,19 @@ pub(crate) fn project_pdf_path(state: &State) -> Option<PathBuf> {
     // Cache per (documento, mtime): la risoluzione del root rilegge
     // i file inclusi da disco e avviene a ogni frame in preview.
     let stamp = mtime_nanos(&path);
-    if let Some((cached_path, cached_stamp, cached)) = state.pdf_root_cache.borrow().as_ref()
+    let revision = state.profile_store.revision();
+    let magic = state.settings.respect_magic_program();
+    if let Some((cached_path, cached_stamp, cached_revision, cached_magic, cached)) =
+        state.pdf_root_cache.borrow().as_ref()
         && *cached_path == path
         && *cached_stamp == stamp
+        && *cached_revision == revision
+        && *cached_magic == magic
     {
         return cached.clone();
     }
     let resolved = project_pdf_path_uncached(state, &path);
-    *state.pdf_root_cache.borrow_mut() = Some((path, stamp, resolved.clone()));
+    *state.pdf_root_cache.borrow_mut() = Some((path, stamp, revision, magic, resolved.clone()));
     resolved
 }
 
@@ -66,8 +71,12 @@ pub(crate) fn project_pdf_path_uncached(state: &State, path: &Path) -> Option<Pa
     match extension.as_str() {
         "typ" => Some(path.with_extension("pdf")),
         "tex" | "ltx" | "latex" => {
-            let root = resolve_project_root(path, state.active_editor().map(Editor::text));
-            Some(root.with_extension("pdf"))
+            let text = state.active_editor().map(Editor::text);
+            let root = resolve_project_root(path, text);
+            let output_dir =
+                effective_latex_output_dir(state, Some(path), &root, text.unwrap_or(""));
+            let stem = root.file_stem()?.to_string_lossy();
+            Some(output_dir.join(format!("{stem}.pdf")))
         }
         _ => None,
     }

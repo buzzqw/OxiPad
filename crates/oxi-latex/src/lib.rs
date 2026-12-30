@@ -55,7 +55,26 @@ pub fn is_latex_escaped(text: &str, position: usize) -> bool {
 }
 
 /// Commands whose argument is literal: a `%` inside does not start a comment.
-const LITERAL_ARG_COMMANDS: &[&str] = &["url", "path", "href"];
+const LITERAL_ARG_COMMANDS: &[&str] = &["url", "path", "href", "nolinkurl"];
+
+/// Whether `name` is a verbatim-like environment (including `comment` and
+/// starred forms such as `verbatim*`). Single source of truth for parser,
+/// completion and checks.
+#[must_use]
+pub fn is_verbatim_environment(name: &str) -> bool {
+    let name = name.trim();
+    let base = name.trim_end_matches('*');
+    CommandTables::get().is_verbatim_env(base) || base == "comment"
+}
+
+/// True if the byte offset lies inside a comment or a literal construct
+/// (verbatim, `\verb`, `\url`).
+#[must_use]
+pub fn is_latex_literal(text: &str, byte: usize) -> bool {
+    literal_spans(text)
+        .iter()
+        .any(|&(start, end, _)| byte >= start && byte < end)
+}
 
 /// Byte offset for a character index (clamped to the end).
 pub(crate) fn byte_at(text: &str, char_index: usize) -> usize {
@@ -125,157 +144,231 @@ fn begin_end_at(text: &str, start: usize) -> Option<(usize, &str, bool)> {
     Some((start + prefix_len + close + 2, &inner[..close], is_begin))
 }
 
-/// Byte ranges where `%` is literal: verbatim-like environments, inline
-/// `\verb`/`\lstinline`/`\mintinline`, and `\url`/`\path`/`\href` arguments.
-fn opaque_spans(text: &str) -> Vec<(usize, usize)> {
+/// Fine di un comando verbatim inline (`\verb`, `\lstinline`, `\mintinline`)
+/// a partire dalla fine del nome (byte), inclusi eventuali `*`/opzioni/
+/// argomento della lingua. Non attraversa mai il newline di `\verb`.
+fn inline_verbatim_end(text: &str, after_name: usize, name: &str) -> Option<usize> {
     let bytes = text.as_bytes();
     let length = bytes.len();
-    let mut spans: Vec<(usize, usize)> = Vec::new();
-    let mut index = 0usize;
-    while let Some(backslash) = memchr::memchr(b'\\', &bytes[index..]).map(|p| p + index) {
-        let Some((mut cursor, name)) = command_name(text, backslash) else {
-            index = backslash + 1;
-            continue;
-        };
-        let start = backslash;
-        if escaped_at_byte(bytes, start) {
-            index = cursor;
-            continue;
+    let mut cursor = after_name;
+    if bytes.get(cursor) == Some(&b'*') {
+        cursor += 1;
+    }
+    let skip_horizontal = |mut at: usize| {
+        while at < length && matches!(bytes[at], b' ' | b'\t') {
+            at += 1;
         }
-        if cursor < length && bytes[cursor] == b'*' {
-            cursor += 1;
+        at
+    };
+    if matches!(name, "lstinline" | "mintinline" | "mintinline*") {
+        cursor = skip_horizontal(cursor);
+        if bytes.get(cursor) == Some(&b'[')
+            && let Some(close) = bracket_group_end(text, cursor)
+        {
+            cursor = skip_horizontal(close + 1);
         }
-
-        if matches!(name, "verb" | "lstinline" | "mintinline") {
-            if cursor < length {
-                let delimiter = text[cursor..].chars().next().unwrap_or(' ');
-                if !delimiter.is_whitespace() && !delimiter.is_alphabetic() && delimiter != '\\' {
-                    let after = cursor + delimiter.len_utf8();
-                    let close = text[after..].find(delimiter).map(|p| p + after);
-                    let newline = text[after..].find('\n').map(|p| p + after);
-                    if let Some(close) = close {
-                        if newline.is_none_or(|nl| close < nl) {
-                            spans.push((start, close + delimiter.len_utf8()));
-                            index = close + delimiter.len_utf8();
-                            continue;
-                        }
-                    }
-                }
+        if name.starts_with("mintinline") {
+            if bytes.get(cursor) == Some(&b'{')
+                && let Some(close) = literal_group_end(text, cursor)
+            {
+                cursor = skip_horizontal(close + 1);
             }
-            index = cursor;
-            continue;
+            if bytes.get(cursor) == Some(&b'{')
+                && let Some(close) = literal_group_end(text, cursor)
+            {
+                return Some(close + 1);
+            }
+        } else if bytes.get(cursor) == Some(&b'{')
+            && let Some(close) = literal_group_end(text, cursor)
+        {
+            return Some(close + 1);
         }
+    }
+    let delimiter = text.get(cursor..)?.chars().next()?;
+    if delimiter.is_whitespace() || delimiter.is_alphabetic() || delimiter == '\\' {
+        return None;
+    }
+    let after = cursor + delimiter.len_utf8();
+    let newline = text[after..]
+        .find('\n')
+        .map_or(length, |offset| after + offset);
+    match text[after..newline].find(delimiter) {
+        Some(offset) => Some(after + offset + delimiter.len_utf8()),
+        // `\verb` non può attraversare il newline: una chiusura mancante
+        // nasconde solo il resto della riga, non tutto il documento.
+        None => Some(newline),
+    }
+}
 
-        if name == "begin" || name == "end" {
-            if let Some((after, env, is_begin)) = begin_end_at(text, start) {
-                if is_begin {
-                    let env = env.trim_end_matches('*');
-                    if CommandTables::get().is_verbatim_env(env) {
-                        let needle = format!("\\end{{{env}");
-                        let mut search = after;
-                        let end = loop {
-                            let Some(found) = text[search..].find(&needle) else {
-                                break length;
-                            };
-                            let close = search + found;
-                            let rest = &text[close + needle.len()..];
-                            let star = usize::from(rest.starts_with('*'));
-                            if rest[star..].starts_with('}') {
-                                break close + needle.len() + star + 1;
+/// Fine di un gruppo `[...]` annidato (byte), `None` se non chiuso.
+fn bracket_group_end(text: &str, start: usize) -> Option<usize> {
+    let bytes = text.as_bytes();
+    if bytes.get(start) != Some(&b'[') {
+        return None;
+    }
+    let mut depth = 0i32;
+    let mut index = start;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'\\' if index + 1 < bytes.len() => index += 2,
+            b'[' => {
+                depth += 1;
+                index += 1;
+            }
+            b']' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(index);
+                }
+                index += 1;
+            }
+            _ => index += 1,
+        }
+    }
+    None
+}
+
+/// Fine dell'ambiente verbatim che chiude `env` a partire da `after`.
+fn verbatim_end(text: &str, after: usize, env: &str) -> usize {
+    let needle = format!("\\end{{{env}");
+    let mut search = after;
+    loop {
+        let Some(found) = text[search..].find(&needle) else {
+            return text.len();
+        };
+        let close = search + found;
+        let rest = &text[close + needle.len()..];
+        let star = usize::from(rest.starts_with('*'));
+        if rest[star..].starts_with('}') {
+            return close + needle.len() + star + 1;
+        }
+        search = close + 1;
+    }
+}
+
+/// Una regione letterale o commentata, in byte: `(start, end, comment)`.
+type LiteralSpan = (usize, usize, bool);
+
+/// Unico scanner dei costrutti letterali: commenti, ambienti verbatim,
+/// comandi verbatim inline e argomenti `\url`/`\path`/`\href`. I commenti
+/// non vengono scanditi per comandi al loro interno: un
+/// `% \begin{verbatim}` non apre nulla.
+fn literal_spans(text: &str) -> Vec<LiteralSpan> {
+    let bytes = text.as_bytes();
+    let length = bytes.len();
+    let mut spans: Vec<LiteralSpan> = Vec::new();
+    let mut index = 0usize;
+    while index < length {
+        match bytes[index] {
+            b'%' if !escaped_at_byte(bytes, index) => {
+                let end =
+                    memchr::memchr(b'\n', &bytes[index..]).map_or(length, |offset| index + offset);
+                spans.push((index, end, true));
+                index = end;
+            }
+            b'\\' => {
+                if escaped_at_byte(bytes, index) {
+                    index += 1;
+                    continue;
+                }
+                let Some((mut cursor, name)) = command_name(text, index) else {
+                    index += 1;
+                    continue;
+                };
+                if name == "begin"
+                    && let Some((after, env, true)) = begin_end_at(text, index)
+                    && is_verbatim_environment(env)
+                {
+                    let end = verbatim_end(text, after, env.trim_end_matches('*'));
+                    spans.push((index, end, false));
+                    index = end;
+                    continue;
+                }
+                if matches!(name, "verb" | "Verb" | "lstinline" | "mintinline")
+                    && let Some(end) = inline_verbatim_end(text, cursor, name)
+                {
+                    spans.push((index, end, false));
+                    index = end;
+                    continue;
+                }
+                if LITERAL_ARG_COMMANDS.contains(&name) {
+                    while cursor < length && matches!(bytes[cursor], b' ' | b'\t') {
+                        cursor += 1;
+                    }
+                    if let Some(group_end) = literal_group_end(text, cursor) {
+                        let mut end = group_end + 1;
+                        if name == "href" {
+                            let mut second = end;
+                            while second < length && matches!(bytes[second], b' ' | b'\t') {
+                                second += 1;
                             }
-                            // Not a real end tag (e.g. \end{verbatimx}): keep
-                            // searching, like the Python regex does.
-                            search = close + 1;
-                        };
-                        spans.push((start, end));
-                        index = (index + 1).max(end);
+                            if let Some(second_end) = literal_group_end(text, second) {
+                                end = second_end + 1;
+                            }
+                        }
+                        spans.push((index, end, false));
+                        index = end;
                         continue;
                     }
                 }
+                index = cursor.max(index + 1);
             }
-            index = cursor;
-            continue;
+            _ => index += 1,
         }
-
-        if LITERAL_ARG_COMMANDS.contains(&name) {
-            if let Some(group_end) = literal_group_end(text, cursor) {
-                let mut end = group_end + 1;
-                if name == "href" {
-                    if let Some(second) = literal_group_end(text, end) {
-                        end = second + 1;
-                    }
-                }
-                spans.push((start, end));
-                index = end;
-                continue;
-            }
-        }
-        index = cursor;
     }
     spans
 }
 
-/// Shared comment handling: `replacement` is `Some(' ')` for masking and
-/// `None` for removal.
-fn transform_comments(text: &str, replacement: Option<&str>) -> String {
-    if !text.contains('%') {
+fn push_masked(out: &mut String, segment: &str, keep_newlines: bool) {
+    for c in segment.chars() {
+        if keep_newlines && c == '\n' {
+            out.push('\n');
+        } else {
+            out.push(' ');
+        }
+    }
+}
+
+/// `replacement` è `true` per mascheratura (stesso numero di caratteri),
+/// `false` per rimozione dei commenti (i newline restano).
+fn transform_comments(text: &str, mask: bool) -> String {
+    let spans = literal_spans(text);
+    if spans.is_empty() {
         return text.to_string();
     }
-    let opaque = opaque_spans(text);
-    let opaque_starts: Vec<usize> = opaque.iter().map(|span| span.0).collect();
     let mut output = String::with_capacity(text.len());
-    let mut index = 0usize;
-    let length = text.len();
-    while index < length {
-        let Some(pct) = memchr::memchr(b'%', &text.as_bytes()[index..]).map(|p| p + index) else {
-            output.push_str(&text[index..]);
-            break;
-        };
-        let span_idx = opaque_starts.partition_point(|&start| start <= pct);
-        if span_idx > 0 && pct < opaque[span_idx - 1].1 {
-            // `%` inside \verb|...|, \url{...%20...} or a verbatim environment.
-            output.push_str(&text[index..pct + 1]);
-            index = pct + 1;
+    let mut last = 0usize;
+    for (start, end, is_comment) in spans {
+        if start < last {
             continue;
         }
-        if escaped_at_byte(text.as_bytes(), pct) {
-            output.push_str(&text[index..pct + 1]);
-            index = pct + 1;
-            continue;
-        }
-        output.push_str(&text[index..pct]);
-        match text[pct..].find('\n').map(|p| p + pct) {
-            None => {
-                if let Some(replacement) = replacement {
-                    for _ in text[pct..].chars() {
-                        output.push_str(replacement);
-                    }
+        output.push_str(&text[last..start]);
+        if mask || !is_comment {
+            push_masked(&mut output, &text[start..end], true);
+        } else {
+            for c in text[start..end].chars() {
+                if c == '\n' {
+                    output.push('\n');
                 }
-                break;
-            }
-            Some(newline) => {
-                if let Some(replacement) = replacement {
-                    // One replacement per character, not per byte.
-                    for _ in text[pct..newline].chars() {
-                        output.push_str(replacement);
-                    }
-                }
-                output.push('\n');
-                index = newline + 1;
             }
         }
+        last = end;
     }
+    output.push_str(&text[last..]);
     output
 }
 
-/// Mask comments with spaces without changing any character offsets.
+/// Maschera commenti e contenuti letterali (verbatim, `\verb`, `\url`)
+/// con spazi senza cambiare il numero di caratteri: gli offset restano
+/// validi e tutti i parser vedono solo il codice vero.
 pub fn mask_latex_comments(text: &str) -> String {
-    transform_comments(text, Some(" "))
+    transform_comments(text, true)
 }
 
-/// Remove TeX comments while preserving line breaks.
+/// Rimuove i commenti TeX e azzera i contenuti letterali, preservando i
+/// fine riga.
 pub fn strip_latex_comments(text: &str) -> String {
-    transform_comments(text, None)
+    transform_comments(text, false)
 }
 
 /// Content span of a balanced group starting at `start` (character indices).
@@ -359,17 +452,31 @@ mod tests {
             mask_latex_comments(r"\% not a comment"),
             r"\% not a comment"
         );
+        let masked = mask_latex_comments(r"\url{http://x/%20y} % real");
+        assert!(masked.trim().is_empty());
         assert_eq!(
-            mask_latex_comments(r"\url{http://x/%20y} % real"),
-            r"\url{http://x/%20y}       "
+            masked.chars().count(),
+            r"\url{http://x/%20y} % real".chars().count()
         );
+        let masked = mask_latex_comments(r"\verb|50%| % real");
+        assert!(masked.trim().is_empty());
+        assert_eq!(masked.chars().count(), r"\verb|50%| % real".chars().count());
+        let masked = mask_latex_comments("\\begin{verbatim}\n% literal\n\\end{verbatim}\n% real");
+        assert!(masked.replace('\n', "").trim().is_empty());
         assert_eq!(
-            mask_latex_comments(r"\verb|50%| % real"),
-            r"\verb|50%|       "
+            masked.chars().count(),
+            "\\begin{verbatim}\n% literal\n\\end{verbatim}\n% real"
+                .chars()
+                .count()
         );
+        // Un `\begin{verbatim}` dentro un commento non apre nulla.
+        let masked = mask_latex_comments("% \\begin{verbatim}\n% \\section{x}\n\\section{y}");
+        assert_eq!(masked.lines().last(), Some("\\section{y}"));
+        assert!(masked.lines().take(2).all(|line| line.trim().is_empty()));
+        // `\verb` non chiuso nasconde solo la riga, non il documento.
         assert_eq!(
-            mask_latex_comments("\\begin{verbatim}\n% literal\n\\end{verbatim}\n% real"),
-            "\\begin{verbatim}\n% literal\n\\end{verbatim}\n      "
+            strip_latex_comments("\\verb|non chiuso\n\\section{ok}"),
+            "                \n\\section{ok}"
         );
     }
 

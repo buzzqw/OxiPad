@@ -14,6 +14,13 @@ use std::path::{Component, Path, PathBuf};
 /// Scaled point per big point (65536 * 72.27 / 72).
 const SP_PER_BP: f64 = 65_781.76;
 
+/// Limiti per non esaurire memoria su file malformati.
+const MAX_PAGES: usize = 100_000;
+const MAX_RECORDS: usize = 2_000_000;
+const MAX_BOXES: usize = 2_000_000;
+const MAX_LINE_BYTES: usize = 8 * 1024 * 1024;
+const MAX_DECOMPRESSED_BYTES: u64 = 256 * 1024 * 1024;
+
 /// Record letto dal file, con l'estensione del suo box (se ne ha una).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Record {
@@ -155,31 +162,60 @@ impl SyncIndex {
             magnification: 1000.0,
             ..Self::default()
         };
-        let mut reader = BufReader::with_capacity(256 * 1024, reader);
+        let mut reader =
+            BufReader::with_capacity(256 * 1024, reader.take(MAX_DECOMPRESSED_BYTES + 1));
         // Riga spezzata fra due letture; le altre si leggono sul posto.
         let mut carry: Vec<u8> = Vec::new();
+        let mut carry_overflow = false;
+        let mut total: u64 = 0;
         let mut parser = Parser::default();
         loop {
             let buffer = reader.fill_buf()?;
             if buffer.is_empty() {
                 break;
             }
+            total = total.saturating_add(buffer.len() as u64);
+            if total > MAX_DECOMPRESSED_BYTES {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "file synctex troppo grande",
+                ));
+            }
             let read = buffer.len();
             let mut rest = buffer;
             while let Some(end) = memchr::memchr(b'\n', rest) {
-                if carry.is_empty() {
-                    index.read_line(&rest[..end], base, &mut parser);
-                } else {
-                    carry.extend_from_slice(&rest[..end]);
+                let line = &rest[..end];
+                if carry_overflow {
+                    // Riga troppo lunga già scartata: si aspetta il newline.
+                    carry.clear();
+                    carry_overflow = false;
+                } else if carry.is_empty() {
+                    if line.len() <= MAX_LINE_BYTES {
+                        index.read_line(line, base, &mut parser);
+                    }
+                } else if carry.len().saturating_add(line.len()) <= MAX_LINE_BYTES {
+                    carry.extend_from_slice(line);
                     index.read_line(&carry, base, &mut parser);
+                    carry.clear();
+                } else {
+                    // Oltre il limite: si scarta la riga intera.
                     carry.clear();
                 }
                 rest = &rest[end + 1..];
             }
-            carry.extend_from_slice(rest);
+            if !rest.is_empty() && !carry_overflow {
+                let room = MAX_LINE_BYTES.saturating_sub(carry.len());
+                if rest.len() <= room {
+                    carry.extend_from_slice(rest);
+                } else {
+                    // Riga senza newline oltre il limite: scartata.
+                    carry.clear();
+                    carry_overflow = true;
+                }
+            }
             reader.consume(read);
         }
-        if !carry.is_empty() {
+        if !carry.is_empty() && !carry_overflow {
             index.read_line(&carry, base, &mut parser);
         }
         for page in &mut index.pages {
@@ -196,9 +232,15 @@ impl SyncIndex {
         };
         match kind {
             b'{' => {
-                parser.page = parse_int(rest).unwrap_or(0).max(0) as u32;
-                if parser.page as usize > self.pages.len() {
-                    self.pages.resize_with(parser.page as usize, Page::default);
+                let page = parse_int(rest).unwrap_or(0);
+                if (1..=MAX_PAGES as i64).contains(&page) {
+                    parser.page = page as u32;
+                    if parser.page as usize > self.pages.len() {
+                        self.pages.resize_with(parser.page as usize, Page::default);
+                    }
+                } else {
+                    // Pagina fuori limite: i record successivi si scartano.
+                    parser.page = 0;
                 }
             }
             b'}' => {
@@ -207,7 +249,7 @@ impl SyncIndex {
                 parser.page_line = None;
             }
             b'x' | b'k' | b'g' | b'$' => {
-                if let Some(record) = parse_record(rest) {
+                if let Some(record) = parser.take_record(rest) {
                     let place = (record.tag, record.line);
                     let outer = parser.boxes.last_mut();
                     let weak = outer.as_ref().is_some_and(|outer| {
@@ -218,14 +260,16 @@ impl SyncIndex {
                 }
             }
             b'(' | b'[' => {
-                if let Some(record) = parse_record(rest) {
+                if let Some(record) = parser.take_record(rest) {
                     if kind == b'[' && parser.boxes.is_empty() {
                         parser.page_line = Some((record.tag, record.line));
                     }
-                    parser.boxes.push(OpenBox {
-                        record,
-                        stored: None,
-                    });
+                    if parser.boxes.len() < MAX_BOXES {
+                        parser.boxes.push(OpenBox {
+                            record,
+                            stored: None,
+                        });
+                    }
                     self.add_box(parser.page, record);
                 }
             }
@@ -233,7 +277,7 @@ impl SyncIndex {
                 parser.boxes.pop();
             }
             b'h' | b'v' => {
-                if let Some(record) = parse_record(rest) {
+                if let Some(record) = parser.take_record(rest) {
                     self.add_box(parser.page, record);
                 }
             }
@@ -312,15 +356,30 @@ impl SyncIndex {
         }) {
             return;
         }
-        let mut store = |extent: Extent| {
+        let mut store = |extent: Extent| -> Option<u32> {
+            if page.boxes.len() >= MAX_BOXES {
+                return None;
+            }
             page.boxes.push(extent);
-            page.boxes.len() as u32 - 1
+            Some(page.boxes.len() as u32 - 1)
         };
         let extent = match outer {
-            Some(outer) => *outer
-                .stored
-                .get_or_insert_with(|| store(outer.record.extent)),
-            None => store(record.extent),
+            Some(outer) => match outer.stored {
+                Some(stored) => stored,
+                None => {
+                    let Some(stored) = store(outer.record.extent) else {
+                        return;
+                    };
+                    outer.stored = Some(stored);
+                    stored
+                }
+            },
+            None => {
+                let Some(stored) = store(record.extent) else {
+                    return;
+                };
+                stored
+            }
         };
         page.points.push(Point {
             tag_weak,
@@ -485,6 +544,20 @@ struct Parser {
     /// LuaTeX la assegna anche a crenature e glifi di paragrafi di altre
     /// righe.
     page_line: Option<(u32, u32)>,
+    /// Record letti finora, per fermarsi sui file abnormi.
+    records: usize,
+}
+
+impl Parser {
+    /// Record entro il limite; oltre si scarta il resto del file.
+    fn take_record(&mut self, rest: &[u8]) -> Option<Record> {
+        if self.records >= MAX_RECORDS {
+            return None;
+        }
+        let record = parse_record(rest)?;
+        self.records += 1;
+        Some(record)
+    }
 }
 
 #[derive(Debug)]
@@ -496,15 +569,30 @@ struct OpenBox {
 
 fn normalize(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
+    let mut depth = 0usize;
+    let mut absolute = false;
     for component in path.components() {
         match component {
             Component::CurDir => {}
             Component::ParentDir => {
-                if !out.pop() {
+                if depth > 0 {
+                    out.pop();
+                    depth -= 1;
+                } else if !absolute {
+                    // Relativo: i `..` in eccesso restano in testa.
                     out.push("..");
                 }
+                // Assoluto: `..` sopra la radice si ignora.
             }
-            other => out.push(other),
+            Component::Prefix(_) | Component::RootDir => {
+                absolute = true;
+                depth = 0;
+                out.push(component);
+            }
+            Component::Normal(_) => {
+                out.push(component);
+                depth += 1;
+            }
         }
     }
     out
@@ -725,5 +813,46 @@ Count:30\n";
             index.forward(Path::new("/a/b/main.tex"), 2).unwrap().page,
             1
         );
+    }
+
+    #[test]
+    fn absurd_page_numbers_are_ignored() {
+        let text = "{4294967295\nx1,2:10,20\n}4294967295\n";
+        let index = SyncIndex::parse(text.as_bytes(), Path::new("/lavoro")).unwrap();
+        assert_eq!(index.page_count(), 0);
+        assert_eq!(index.stored_points(), 0);
+    }
+
+    #[test]
+    fn overlong_lines_without_newline_are_discarded() {
+        let mut data = vec![b'x'; MAX_LINE_BYTES + 64];
+        data.push(b'\n');
+        data.extend_from_slice(b"Content:\n{1\nx1,2:10,20\n}1\n");
+        let index = SyncIndex::parse(data.as_slice(), Path::new("/lavoro")).unwrap();
+        assert_eq!(index.page_count(), 1);
+        assert_eq!(index.stored_points(), 1);
+    }
+
+    #[test]
+    fn total_decompressed_size_is_limited() {
+        use std::io::Read as _;
+        let reader = std::io::repeat(b'a').take(MAX_DECOMPRESSED_BYTES + 1);
+        let err = SyncIndex::parse(reader, Path::new("/lavoro")).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+    }
+
+    #[test]
+    fn normalize_does_not_escape_above_root() {
+        assert_eq!(normalize(Path::new("/a/b/../c")), PathBuf::from("/a/c"));
+        assert_eq!(normalize(Path::new("/a/../../../b")), PathBuf::from("/b"));
+        assert_eq!(normalize(Path::new("../../a")), PathBuf::from("../../a"));
+        assert_eq!(normalize(Path::new("./a/./b")), PathBuf::from("a/b"));
+    }
+
+    #[test]
+    fn normal_file_is_still_parsed() {
+        let index = index();
+        assert_eq!(index.page_count(), 2);
+        assert_eq!(index.stored_points(), 12);
     }
 }

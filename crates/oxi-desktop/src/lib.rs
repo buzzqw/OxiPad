@@ -1923,6 +1923,8 @@ type RegistryCache = (Arc<Vec<menu::Menu>>, Arc<registry::Registry>);
 struct EditorContextMenu;
 
 /// Build preparata da un profilo: comandi già espansi ed environment.
+type PdfRootCacheEntry = (PathBuf, u128, u64, bool, Option<PathBuf>);
+
 struct PreparedBuild {
     profile: BuildProfile,
     profile_name: String,
@@ -2395,8 +2397,8 @@ struct State {
     registry_cache: RefCell<Option<RegistryCache>>,
     status_counts: RefCell<Option<StatusCounts>>,
     /// Cache radice→PDF per tab: evita resolve_project_root (letture FS)
-    /// a ogni frame; chiave (documento, mtime su disco).
-    pdf_root_cache: RefCell<Option<(PathBuf, u128, Option<PathBuf>)>>,
+    /// a ogni frame; chiave (documento, mtime, revisione profili, magic, esito).
+    pdf_root_cache: RefCell<Option<PdfRootCacheEntry>>,
     /// Cache risoluzione profilo build per la vista Build:
     /// (tab, revisione, mtime documento, nome, ha_run, ha_compile, ha_build).
     build_profile_cache: RefCell<BuildProfileCache>,
@@ -2920,6 +2922,57 @@ fn build_working_dir(path: &Path, latex: bool, root: &Path) -> PathBuf {
     }
 }
 
+/// Directory finale di output del profilo (relativa risolta sulla cartella
+/// del root). `None` se il profilo non ne dichiara una.
+pub(crate) fn profile_output_dir(
+    profile: &BuildProfile,
+    root: &Path,
+    dir: &Path,
+) -> Option<PathBuf> {
+    let template = profile.output_directory.trim();
+    if template.is_empty() {
+        return None;
+    }
+    let context = oxi_build::BuildContext {
+        path: Some(root.to_path_buf()),
+        line: 1,
+        column: 1,
+        output_dir: None,
+        root_file: Some(root.to_path_buf()),
+        quote_paths: false,
+        windows: cfg!(windows),
+    };
+    let expanded = PathBuf::from(oxi_build::expand_vars(template, &context));
+    Some(if expanded.is_absolute() {
+        expanded
+    } else {
+        dir.join(expanded)
+    })
+}
+
+/// Cartella in cui la build LaTeX deposita PDF e SyncTeX per il documento
+/// (output_directory del profilo o cartella del root). Con ramdisk è la
+/// directory finale, dove `finalize_ramdisk` copia gli artefatti.
+pub(crate) fn effective_latex_output_dir(
+    state: &State,
+    document_path: Option<&Path>,
+    root: &Path,
+    text: &str,
+) -> PathBuf {
+    let dir = root
+        .parent()
+        .map_or_else(|| PathBuf::from("."), Path::to_path_buf);
+    let Some(path) = document_path else {
+        return dir;
+    };
+    let Some((_, profile, _)) =
+        resolve_document_profile(&state.profile_store, &state.settings, path, text)
+    else {
+        return dir;
+    };
+    profile_output_dir(&profile, root, &dir).unwrap_or(dir)
+}
+
 /// Comandi, environment e directory di una build già pronta.
 fn prepare_build(state: &State, path: &Path, action: BuildAction) -> Result<PreparedBuild, String> {
     let text = document_text(state, path);
@@ -2956,17 +3009,7 @@ fn prepare_build(state: &State, path: &Path, action: BuildAction) -> Result<Prep
         quote_paths: false,
         windows: cfg!(windows),
     };
-    let output_dir = if profile.output_directory.trim().is_empty() {
-        None
-    } else {
-        let expanded = oxi_build::expand_vars(&profile.output_directory, &base_context);
-        let path = PathBuf::from(expanded);
-        Some(if path.is_absolute() {
-            path
-        } else {
-            dir.join(path)
-        })
-    };
+    let output_dir = profile_output_dir(&profile, &root, &dir);
     // Ramdisk (come l'upstream): i comandi scrivono su tmpfs via
     // ${OUTDIR}; il PDF viene ricopiato nella directory finale a build
     // riuscita. Senza XDG_RUNTIME_DIR si compila nella directory normale.
@@ -7533,6 +7576,19 @@ fn source_texts(state: &State) -> Option<ProjectSources> {
     Some((path, text, sources))
 }
 
+/// Legge un file di testo fino a `limit` byte (errore/assente → vuoto).
+fn read_file_capped(path: &Path, limit: u64) -> String {
+    use std::io::Read as _;
+    let Ok(file) = fs::File::open(path) else {
+        return String::new();
+    };
+    let mut bytes = Vec::new();
+    if file.take(limit).read_to_end(&mut bytes).is_err() {
+        return String::new();
+    }
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
 /// «Scegli citazione…»: chiavi dei `.bib` del progetto.
 fn choose_citation(state: &mut State) {
     let Some((path, _, sources)) = source_texts(state) else {
@@ -7549,7 +7605,7 @@ fn choose_citation(state: &mut State) {
     }
     let mut entries: Vec<latex_tools::CitationEntry> = Vec::new();
     for bib in &bibs {
-        let text = fs::read_to_string(bib).unwrap_or_default();
+        let text = read_file_capped(bib, 16 * 1024 * 1024);
         for entry in latex_tools::citations_from_bib(&text) {
             if !entries.iter().any(|known| known.key == entry.key) {
                 entries.push(entry);
@@ -7614,57 +7670,85 @@ fn import_bibtex(state: &mut State, path: &Path) {
     state.status = format!("Aperto {}", path.display());
 }
 
-/// Riquadro «Dashboard progetto».
-fn project_dashboard(state: &mut State) {
-    let Some((path, text, files)) = state.active_latex_sources() else {
+/// Riquadro «Dashboard progetto»: scansione del progetto e controllo della
+/// toolchain fuori dal thread UI.
+fn project_dashboard(state: &mut State) -> Task<Msg> {
+    let Some((path, text)) = state.active_latex_text() else {
         state.status = "Il documento non è LaTeX".to_string();
-        return;
+        return Task::none();
     };
     let root = path
         .as_ref()
         .map(|path| resolve_project_root(path, Some(&text)));
     let output_dir = root
         .as_ref()
-        .and_then(|root| root.parent().map(Path::to_path_buf));
-    let pdf = root.as_ref().map(|root| root.with_extension("pdf"));
-    let mut code = text.clone();
-    for file in &files {
-        if path.as_ref().is_some_and(|path| path == file) {
-            continue;
+        .map(|root| effective_latex_output_dir(state, path.as_deref(), root, &text));
+    let pdf = root.as_ref().and_then(|root| {
+        let output = output_dir.as_ref()?;
+        let stem = root.file_stem()?.to_string_lossy();
+        Some(output.join(format!("{stem}.pdf")))
+    });
+    let engine = state.settings.build_engine();
+    let status_root = root.clone();
+    state.status = "Dashboard progetto: …".to_string();
+    let (sender, receiver) = futures::channel::oneshot::channel();
+    std::thread::spawn(move || {
+        // Risoluzione include e lettura degli altri file fuori dalla UI.
+        let files = crate::app::state_latex::latex_source_files(path.as_deref(), &text);
+        let mut code = text.clone();
+        for file in &files {
+            if path.as_ref().is_some_and(|path| path == file) {
+                continue;
+            }
+            code.push_str(&fs::read_to_string(file).unwrap_or_default());
         }
-        code.push_str(&fs::read_to_string(file).unwrap_or_default());
-    }
-    let overview = latex_tools::ProjectOverview {
-        root: root.clone(),
-        sources: files.len().max(1),
-        output_dir,
-        pdf,
-        engine: state.settings.build_engine(),
-        bibliography: code.contains("\\bibliography") || code.contains("\\addbibresource"),
-        index: code.contains("\\makeindex"),
-        glossary: code.contains("\\makeglossaries"),
-        nomenclature: code.contains("\\makenomenclature"),
-        sections: code.matches("\\section").count() + code.matches("\\subsection").count(),
-        labels: code.matches("\\label{").count(),
-        file_names: files
-            .iter()
-            .filter_map(|file| {
-                file.file_name()
-                    .map(|name| name.to_string_lossy().into_owned())
-            })
-            .collect(),
-    };
-    state.info = Some((
-        "Dashboard progetto".to_string(),
-        latex_tools::dashboard_report(&overview),
-    ));
-    state.status = format!(
-        "Dashboard: {}",
-        root.map_or_else(
-            || "progetto senza percorso".to_string(),
-            |root| root.display().to_string(),
-        )
+        let overview = latex_tools::ProjectOverview {
+            root: root.clone(),
+            sources: files.len().max(1),
+            output_dir,
+            pdf,
+            engine,
+            bibliography: code.contains("\\bibliography") || code.contains("\\addbibresource"),
+            index: code.contains("\\makeindex"),
+            glossary: code.contains("\\makeglossaries"),
+            nomenclature: code.contains("\\makenomenclature"),
+            sections: code.matches("\\section").count() + code.matches("\\subsection").count(),
+            labels: code.matches("\\label{").count(),
+            file_names: files
+                .iter()
+                .filter_map(|file| {
+                    file.file_name()
+                        .map(|name| name.to_string_lossy().into_owned())
+                })
+                .collect(),
+        };
+        let body = latex_tools::dashboard_report(&overview);
+        let status = format!(
+            "Dashboard: {}",
+            root.map_or_else(
+                || "progetto senza percorso".to_string(),
+                |root| root.display().to_string(),
+            )
+        );
+        let _ = sender.send((body, status));
+    });
+    let fallback_status = status_root.map_or_else(
+        || "progetto senza percorso".to_string(),
+        |root| format!("Dashboard: {}", root.display()),
     );
+    Task::perform(
+        async move {
+            receiver.await.unwrap_or((
+                "Dashboard progetto non disponibile".to_string(),
+                fallback_status,
+            ))
+        },
+        |(body, status)| Msg::RunAuxDone {
+            title: "Dashboard progetto".to_string(),
+            body,
+            status,
+        },
+    )
 }
 
 /// Parte sincrona dell'esecuzione di un processore ausiliario: dai
@@ -7676,8 +7760,9 @@ fn project_dashboard(state: &mut State) {
 fn run_auxiliary_tool_compute(
     tool: latex_tools::AuxTool,
     root: PathBuf,
+    output_dir: PathBuf,
 ) -> (String, String, String) {
-    let directory = root.parent().unwrap_or_else(|| Path::new("."));
+    let directory = output_dir.as_path();
     let stem = root
         .file_stem()
         .map(|stem| stem.to_string_lossy().into_owned())
@@ -7747,11 +7832,13 @@ fn run_auxiliary_tool(state: &mut State, tool: latex_tools::AuxTool) -> Task<Msg
         state.status = "Nessun documento attivo".to_string();
         return Task::none();
     };
-    let root = resolve_project_root(&path, state.active_editor().map(Editor::text));
+    let text = state.active_editor().map(Editor::text);
+    let root = resolve_project_root(&path, text);
+    let output_dir = effective_latex_output_dir(state, Some(&path), &root, text.unwrap_or(""));
     state.status = format!("{}: …", tool.label());
     let (sender, receiver) = futures::channel::oneshot::channel();
     std::thread::spawn(move || {
-        let _ = sender.send(run_auxiliary_tool_compute(tool, root));
+        let _ = sender.send(run_auxiliary_tool_compute(tool, root, output_dir));
     });
     Task::perform(
         async move {
@@ -9931,6 +10018,24 @@ mod tests {
         let tex = deep.join("doc.tex");
         assert_eq!(build_working_dir(&file, true, &tex), deep);
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn profile_output_directory_is_resolved_from_the_root() {
+        let mut profile = BuildProfile::default();
+        let root = Path::new("/tmp/progetto/main.tex");
+        let dir = Path::new("/tmp/progetto");
+        assert_eq!(profile_output_dir(&profile, root, dir), None);
+        profile.output_directory = "build".to_string();
+        assert_eq!(
+            profile_output_dir(&profile, root, dir),
+            Some(PathBuf::from("/tmp/progetto/build"))
+        );
+        profile.output_directory = "/var/tmp/out".to_string();
+        assert_eq!(
+            profile_output_dir(&profile, root, dir),
+            Some(PathBuf::from("/var/tmp/out"))
+        );
     }
 
     #[test]

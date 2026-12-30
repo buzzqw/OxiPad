@@ -33,22 +33,7 @@ const REFERENCE_COMMANDS: &[&str] = &[
     "hyperref",
 ];
 const MULTI_REFERENCE_COMMANDS: &[&str] = &["crefrange"];
-const OPAQUE_GROUP_COMMANDS: &[&str] = &[
-    "url",
-    "path",
-    "nolinkurl",
-    "texttt",
-    "textsf",
-    "textrm",
-    "textit",
-    "textbf",
-    "textup",
-    "textrup",
-    "textnormal",
-    "emph",
-    "mbox",
-    "fbox",
-];
+const OPAQUE_GROUP_COMMANDS: &[&str] = &["url", "path", "nolinkurl"];
 const VERBATIM_COMMANDS: &[&str] = &["verb", "Verb", "lstinline", "mintinline"];
 const OPAQUE_ENVIRONMENTS: &[&str] = &[
     "verbatim",
@@ -88,7 +73,8 @@ pub fn command_sets() -> [(&'static str, &'static [&'static str]); 7] {
     ]
 }
 
-/// A label or reference token; positions are character indices.
+/// A label or reference token; positions are character indices, the
+/// `byte_*` fields are byte offsets in the scanned text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Token {
     pub kind: &'static str,
@@ -96,6 +82,8 @@ pub struct Token {
     pub start: usize,
     pub end: usize,
     pub command_start: usize,
+    pub byte_start: usize,
+    pub byte_end: usize,
 }
 
 /// A citation occurrence, with zero-based line and column.
@@ -105,6 +93,8 @@ pub struct Citation {
     pub start: usize,
     pub end: usize,
     pub command_start: usize,
+    pub byte_start: usize,
+    pub byte_end: usize,
     pub line: usize,
     pub column: usize,
 }
@@ -207,9 +197,12 @@ fn skip_opaque_command(text: &str, name: &str, start: usize) -> usize {
         return length;
     };
     let after = index + width;
-    match text[after..].find(delimiter) {
+    let newline = text[after..]
+        .find('\n')
+        .map_or(length, |found| after + found);
+    match text[after..newline].find(delimiter) {
         Some(found) => after + found + width,
-        None => length,
+        None => newline,
     }
 }
 
@@ -219,13 +212,7 @@ fn skip_opaque_environment(text: &str, start: usize, name: &str) -> usize {
     let length = bytes.len();
     let mut index = start;
     while index < length {
-        if bytes[index] == b'%' && !escaped_at_byte(bytes, index) {
-            index = match text[index..].find('\n') {
-                Some(newline) => index + newline + 1,
-                None => length,
-            };
-            continue;
-        }
+        // Dentro un ambiente verbatim `%` è testo, non un commento.
         if bytes[index] != b'\\' {
             index += 1;
             continue;
@@ -240,10 +227,9 @@ fn skip_opaque_environment(text: &str, start: usize, name: &str) -> usize {
         }
         if let Some((content_start, content_end)) =
             group_span_bytes(text, skip_space(text, index + 3), b'{')
+            && text[content_start..content_end].trim() == name
         {
-            if text[content_start..content_end].trim() == name {
-                return content_end + 1;
-            }
+            return content_end + 1;
         }
         index = index.max(command_start + 1);
     }
@@ -308,6 +294,16 @@ fn is_citation_command(name: &str) -> bool {
         || CITATION_COMMANDS.contains(&name)
 }
 
+/// Whether `name` is a citation command (`\cite`, `\parencite`, `\nocite`, …).
+#[must_use]
+pub fn is_citation_command_name(name: &str) -> bool {
+    is_citation_command(name)
+}
+
+fn is_opaque_environment(name: &str) -> bool {
+    OPAQUE_ENVIRONMENTS.contains(&name) || crate::is_verbatim_environment(name)
+}
+
 fn in_set(set: &[&str], name: &str) -> bool {
     set.contains(&name)
 }
@@ -367,7 +363,7 @@ pub fn scan_annotations(text: &str, want_tokens: bool, want_citations: bool) -> 
             let group_start = skip_space(text, index);
             if let Some((content_start, content_end)) = group_span_bytes(text, group_start, b'{') {
                 let environment = text[content_start..content_end].trim();
-                if OPAQUE_ENVIRONMENTS.contains(&environment) {
+                if is_opaque_environment(environment) {
                     skip_until = skip_opaque_environment(text, content_end + 1, environment);
                 }
             }
@@ -546,6 +542,8 @@ fn finish(
             start: to_char(token.key_start),
             end: to_char(token.key_end),
             command_start: to_char(token.command_start),
+            byte_start: token.key_start,
+            byte_end: token.key_end,
         })
         .collect();
     let citations = raw_citations
@@ -569,6 +567,8 @@ fn finish(
                 start,
                 end,
                 command_start: to_char(citation.command_start),
+                byte_start: citation.key_start,
+                byte_end: citation.key_end,
                 line,
                 column,
             }
@@ -630,6 +630,45 @@ mod tests {
     fn char_indices(text: &str, byte: usize) -> usize {
         text[..byte].chars().count()
     }
+    #[test]
+    fn refs_inside_formatting_are_found() {
+        let text = r"\textbf{vedi \ref{sec:a}} e \emph{\cite{key}}";
+        let spans = scan_annotations(text, true, true);
+        assert_eq!(
+            spans
+                .tokens
+                .iter()
+                .map(|t| t.key.as_str())
+                .collect::<Vec<_>>(),
+            ["sec:a"]
+        );
+        assert_eq!(
+            spans
+                .citations
+                .iter()
+                .map(|c| c.key.as_str())
+                .collect::<Vec<_>>(),
+            ["key"]
+        );
+    }
+
+    #[test]
+    fn unclosed_verb_stops_at_newline_and_verbatim_percent_is_literal() {
+        let text = "\\verb|non chiuso\n\\label{vera}\n\\begin{verbatim}\n% nota\n\\label{finta}\n\\end{verbatim}\n\\label{vera2}";
+        let spans = scan_annotations(text, true, true);
+        assert_eq!(
+            spans
+                .tokens
+                .iter()
+                .map(|t| t.key.as_str())
+                .collect::<Vec<_>>(),
+            ["vera", "vera2"]
+        );
+        // Gli offset byte sono quelli del testo originale.
+        let token = &spans.tokens[0];
+        assert_eq!(&text[token.byte_start..token.byte_end], "vera");
+    }
+
     #[test]
     fn offsets_are_characters() {
         let text = "àè\\label{città}";
