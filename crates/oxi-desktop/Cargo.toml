@@ -61,6 +61,7 @@ alacritty_terminal = "0.26"
 oxi-dap = { path = "../oxi-dap" }
 oxi-lsp = { path = "../oxi-lsp" }
 oxi-plugin = { path = "../oxi-plugin" }
+oxi-release = { path = "../oxi-release" }
 oxi-spreadsheet = { path = "../oxi-spreadsheet" }
 oxi-pdf = { path = "../oxi-pdf" }
 oxi-synctex = { path = "../oxi-synctex" }

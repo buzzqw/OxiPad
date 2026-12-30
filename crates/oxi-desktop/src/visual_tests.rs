@@ -1190,12 +1190,16 @@ fn update_prompt_shows_aggiorna_button_and_wrapped_hint() {
     let hint = "OxiPad 1.0.0: scarica il nuovo binario e sostituisci quello in \
                 esecuzione. Al termine riavvia l'app."
         .to_string();
-    state.pending_update = Some((
-        "v9.9.9".to_string(),
-        "https://example.test/oxipad".to_string(),
-        1,
-        None,
-    ));
+    state.pending_update = Some(crate::PendingUpdate {
+        tag: "v9.9.9".to_string(),
+        asset: crate::ReleaseAsset {
+            name: "oxipad-v9.9.9-linux-x86_64".to_string(),
+            url: "https://example.test/oxipad".to_string(),
+            size: 1,
+            sha_url: None,
+            sig_url: None,
+        },
+    });
     state.prompt = Some(Prompt {
         title: "Aggiornamento v9.9.9 disponibile".into(),
         hint: hint.clone(),

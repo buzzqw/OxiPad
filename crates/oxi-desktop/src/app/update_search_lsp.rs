@@ -869,11 +869,25 @@ pub(crate) fn update_search_lsp(state: &mut State, msg: Msg) -> Task<Msg> {
                 Ok(ReleaseInfo {
                     tag,
                     url,
-                    asset: Some((asset_url, size, sha_url)),
+                    asset: Some(asset),
                     notes,
                 }) => {
-                    state.pending_update = Some((tag.clone(), asset_url, size, sha_url));
-                    let megabytes = size.div_ceil(1024 * 1024);
+                    if asset.sig_url.is_none() || asset.sha_url.is_none() {
+                        state.info = Some((
+                            "Controlla aggiornamenti".to_string(),
+                            format!(
+                                "OxiPad {versione}: la release {tag} non pubblica la firma \
+                                 Ed25519 dell'aggiornamento: installazione rifiutata.\n\n{url}"
+                            ),
+                        ));
+                        state.status = format!("Aggiornamento {tag} non firmato");
+                        return Task::none();
+                    }
+                    let megabytes = asset.size.div_ceil(1024 * 1024);
+                    state.pending_update = Some(PendingUpdate {
+                        tag: tag.clone(),
+                        asset,
+                    });
                     let notes = crate::updater::notes_excerpt(&notes);
                     let notes = if notes.is_empty() {
                         String::new()
@@ -884,8 +898,9 @@ pub(crate) fn update_search_lsp(state: &mut State, msg: Msg) -> Task<Msg> {
                         title: format!("Aggiornamento {tag} disponibile"),
                         hint: format!(
                             "OxiPad {versione} → {tag} ({megabytes} MB)\n\n{notes}\
-                             Il download viene verificato (SHA-256 e avvio di prova) prima di \
-                             sostituire la versione installata; poi puoi scegliere quando riavviare.\n\n{url}"
+                             Il download viene verificato (firma Ed25519, SHA-256 e avvio di prova) \
+                             prima di sostituire la versione installata; poi puoi scegliere quando \
+                             riavviare.\n\n{url}"
                         ),
                         value: String::new(),
                         kind: PromptKind::UpdateInstall,

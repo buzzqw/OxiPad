@@ -1,0 +1,17 @@
+[package]
+name = "oxi-release"
+version = "1.0.0"
+description = "Ed25519 signatures for OxiPad release assets."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish = false
+
+[dependencies]
+ring = "0.17"
+sha2 = "0.10"
+
+[[bin]]
+name = "oxipad-release-sign"
+path = "src/bin/oxipad-release-sign.rs"

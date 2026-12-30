@@ -31,12 +31,11 @@ fn asset_matches_os(lower: &str, os: &str) -> bool {
 }
 
 /// Asset scaricabile dalla release più recente per questa architettura
-/// e sistema operativo. Restituisce `(url_download, dimensione,
-/// url_sha256)`.
+/// e sistema operativo, con gli URL di checksum e firma Ed25519.
 pub(crate) fn release_asset(
     assets: &[serde_json::Value],
     arch: &str,
-) -> Option<(String, usize, Option<String>)> {
+) -> Option<crate::ReleaseAsset> {
     release_asset_for(assets, arch, std::env::consts::OS)
 }
 
@@ -45,7 +44,7 @@ pub(crate) fn release_asset_for(
     assets: &[serde_json::Value],
     arch: &str,
     os: &str,
-) -> Option<(String, usize, Option<String>)> {
+) -> Option<crate::ReleaseAsset> {
     let is_windows = os == "windows";
     let found = assets.iter().find_map(|asset| {
         let name = asset.get("name")?.as_str()?;
@@ -64,18 +63,28 @@ pub(crate) fn release_asset_for(
         let size = asset.get("size")?.as_u64()? as usize;
         Some((name.to_string(), download.to_string(), size))
     })?;
-    let (name, download, size) = found;
-    let sha_url = assets.iter().find_map(|asset| {
-        let candidate = asset.get("name")?.as_str()?;
-        if candidate != format!("{name}.sha256") {
-            return None;
-        }
-        asset
-            .get("browser_download_url")?
-            .as_str()
-            .map(str::to_string)
-    });
-    Some((download, size, sha_url))
+    let (name, url, size) = found;
+    let companion = |suffix: &str| {
+        assets.iter().find_map(|asset| {
+            let candidate = asset.get("name")?.as_str()?;
+            if candidate != format!("{name}{suffix}") {
+                return None;
+            }
+            asset
+                .get("browser_download_url")?
+                .as_str()
+                .map(str::to_string)
+        })
+    };
+    let sha_url = companion(".sha256");
+    let sig_url = companion(".sig");
+    Some(crate::ReleaseAsset {
+        name,
+        url,
+        size,
+        sha_url,
+        sig_url,
+    })
 }
 
 pub(crate) fn run_action(state: &mut State, action: Action) -> Task<Msg> {

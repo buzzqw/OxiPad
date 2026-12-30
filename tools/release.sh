@@ -8,8 +8,13 @@
 #   ./tools/release.sh [tag]     # default: v$(cat VERSION)
 #   PUBKEY=<hex> ./tools/release.sh [tag]   # chiave pubblica plugin
 # Output in dist/ (via tools/package-release.sh):
-#   oxipad-<tag>-linux-x86_64 (+ .sha256)          binario grezzo (updater)
-#   oxipad-<tag>-linux-x86_64.tar.gz (+ .sha256)   binario + documentazione
+#   oxipad-<tag>-linux-x86_64 (+ .sha256, .sig)          binario grezzo (updater)
+#   oxipad-<tag>-linux-x86_64.tar.gz (+ .sha256, .sig)   binario + documentazione
+#
+# Firma: usa la chiave privata Ed25519 in OXIPAD_UPDATE_SIGN_KEY oppure
+# ~/.config/oxipad-release/update-ed25519.pk8; la chiave pubblica è
+# incorporata dal file versionato assets/keys/update-ed25519.pub e deve
+# corrispondere (gate in package-release.sh). Vedi docs/RELEASE.md.
 #
 # Env: OXIPAD_GLIBC_MAX (default 2.35) = tetto GLIBC verificato a fine
 # build, sia dentro l'immagine sia sull'host qui sotto.

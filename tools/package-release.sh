@@ -49,7 +49,7 @@ mkdir -p dist "$stage/pkg"
 raw="dist/oxipad-$tag-linux-$arch"
 # release.sh passa come sorgente lo stesso path già in dist/: niente cp.
 [[ "$bin" != "$raw" ]] && cp "$bin" "$raw"
-# Il binario da Docker arriva di root ma già 0755: chmod solo se serve.
+# Il binario da Docker arriva di root ma già eseguibile.
 [[ -x "$raw" ]] || chmod +x "$raw"
 (cd dist && sha256sum "$(basename "$raw")" > "$(basename "$raw").sha256")
 
@@ -58,8 +58,31 @@ install -m644 README.md LICENSE NOTICE "$stage/pkg/"
 mkdir -p "$stage/pkg/docs/manuali"
 install -m644 docs/manuali/*.md "$stage/pkg/docs/manuali/" 2>/dev/null || true
 install -m644 docs/plugin-format.md "$stage/pkg/docs/" 2>/dev/null || true
-tar -czf "dist/oxipad-$tag-linux-$arch.tar.gz" -C "$stage/pkg" .
+tarball="dist/oxipad-$tag-linux-$arch.tar.gz"
+tar -czf "$tarball" -C "$stage/pkg" .
 (cd dist && sha256sum "$(basename "$raw").tar.gz" > "$(basename "$raw").tar.gz.sha256")
 
+# Firma Ed25519 degli asset pubblicati: l'updater in-app verifica la firma
+# con la chiave pubblica incorporata in `assets/keys/update-ed25519.pub`
+# prima di sostituire il binario installato. La chiave privata resta fuori
+# dal repository (default: ~/.config/oxipad-release/update-ed25519.pk8).
+sign_key="${OXIPAD_UPDATE_SIGN_KEY:-${HOME:-}/.config/oxipad-release/update-ed25519.pk8}"
+if [[ ! -f "$sign_key" ]]; then
+    echo "ERRORE: chiave privata di firma assente: $sign_key" >&2
+    echo "Generala con: oxipad-release-sign generate <chiave.pk8> (vedi docs/RELEASE.md)." >&2
+    exit 1
+fi
+sign_tool="target/fast/oxipad-release-sign"
+if [[ ! -x "$sign_tool" ]]; then
+    nice -n 19 cargo build --profile fast -p oxi-release --bin oxipad-release-sign
+fi
+expected_pubkey=$(tr -d '[:space:]' < assets/keys/update-ed25519.pub)
+actual_pubkey=$("$sign_tool" pubkey "$sign_key" | tr -d '[:space:]')
+if [[ "$actual_pubkey" != "$expected_pubkey" ]]; then
+    echo "ERRORE: la chiave privata non corrisponde a assets/keys/update-ed25519.pub" >&2
+    exit 1
+fi
+"$sign_tool" sign-update "$sign_key" "$tag" "$raw" "$tarball"
+
 echo "pacchetti in dist/:"
-ls -l dist/
+ls -l dist/oxipad-"$tag"-linux-"$arch"*

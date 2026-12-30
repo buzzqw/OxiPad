@@ -496,20 +496,13 @@ pub(crate) fn update_menus(state: &mut State, msg: Msg) -> Task<Msg> {
                         dirs.len()
                     );
                 }
-                PromptKind::UpdateRestart => {
-                    if std::env::var_os("OXIPAD_NO_UPDATE_CHECK").is_some() {
-                        state.status =
-                            "Aggiornamento simulato nei test (rete disabilitata)".to_string();
-                    } else {
-                        return crate::app::restart_after_update(state);
-                    }
-                }
                 PromptKind::UpdateInstall => {
                     if std::env::var_os("OXIPAD_NO_UPDATE_CHECK").is_some() {
                         state.pending_update = None;
                         state.status =
                             "Aggiornamento simulato nei test (rete disabilitata)".to_string();
-                    } else if let Some((tag, url, size, sha_url)) = state.pending_update.take() {
+                    } else if let Some(pending) = state.pending_update.take() {
+                        let PendingUpdate { tag, asset } = pending;
                         // Prima di scaricare: un'installazione di sistema non
                         // si sovrascrive dall'app.
                         if let Err(error) = crate::updater::installed_exe()
@@ -520,9 +513,17 @@ pub(crate) fn update_menus(state: &mut State, msg: Msg) -> Task<Msg> {
                             return Task::none();
                         }
                         state.status = format!("Scaricamento aggiornamento {tag}…");
-                        return start_update_download(tag, url, size, sha_url);
+                        return start_update_download(tag, asset);
                     } else {
                         state.status = "Nessun aggiornamento in attesa".to_string();
+                    }
+                }
+                PromptKind::UpdateRestart => {
+                    if std::env::var_os("OXIPAD_NO_UPDATE_CHECK").is_some() {
+                        state.status =
+                            "Aggiornamento simulato nei test (rete disabilitata)".to_string();
+                    } else {
+                        return crate::app::restart_after_update(state);
                     }
                 }
                 PromptKind::PasteImageName => {

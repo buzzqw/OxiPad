@@ -981,13 +981,31 @@ enum UpdateCheckError {
     Failed(String),
 }
 
+/// Asset scaricabile dalla release più recente per questa architettura
+/// e sistema operativo, con checksum e firma Ed25519.
+#[derive(Debug, Clone)]
+struct ReleaseAsset {
+    name: String,
+    url: String,
+    size: usize,
+    sha_url: Option<String>,
+    sig_url: Option<String>,
+}
+
+/// Aggiornamento in attesa di conferma dell'utente.
+#[derive(Debug, Clone)]
+struct PendingUpdate {
+    tag: String,
+    asset: ReleaseAsset,
+}
+
 /// Release trovata dal controllo aggiornamenti.
 #[derive(Debug, Clone)]
 struct ReleaseInfo {
     tag: String,
     url: String,
-    /// `(url asset, dimensione, url .sha256)` per questa piattaforma.
-    asset: Option<(String, usize, Option<String>)>,
+    /// Asset per questa piattaforma.
+    asset: Option<ReleaseAsset>,
     /// Note di rilascio (testo della release GitHub).
     notes: String,
 }
@@ -2678,9 +2696,8 @@ struct State {
     /// Generazione del ricalcolo differito di outline/anteprima: un tasto
     /// nuovo invalida il timer precedente.
     panel_refresh_generation: u64,
-    /// Release trovata da «Controlla aggiornamenti» in attesa di conferma:
-    /// `(tag, url asset, dimensione attesa, url .sha256 opzionale)`.
-    pending_update: Option<(String, String, usize, Option<String>)>,
+    /// Release trovata da «Controlla aggiornamenti» in attesa di conferma.
+    pending_update: Option<PendingUpdate>,
     /// Tag dell'aggiornamento già installato in attesa di riavvio.
     update_installed: Option<String>,
     /// Cache `.editorconfig` per scheda: `(percorso, proprietà risolte)`.
@@ -6865,27 +6882,20 @@ fn follow_file_tick(state: &mut State) {
 }
 
 /// Avvia il download dell'aggiornamento su un thread: eventi di progresso
-/// via canale, verifica dimensione e (se pubblicato) hash SHA-256.
-fn start_update_download(
-    tag: String,
-    url: String,
-    expected_size: usize,
-    sha_url: Option<String>,
-) -> Task<Msg> {
+/// via canale, verifica dimensione, SHA-256 e firma Ed25519 obbligatoria.
+fn start_update_download(tag: String, asset: ReleaseAsset) -> Task<Msg> {
     use futures::StreamExt as _;
     let (sender, receiver) = futures::channel::mpsc::unbounded::<UpdateEvent>();
     std::thread::spawn(move || {
-        let result = download_update_thread(&url, expected_size, sha_url.as_deref(), &sender)
-            .map(|path| (tag, path));
+        let result = download_update_thread(&tag, &asset, &sender).map(|path| (tag, path));
         let _ = sender.unbounded_send(UpdateEvent::Done(result));
     });
     Task::stream(receiver.map(Msg::UpdateDownloadStream))
 }
 
 fn download_update_thread(
-    url: &str,
-    expected_size: usize,
-    sha_url: Option<&str>,
+    tag: &str,
+    asset: &ReleaseAsset,
     sender: &futures::channel::mpsc::UnboundedSender<UpdateEvent>,
 ) -> Result<PathBuf, String> {
     use sha2::Digest as _;
@@ -6893,39 +6903,47 @@ fn download_update_thread(
     let agent = ureq::AgentBuilder::new()
         .timeout(std::time::Duration::from_secs(600))
         .build();
-    let expected_sha = match sha_url {
-        Some(sha_url) => {
-            let text = agent
-                .get(sha_url)
-                .set("User-Agent", "oxipad")
-                .call()
-                .map_err(|error| error.to_string())?
-                .into_string()
-                .map_err(|error| error.to_string())?;
-            let hex: String = text
-                .split_whitespace()
-                .next()
-                .unwrap_or_default()
-                .chars()
-                .filter(|c| c.is_ascii_hexdigit())
-                .take(64)
-                .collect();
-            if hex.len() != 64 {
-                return Err("file .sha256 illeggibile".to_string());
-            }
-            hex.to_ascii_lowercase()
-        }
-        None => {
-            return Err(
-                "la release non pubblica il checksum SHA-256: download rifiutato".to_string(),
-            );
-        }
+    let Some(sha_url) = asset.sha_url.as_deref() else {
+        return Err("la release non pubblica il checksum SHA-256: download rifiutato".to_string());
     };
+    let Some(sig_url) = asset.sig_url.as_deref() else {
+        return Err("la release non pubblica la firma Ed25519: download rifiutato".to_string());
+    };
+    let text = agent
+        .get(sha_url)
+        .set("User-Agent", "oxipad")
+        .call()
+        .map_err(|error| error.to_string())?
+        .into_string()
+        .map_err(|error| error.to_string())?;
+    let expected_sha: String = text
+        .split_whitespace()
+        .next()
+        .unwrap_or_default()
+        .chars()
+        .filter(|c| c.is_ascii_hexdigit())
+        .take(64)
+        .collect();
+    if expected_sha.len() != 64 {
+        return Err("file .sha256 illeggibile".to_string());
+    }
+    let expected_sha = expected_sha.to_ascii_lowercase();
+    let signature_text = agent
+        .get(sig_url)
+        .set("User-Agent", "oxipad")
+        .call()
+        .map_err(|error| error.to_string())?
+        .into_string()
+        .map_err(|error| error.to_string())?;
+    let signature = oxi_release::decode_hex(&signature_text)
+        .filter(|bytes| bytes.len() == 64)
+        .ok_or_else(|| "file .sig illeggibile".to_string())?;
     let response = agent
-        .get(url)
+        .get(&asset.url)
         .set("User-Agent", "oxipad")
         .call()
         .map_err(|error| error.to_string())?;
+    let expected_size = asset.size;
     let total = response
         .header("Content-Length")
         .and_then(|value| value.parse::<usize>().ok())
@@ -6970,6 +6988,11 @@ fn download_update_thread(
         if actual != expected_sha {
             return Err("SHA-256 non corrispondente: download scartato".to_string());
         }
+        let verifier = oxi_release::Verifier::official()
+            .map_err(|_| "chiave pubblica degli aggiornamenti non valida".to_string())?;
+        verifier
+            .verify(tag, &asset.name, &actual, &signature)
+            .map_err(|_| "firma Ed25519 non valida: download scartato".to_string())?;
         Ok(())
     })();
     if let Err(error) = result {

@@ -4891,6 +4891,7 @@ dependencies = [
  "oxi-pdf",
  "oxi-plugin",
  "oxi-regex",
+ "oxi-release",
  "oxi-remote",
  "oxi-rest",
  "oxi-search",
@@ -5063,6 +5064,14 @@ dependencies = [
  "regex",
  "regex-automata",
  "unicode-normalization",
+]
+
+[[package]]
+name = "oxi-release"
+version = "1.0.0"
+dependencies = [
+ "ring",
+ "sha2 0.10.9",
 ]
 
 [[package]]

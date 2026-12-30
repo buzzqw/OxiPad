@@ -21,10 +21,14 @@ jobs:
           targets: x86_64-pc-windows-msvc
       - name: Build release (stesso profilo della release Linux)
         run: cargo build --release -p oxi-desktop
+      - name: Build release signing tool
+        run: cargo build --release -p oxi-release --bin oxipad-release-sign
       - name: Smoke --version
         run: ./target/release/oxipad.exe --version
-      - name: Asset per l'updater (nome + sha256)
+      - name: Asset per l'updater (nome + sha256 + firma Ed25519)
         shell: pwsh
+        env:
+          OXIPAD_UPDATE_SIGN_KEY_B64: ${{ secrets.OXIPAD_UPDATE_SIGN_KEY_B64 }}
         run: |
           $tag = if ($env:GITHUB_REF -like 'refs/tags/*') { $env:GITHUB_REF_NAME } else { 'dev' }
           New-Item -ItemType Directory -Force dist | Out-Null
@@ -32,6 +36,22 @@ jobs:
           Copy-Item target/release/oxipad.exe "dist/$asset"
           $hash = (Get-FileHash "dist/$asset" -Algorithm SHA256).Hash.ToLower()
           "$hash  $asset" | Out-File -Encoding ascii "dist/$asset.sha256"
+          if (-not $env:OXIPAD_UPDATE_SIGN_KEY_B64) {
+            throw "secret OXIPAD_UPDATE_SIGN_KEY_B64 mancante"
+          }
+          $key = Join-Path $env:RUNNER_TEMP "oxipad-update.pk8"
+          try {
+            [IO.File]::WriteAllBytes($key, [Convert]::FromBase64String($env:OXIPAD_UPDATE_SIGN_KEY_B64))
+            $expected = (Get-Content assets/keys/update-ed25519.pub -Raw).Trim()
+            $actual = (& target/release/oxipad-release-sign.exe pubkey $key | Out-String).Trim()
+            if ($actual -ne $expected) {
+              throw "la chiave segreta non corrisponde ad assets/keys/update-ed25519.pub"
+            }
+            & target/release/oxipad-release-sign.exe sign-update $key $tag "dist/$asset"
+            if ($LASTEXITCODE -ne 0) { throw "firma dell'asset Windows fallita" }
+          } finally {
+            Remove-Item $key -ErrorAction SilentlyContinue
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: windows-x86_64

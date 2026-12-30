@@ -4167,30 +4167,50 @@ fn release_asset_matches_linux_and_windows_conventions() {
     let assets = vec![
         serde_json::json!({"name": "oxipad-v1.0.0-linux-x86_64", "browser_download_url": "https://example.test/linux", "size": 10}),
         serde_json::json!({"name": "oxipad-v1.0.0-linux-x86_64.sha256", "browser_download_url": "https://example.test/linux.sha256", "size": 1}),
+        serde_json::json!({"name": "oxipad-v1.0.0-linux-x86_64.sig", "browser_download_url": "https://example.test/linux.sig", "size": 1}),
         serde_json::json!({"name": "oxipad-v1.0.0-windows-x86_64.exe", "browser_download_url": "https://example.test/win.exe", "size": 20}),
         serde_json::json!({"name": "oxipad-v1.0.0-windows-x86_64.exe.sha256", "browser_download_url": "https://example.test/win.exe.sha256", "size": 1}),
+        serde_json::json!({"name": "oxipad-v1.0.0-windows-x86_64.exe.sig", "browser_download_url": "https://example.test/win.exe.sig", "size": 1}),
         serde_json::json!({"name": "oxipad-v1.0.0-macos-arm64", "browser_download_url": "https://example.test/mac", "size": 30}),
     ];
     let linux = crate::release_asset_for(&assets, "x86_64", "linux").expect("asset linux");
-    assert_eq!(linux.0, "https://example.test/linux");
+    assert_eq!(linux.name, "oxipad-v1.0.0-linux-x86_64");
+    assert_eq!(linux.url, "https://example.test/linux");
     assert_eq!(
-        linux.2.as_deref(),
+        linux.sha_url.as_deref(),
         Some("https://example.test/linux.sha256")
+    );
+    assert_eq!(
+        linux.sig_url.as_deref(),
+        Some("https://example.test/linux.sig")
     );
     // Un .exe Windows non è mai un asset valido su Linux, nemmeno se
     // nell'elenco viene prima del binario Linux (Wine/binfmt lo
     // avvierebbe, quindi il filtro deve avvenire qui).
-    assert!(crate::release_asset_for(&assets[2..], "x86_64", "linux").is_none());
-    assert!(crate::release_asset_for(&assets[2..], "x86_64", "macos").is_none());
+    assert!(crate::release_asset_for(&assets[3..], "x86_64", "linux").is_none());
+    assert!(crate::release_asset_for(&assets[3..], "x86_64", "macos").is_none());
     let windows_first =
-        crate::release_asset_for(&assets[2..], "x86_64", "windows").expect("asset .exe");
-    assert_eq!(windows_first.0, "https://example.test/win.exe");
+        crate::release_asset_for(&assets[3..], "x86_64", "windows").expect("asset .exe");
+    assert_eq!(windows_first.url, "https://example.test/win.exe");
     assert_eq!(
-        windows_first.2.as_deref(),
+        windows_first.sha_url.as_deref(),
         Some("https://example.test/win.exe.sha256")
+    );
+    assert_eq!(
+        windows_first.sig_url.as_deref(),
+        Some("https://example.test/win.exe.sig")
     );
     assert!(crate::release_asset_for(&assets, "aarch64", "linux").is_none());
     assert!(crate::release_asset_for(&assets, "x86_64", "windows").is_some());
+    // Senza firma l'asset resta individuabile ma non installabile: il
+    // controllo aggiornamenti rifiuta l'installazione invece di fidarsi
+    // del solo checksum.
+    let unsigned: Vec<_> = assets
+        .into_iter()
+        .filter(|asset| !asset["name"].as_str().unwrap().ends_with(".sig"))
+        .collect();
+    let linux = crate::release_asset_for(&unsigned, "x86_64", "linux").expect("asset senza firma");
+    assert!(linux.sig_url.is_none());
 }
 
 #[test]
@@ -4198,12 +4218,16 @@ fn update_install_confirm_is_simulated_in_tests() {
     isolate_network();
     let env = Env::new("aggiorna");
     let (mut state, _) = fresh(&env, 990, Doc::Tex);
-    state.pending_update = Some((
-        "v99.0.0".to_string(),
-        "https://127.0.0.1:9/oxipad".to_string(),
-        1,
-        None,
-    ));
+    state.pending_update = Some(crate::PendingUpdate {
+        tag: "v99.0.0".to_string(),
+        asset: crate::ReleaseAsset {
+            name: "oxipad-v99.0.0-linux-x86_64".to_string(),
+            url: "https://127.0.0.1:9/oxipad".to_string(),
+            size: 1,
+            sha_url: None,
+            sig_url: None,
+        },
+    });
     state.prompt = Some(Prompt {
         title: "Aggiornamento v99.0.0 disponibile".to_string(),
         hint: "Scarica il nuovo binario e sostituisci quello in esecuzione.".to_string(),
@@ -4219,12 +4243,16 @@ fn update_install_confirm_is_simulated_in_tests() {
     assert!(state.pending_update.is_none(), "aggiornamento consumato");
     assert!(state.prompt.is_none(), "prompt chiuso");
     // «Annulla» scarta l'aggiornamento in attesa, non lo lascia lì.
-    state.pending_update = Some((
-        "v99.0.0".to_string(),
-        "https://127.0.0.1:9/oxipad".to_string(),
-        1,
-        None,
-    ));
+    state.pending_update = Some(crate::PendingUpdate {
+        tag: "v99.0.0".to_string(),
+        asset: crate::ReleaseAsset {
+            name: "oxipad-v99.0.0-linux-x86_64".to_string(),
+            url: "https://127.0.0.1:9/oxipad".to_string(),
+            size: 1,
+            sha_url: None,
+            sig_url: None,
+        },
+    });
     state.prompt = Some(Prompt {
         title: "Aggiornamento v99.0.0 disponibile".to_string(),
         hint: "Scarica il nuovo binario e sostituisci quello in esecuzione.".to_string(),
@@ -4280,11 +4308,13 @@ fn update_check_never_downgrades_and_restart_can_wait() {
     let release = |tag: &str| crate::ReleaseInfo {
         tag: tag.to_string(),
         url: "https://example.test/release".to_string(),
-        asset: Some((
-            "https://example.test/oxipad".to_string(),
-            95 * 1024 * 1024,
-            Some("https://example.test/oxipad.sha256".to_string()),
-        )),
+        asset: Some(crate::ReleaseAsset {
+            name: "oxipad-v1.2.3-linux-x86_64".to_string(),
+            url: "https://example.test/oxipad".to_string(),
+            size: 95 * 1024 * 1024,
+            sha_url: Some("https://example.test/oxipad.sha256".to_string()),
+            sig_url: Some("https://example.test/oxipad.sig".to_string()),
+        }),
         notes: "## Novità\n\n- più veloce\n\n**Full Changelog**: x".to_string(),
     };
     let _ = update(&mut state, Msg::UpdateCheckDone(Ok(release("v0.0.1"))));
@@ -4296,13 +4326,25 @@ fn update_check_never_downgrades_and_restart_can_wait() {
     let prompt = state.prompt.clone().expect("proposta di aggiornamento");
     assert_eq!(prompt.kind, PromptKind::UpdateInstall);
     assert!(
-        prompt.hint.contains("95 MB") && prompt.hint.contains("più veloce"),
+        prompt.hint.contains("95 MB")
+            && prompt.hint.contains("più veloce")
+            && prompt.hint.contains("Ed25519"),
         "{}",
         prompt.hint
     );
     assert!(!prompt.hint.contains("Full Changelog"));
     let _ = update(&mut state, Msg::PromptClose);
     assert!(state.pending_update.is_none());
+
+    // Release senza firma Ed25519: niente proposta di installazione.
+    let mut unsigned = release("v999.0.0");
+    if let Some(asset) = unsigned.asset.as_mut() {
+        asset.sig_url = None;
+    }
+    let _ = update(&mut state, Msg::UpdateCheckDone(Ok(unsigned)));
+    let (_, body) = state.info.take().expect("riquadro aggiornamenti");
+    assert!(body.contains("firma Ed25519"), "{body}");
+    assert!(state.pending_update.is_none() && state.prompt.is_none());
 
     // Installato senza riavvio: «Più tardi», poi un nuovo controllo
     // ripropone il riavvio invece di riscaricare.

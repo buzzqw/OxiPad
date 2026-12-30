@@ -24,8 +24,47 @@ the assets. If the gate fails, the asset cannot be published.
 
 Output in `dist/`:
 
-- `oxipad-<tag>-linux-x86_64` (+ `.sha256`) — raw binary for the updater
-- `oxipad-<tag>-linux-x86_64.tar.gz` (+ `.sha256`) — binary + documentation
+- `oxipad-<tag>-linux-x86_64` (+ `.sha256`, `.sig`) — raw binary for the updater
+- `oxipad-<tag>-linux-x86_64.tar.gz` (+ `.sha256`, `.sig`) — binary + documentation
+
+## Update signing key
+
+Updates are signed with Ed25519. The signature covers the release tag, the
+asset file name and the asset's SHA-256 digest (domain
+`oxipad-update-v1\0`, fields separated by NUL):
+
+```text
+oxipad-update-v1\0<tag>\0<asset-name>\0<sha256-hex>
+```
+
+- **Public key:** `assets/keys/update-ed25519.pub` (64 hex characters). It is
+  committed to the repository and embedded at compile time in every build of
+  OxiPad (`oxi-release`), so a release cannot be built without it and it
+  cannot be forgotten like a build argument. It is not secret: losing it is
+  harmless, because it can be regenerated from the private key
+  (`oxipad-release-sign pubkey <key.pk8>`) or copied from any released
+  binary. Rotating it requires shipping a new OxiPad release whose embedded
+  key trusts the new signatures.
+- **Private key:** never commit it. The default local path is
+  `~/.config/oxipad-release/update-ed25519.pk8` (mode `0600`); override it
+  with `OXIPAD_UPDATE_SIGN_KEY`. Keep at least one offline backup (encrypted
+  USB key or password manager). If the private key is lost, new releases
+  cannot be signed and installed by existing versions until a new key is
+  embedded in a release signed by the old key.
+- **Windows asset:** the workflow needs the repository secret
+  `OXIPAD_UPDATE_SIGN_KEY_B64` (the PKCS#8 private key, base64-encoded on one
+  line). It compares the derived public key with
+  `assets/keys/update-ed25519.pub` before signing.
+- **Local tooling:**
+
+  ```bash
+  cargo run --profile fast -p oxi-release --bin oxipad-release-sign -- \
+      generate ~/.config/oxipad-release/update-ed25519.pk8
+  cargo run --profile fast -p oxi-release --bin oxipad-release-sign -- \
+      pubkey ~/.config/oxipad-release/update-ed25519.pk8
+  cargo run --profile fast -p oxi-release --bin oxipad-release-sign -- \
+      verify-update v1.0.175 dist/oxipad-v1.0.175-linux-x86_64
+  ```
 
 ## Publication checklist (correct and complete release)
 
@@ -34,16 +73,21 @@ A release is "complete" only when every item is verified:
 1. Tree committed and pushed to `master`; `VERSION` = tag to publish.
 2. `./tools/release.sh` (Docker): GLIBC ≤ 2.35 gate in the image and on the
    host, and the binary's `--version` reports the real commit (not `unknown`).
+   It also signs the raw binary and tarball with the update key and verifies
+   that the key matches `assets/keys/update-ed25519.pub`.
 3. Tag `v<version>` pushed: starts the Windows workflow that attaches
-   `oxipad-<tag>-windows-x86_64.exe` (+ `.sha256`) to the release.
-4. GitHub release `OxiPad <version>` with the 4 Linux assets
+   `oxipad-<tag>-windows-x86_64.exe` (+ `.sha256`, `.sig`) to the release.
+4. GitHub release `OxiPad <version>` with the 6 Linux assets
    (`gh release create v<version> dist/oxipad-<tag>-linux-x86_64*`).
    Release notes must be in **English** and cover **everything done since
    the previous published release** (`git log v<previous>..v<new>`), not
    only the last commits.
 5. Wait for the Windows workflow to be `success` and verify that
-   all 6 assets are present on the release page.
-6. `sha256sum -c` on the downloaded assets (or in `dist/`) before announcing.
+   all 9 assets are present on the release page (binary, `.sha256`, `.sig`
+   for Linux raw/tarball and Windows `.exe`).
+6. `sha256sum -c` on the downloaded assets (or in `dist/`) and
+   `oxipad-release-sign verify-update <tag> <asset>` on the signed binaries
+   before announcing.
 
 Manual check of the ceiling on an existing binary:
 
