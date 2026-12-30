@@ -1514,18 +1514,17 @@ fn spell_task_with(state: &mut State, announce: bool) -> Task<Msg> {
                     return Ok(String::new());
                 }
                 let dictionary = spell::dictionary(&language);
-                let stamp = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map_or(0, |duration| duration.as_nanos());
-                let path = std::env::temp_dir()
-                    .join(format!("oxipad-spell-{}-{stamp}.txt", std::process::id()));
-                if let Err(error) = fs::write(&path, list.join("\n")) {
-                    return Err(error.to_string());
-                }
+                // Cartella 0700 e file 0600: le parole del documento non
+                // finiscono leggibili in /tmp né seguono link simbolici.
+                let work = oxi_build::temp::TempDir::new("oxipad-spell")
+                    .map_err(|error| error.to_string())?;
+                let path = work
+                    .write_file("words.txt", list.join("\n"))
+                    .map_err(|error| error.to_string())?;
                 let output = std::process::Command::new("hunspell")
                     .args(["-l", "-d", dictionary.as_str(), &path.to_string_lossy()])
                     .output();
-                let _ = fs::remove_file(&path);
+                drop(work);
                 match output {
                     Ok(output) if output.status.success() => {
                         let text = String::from_utf8_lossy(&output.stdout).into_owned();

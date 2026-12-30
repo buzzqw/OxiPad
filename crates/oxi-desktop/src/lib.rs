@@ -6890,42 +6890,46 @@ fn download_update_thread(
         .duration_since(SystemTime::UNIX_EPOCH)
         .map_or(0, |duration| duration.as_nanos());
     let path = std::env::temp_dir().join(format!("oxipad-update-{}-{stamp}", std::process::id()));
-    let mut file = fs::File::create(&path).map_err(|error| error.to_string())?;
-    let mut reader = response.into_reader();
-    let mut hasher = sha2::Sha256::new();
-    let mut received = 0usize;
-    let mut buffer = [0u8; 64 * 1024];
-    loop {
-        match reader.read(&mut buffer) {
-            Ok(0) => break,
-            Ok(read) => {
-                let chunk = &buffer[..read];
-                file.write_all(chunk).map_err(|error| error.to_string())?;
-                hasher.update(chunk);
-                received += read;
-                if received > 512 * 1024 * 1024 {
-                    let _ = fs::remove_file(&path);
-                    return Err("aggiornamento oltre il limite di 512 MB".to_string());
+    let result = (|| -> Result<(), String> {
+        // Creazione esclusiva 0600: in /tmp condiviso un link simbolico
+        // preesistente non deve dirottare il download né renderlo leggibile.
+        let mut file = oxi_build::temp::create_private(&path)
+            .map_err(|error| format!("file temporaneo dell'aggiornamento: {error}"))?;
+        let mut reader = response.into_reader();
+        let mut hasher = sha2::Sha256::new();
+        let mut received = 0usize;
+        let mut buffer = [0u8; 64 * 1024];
+        loop {
+            match reader.read(&mut buffer) {
+                Ok(0) => break,
+                Ok(read) => {
+                    let chunk = &buffer[..read];
+                    file.write_all(chunk).map_err(|error| error.to_string())?;
+                    hasher.update(chunk);
+                    received += read;
+                    if received > 512 * 1024 * 1024 {
+                        return Err("aggiornamento oltre il limite di 512 MB".to_string());
+                    }
+                    let _ = sender.unbounded_send(UpdateEvent::Progress(received, total));
                 }
-                let _ = sender.unbounded_send(UpdateEvent::Progress(received, total));
-            }
-            Err(error) => {
-                let _ = fs::remove_file(&path);
-                return Err(error.to_string());
+                Err(error) => return Err(error.to_string()),
             }
         }
-    }
-    drop(file);
-    if expected_size > 0 && received != expected_size {
+        drop(file);
+        if expected_size > 0 && received != expected_size {
+            return Err(format!(
+                "dimensione scaricata {received} ≠ attesa {expected_size}"
+            ));
+        }
+        let actual = format!("{:x}", hasher.finalize());
+        if actual != expected_sha {
+            return Err("SHA-256 non corrispondente: download scartato".to_string());
+        }
+        Ok(())
+    })();
+    if let Err(error) = result {
         let _ = fs::remove_file(&path);
-        return Err(format!(
-            "dimensione scaricata {received} ≠ attesa {expected_size}"
-        ));
-    }
-    let actual = format!("{:x}", hasher.finalize());
-    if actual != expected_sha {
-        let _ = fs::remove_file(&path);
-        return Err("SHA-256 non corrispondente: download scartato".to_string());
+        return Err(error);
     }
     Ok(path)
 }

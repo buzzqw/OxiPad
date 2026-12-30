@@ -104,9 +104,28 @@ pub(crate) fn preset_names() -> Vec<String> {
 
 pub(crate) fn is_local(endpoint: &str) -> bool {
     let endpoint = effective_endpoint(endpoint);
-    ["://localhost", "://127.0.0.1", "://[::1]", "://0.0.0.0"]
-        .iter()
-        .any(|host| endpoint.contains(host))
+    let Some((_, rest)) = endpoint.split_once("://") else {
+        return false;
+    };
+    // Solo l'host dell'URL: la sottostringa «://localhost» in una query o
+    // in un percorso non rende locale un endpoint remoto.
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let authority = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, host)| host);
+    if let Some(rest) = authority.strip_prefix('[') {
+        let Some((host, after)) = rest.split_once(']') else {
+            return false;
+        };
+        return (after.is_empty() || after.starts_with(':')) && host.eq_ignore_ascii_case("::1");
+    }
+    let host = authority
+        .rsplit_once(':')
+        .map_or(authority, |(host, _)| host);
+    matches!(
+        host.to_ascii_lowercase().as_str(),
+        "localhost" | "127.0.0.1" | "0.0.0.0"
+    )
 }
 
 /// Problemi dei campi, in ordine di importanza (vuoto = tutto a posto).
@@ -240,6 +259,13 @@ mod tests {
                 .iter()
                 .any(|p| p.contains("https"))
         );
+        // «localhost» in query o in un host più lungo non è un server locale.
+        assert!(!is_local("http://localhost.evil.test/v1/chat/completions"));
+        assert!(!is_local(
+            "http://example.com/v1/chat/completions?next=://localhost"
+        ));
+        assert!(is_local("http://[::1]:8080/v1/chat/completions"));
+        assert!(is_local("http://user@127.0.0.1:1234/v1/chat/completions"));
         assert!(
             problems("https://example.com/v1", "m", true)
                 .iter()

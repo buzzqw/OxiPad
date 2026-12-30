@@ -44,16 +44,27 @@ pub fn parse_diff(diff: &str) -> GitMarks {
             marks.deleted.insert(line);
         }
     };
+    // Le intestazioni `+++`/`---` esistono solo prima del primo `@@` di un
+    // file: dentro un blocco la riga `+++x` è l'aggiunta di `++x` e `---x`
+    // una cancellazione di `--x`.
+    let mut in_hunk = false;
     for line in diff.lines() {
-        if line.starts_with("@@") {
+        if line.starts_with("diff --git") {
             flush(&mut marks, &mut pending_del);
+            in_hunk = false;
+        } else if line.starts_with("@@") {
+            flush(&mut marks, &mut pending_del);
+            in_hunk = true;
             if let Some(rest) = line.split(" +").nth(1) {
                 let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
                 if let Ok(start) = digits.parse::<u64>() {
                     current_new = start.saturating_sub(1);
                 }
             }
-        } else if line.starts_with("+++") || line.starts_with("---") {
+        } else if !in_hunk && (line.starts_with("+++") || line.starts_with("---")) {
+            continue;
+        } else if line.starts_with('\\') {
+            // `\ No newline at end of file` non è una riga del file.
             continue;
         } else if line.starts_with('+') {
             if pending_del.pop().is_some() {
@@ -226,9 +237,15 @@ fn unquote_path(raw: &str) -> String {
                 index += 4;
                 continue;
             }
+            // Stessi escape C di `quote_c_style` di Git.
             out.push(match next {
-                b'n' => b'\n',
+                b'a' => 0x07,
+                b'b' => 0x08,
                 b't' => b'\t',
+                b'n' => b'\n',
+                b'v' => 0x0b,
+                b'f' => 0x0c,
+                b'r' => b'\r',
                 other => other,
             });
             index += 2;
@@ -1474,6 +1491,46 @@ diff --git a/x.txt b/x.txt
     }
 
     #[test]
+    fn diff_content_lines_that_look_like_headers_are_counted() {
+        let diff = "\
+diff --git a/x.c b/x.c
+--- a/x.c
++++ b/x.c
+@@ -1,2 +1,2 @@
+--- commento
++++incremento
+@@ -5,1 +5,1 @@
+-vecchia
+\\ No newline at end of file
++nuova
+";
+        let marks = parse_diff(diff);
+        assert!(marks.modified.contains(&0), "{marks:?}");
+        assert!(marks.modified.contains(&4), "{marks:?}");
+        assert!(!marks.added.contains(&0), "{marks:?}");
+    }
+
+    #[test]
+    fn diff_handles_multiple_files() {
+        let diff = "\
+diff --git a/a b/a
+--- a/a
++++ b/a
+@@ -1,0 +1,1 @@
++uno
+diff --git a/b b/b
+--- a/b
++++ b/b
+@@ -1,0 +2,1 @@
++due
+";
+        let marks = parse_diff(diff);
+        assert!(marks.added.contains(&0), "{marks:?}");
+        assert!(marks.added.contains(&1), "{marks:?}");
+        assert_eq!(marks.added.len(), 2, "{marks:?}");
+    }
+
+    #[test]
     fn blame_reads_author_per_line() {
         let output = "\
 1111111111111111111111111111111111111111 1 1 1
@@ -1513,6 +1570,14 @@ filename x.txt
         assert!(snapshot.marks.is_empty());
         assert!(snapshot.blame.is_empty());
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn porcelain_unquotes_c_style_escapes() {
+        let output = "?? \"a\\tb\\a\\b\\f\\v\\r\\\"\\\\c.txt\"\n";
+        let entries = parse_status_porcelain(output);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].path, "a\tb\u{7}\u{8}\u{c}\u{b}\r\"\\c.txt");
     }
 
     #[test]

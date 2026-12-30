@@ -150,21 +150,17 @@ fn write_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
     // temporaneo e il secondo `rename` falliva (flake del test).
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let serial = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_nanos());
     let temporary = dir.join(format!(
-        ".clipboard_history.enc.{}-{serial}.tmp",
+        ".clipboard_history.enc.{}-{stamp}-{serial}.tmp",
         std::process::id()
     ));
     {
-        let mut options = fs::OpenOptions::new();
-        options.write(true).create(true).truncate(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        let mut file = options
-            .open(&temporary)
-            .map_err(|error| error.to_string())?;
+        // Creazione esclusiva 0600: niente link simbolici preesistenti.
+        let mut file =
+            oxi_build::temp::create_private(&temporary).map_err(|error| error.to_string())?;
         std::io::Write::write_all(&mut file, bytes).map_err(|error| error.to_string())?;
         file.sync_all().map_err(|error| error.to_string())?;
     }

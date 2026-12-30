@@ -37,3 +37,5 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Feature ledger
         run: python3 tools/ledger_check.py --strict
+      - name: i18n tables and untranslated strings
+        run: python3 tools/i18n_check.py --strict

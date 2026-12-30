@@ -26,7 +26,8 @@ Download the latest Linux x86_64 binary from
 [Releases](https://github.com/buzzqw/OxiPad/releases). It updates itself from
 inside the app.
 
-Or build it from source (Rust 1.97+; the toolchain used by CI and releases):
+Or build it from source (Rust 1.92+; release builds use the 1.97 toolchain in
+`docker/Dockerfile.release`):
 
 ```bash
 git clone https://github.com/buzzqw/OxiPad.git
