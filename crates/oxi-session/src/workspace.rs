@@ -761,6 +761,24 @@ impl Default for Workspace {
     }
 }
 
+/// Best effort: rende durevole il rename della sessione al livello della
+/// directory (su filesystem che non supportano `fsync` sulla directory non
+/// deve far fallire un salvataggio già avvenuto).
+fn sync_parent_dir(path: &Path) {
+    #[cfg(unix)]
+    if let Some(parent) = path.parent()
+        && let Ok(dir) = fs::File::open(if parent.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            parent
+        })
+    {
+        let _ = dir.sync_all();
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+}
+
 impl Workspace {
     pub fn new() -> Self {
         Self::default()
@@ -835,7 +853,9 @@ impl Workspace {
             file.write_all(self.to_json().as_bytes())?;
             file.sync_all()?;
             drop(file);
-            fs::rename(&temporary, path)
+            fs::rename(&temporary, path)?;
+            sync_parent_dir(path);
+            Ok(())
         })();
         if result.is_err() {
             let _ = fs::remove_file(&temporary);

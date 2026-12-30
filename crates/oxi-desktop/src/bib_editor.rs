@@ -358,7 +358,9 @@ fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
     drop(file);
     std::fs::rename(&temp, path).inspect_err(|_| {
         let _ = std::fs::remove_file(&temp);
-    })
+    })?;
+    oxi_build::temp::sync_parent_dir(path);
+    Ok(())
 }
 
 fn close_now(state: &mut State) {

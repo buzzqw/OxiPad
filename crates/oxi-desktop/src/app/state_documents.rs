@@ -1559,7 +1559,8 @@ impl State {
             Some(permissions) => std::fs::set_permissions(&temp, permissions.clone()),
             None => Ok(()),
         })
-        .and_then(|()| std::fs::rename(&temp, &target));
+        .and_then(|()| std::fs::rename(&temp, &target))
+        .inspect(|()| oxi_build::temp::sync_parent_dir(&target));
         if let Err(error) = result {
             let _ = std::fs::remove_file(&temp);
             let message = format!("Errore salvando {}: {error}", path.display());
@@ -1776,7 +1777,8 @@ impl State {
                     Some(permissions) => std::fs::set_permissions(&temp, permissions.clone()),
                     None => Ok(()),
                 })
-                .and_then(|()| std::fs::rename(&temp, &target));
+                .and_then(|()| std::fs::rename(&temp, &target))
+                .inspect(|()| oxi_build::temp::sync_parent_dir(&target));
             if written.is_err() {
                 let _ = std::fs::remove_file(&temp);
             }

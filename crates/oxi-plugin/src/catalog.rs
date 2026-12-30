@@ -27,6 +27,7 @@
 //! I percorsi sono relativi all'URL dell'indice; la firma dell'indice è
 //! in `index.json.sig` (esadecimale o base64).
 
+use std::collections::HashSet;
 use std::fs;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
@@ -173,11 +174,20 @@ pub fn parse_verified(
             catalog.schema
         )));
     }
-    if let Some(entry) = catalog.plugins.iter().find(|entry| !valid_id(&entry.id)) {
-        return Err(PluginError::Catalog(format!(
-            "id non valido: {:?}",
-            entry.id
-        )));
+    let mut seen = HashSet::new();
+    for entry in catalog.plugins.iter() {
+        if !valid_id(&entry.id) {
+            return Err(PluginError::Catalog(format!(
+                "id non valido: {:?}",
+                entry.id
+            )));
+        }
+        if !seen.insert(entry.id.as_str()) {
+            return Err(PluginError::Catalog(format!(
+                "id duplicato nel catalogo: {:?}",
+                entry.id
+            )));
+        }
     }
     Ok(catalog)
 }
@@ -221,6 +231,36 @@ fn download_checked(index_url: &str, file: &FileRef) -> Result<Vec<u8>, PluginEr
     Ok(bytes)
 }
 
+/// Directory di staging/unica accanto ai plugin, 0700 e nome non
+/// prevedibile: due installazioni concorrenti non si rubano la cartella e
+/// un eventuale link simbolico non viene seguito.
+fn unique_dir(parent: &Path, prefix: &str) -> std::io::Result<PathBuf> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_nanos());
+    for _ in 0..64 {
+        let serial = NEXT.fetch_add(1, Ordering::Relaxed);
+        let path = parent.join(format!(".{prefix}-{}-{stamp}-{serial}", std::process::id()));
+        let mut builder = fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        match builder.create(&path) {
+            Ok(()) => return Ok(path),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        "nessun nome temporaneo libero per il plugin",
+    ))
+}
+
 /// Installa o aggiorna `entry` in `plugins_dir/<id>/`.
 pub fn install(
     index_url: &str,
@@ -236,13 +276,11 @@ pub fn install(
     }
     fs::create_dir_all(plugins_dir)?;
     let target = plugins_dir.join(&entry.id);
-    let staging = plugins_dir.join(format!(".installing-{}-{}", entry.id, std::process::id()));
-    let _ = fs::remove_dir_all(&staging);
+    let staging = unique_dir(plugins_dir, &format!("installing-{}", entry.id))?;
     let result = (|| {
         let manifest = download_checked(index_url, &entry.files.manifest)?;
         let wasm = download_checked(index_url, &entry.files.wasm)?;
         let signature = download_checked(index_url, &entry.files.signature)?;
-        fs::create_dir_all(&staging)?;
         fs::write(staging.join("plugin.toml"), manifest)?;
         fs::write(staging.join("plugin.wasm"), wasm)?;
         fs::write(staging.join("plugin.sig"), signature)?;
@@ -253,21 +291,31 @@ pub fn install(
                 bundle.manifest.id, bundle.manifest.version, entry.id, entry.version
             )));
         }
-        // Sostituzione: la vecchia versione si sposta, la nuova entra,
-        // la vecchia si cancella solo alla fine.
-        let old = plugins_dir.join(format!(".old-{}-{}", entry.id, std::process::id()));
+        // Sostituzione: la vecchia versione si sposta in una cartella
+        // privata, la nuova entra con un rename, la vecchia si cancella
+        // solo alla fine.
         let had_old = target.exists();
-        if had_old {
-            fs::rename(&target, &old)?;
+        let old = if had_old {
+            Some(unique_dir(plugins_dir, &format!("old-{}", entry.id))?)
+        } else {
+            None
+        };
+        if let Some(old) = &old
+            && let Err(error) = fs::rename(&target, old.join("bundle"))
+        {
+            let _ = fs::remove_dir_all(old);
+            return Err(error.into());
         }
         if let Err(error) = fs::rename(&staging, &target) {
-            if had_old {
-                let _ = fs::rename(&old, &target);
+            if let Some(old) = &old {
+                let _ = fs::rename(old.join("bundle"), &target);
+                let _ = fs::remove_dir_all(old);
             }
             return Err(error.into());
         }
-        if had_old {
-            let _ = fs::remove_dir_all(&old);
+        oxi_build::temp::sync_parent_dir(plugins_dir);
+        if let Some(old) = old {
+            let _ = fs::remove_dir_all(old);
         }
         Ok(target.clone())
     })();
@@ -410,6 +458,16 @@ mod tests {
             signing::encode_hex(keypair.sign(&signed_message(&index)).as_ref()),
         )
         .unwrap();
+
+        // Due voci con lo stesso id: catalogo rifiutato.
+        let duplicate = Catalog {
+            schema: SCHEMA,
+            plugins: vec![entry.clone(), entry.clone()],
+        };
+        let duplicate_bytes = serde_json::to_vec(&duplicate).unwrap();
+        let duplicate_sig =
+            signing::encode_hex(keypair.sign(&signed_message(&duplicate_bytes)).as_ref());
+        assert!(parse_verified(&duplicate_bytes, &duplicate_sig, &verifier).is_err());
 
         let loaded = load(&index_url, &verifier).unwrap();
         assert_eq!(loaded, catalog);

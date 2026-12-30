@@ -5308,7 +5308,9 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         file.write_all(bytes)?;
         file.sync_all()?;
         drop(file);
-        fs::rename(&temporary, path)
+        fs::rename(&temporary, path)?;
+        oxi_build::temp::sync_parent_dir(path);
+        Ok(())
     })();
     if result.is_err() {
         let _ = fs::remove_file(&temporary);

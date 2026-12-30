@@ -365,13 +365,12 @@ fn scan_state_with<const SKIP: bool>(
                     i = after;
                     continue;
                 }
-                if let Some((_, name)) = command {
-                    if name == "verb" || name == "verb*" {
-                        if let Some(end) = verb_inline_span_limited(text, i, offset) {
-                            i = end;
-                            continue;
-                        }
-                    }
+                if let Some((_, name)) = command
+                    && (name == "verb" || name == "verb*")
+                    && let Some(end) = verb_inline_span_limited(text, i, offset)
+                {
+                    i = end;
+                    continue;
                 }
             }
             i += if b == B_BACKSLASH && i + 1 < offset {
@@ -431,15 +430,16 @@ fn scan_state_with<const SKIP: bool>(
                 continue;
             }
             let command = parse_command_limited(text, i, offset);
-            if let Some((after, is_begin, name)) = verbatim_environment_token(text, i, command) {
-                if !is_begin && envs.last() == Some(&name) {
-                    envs.pop();
-                    if envs.is_empty() {
-                        mode = Mode::Default;
-                    }
-                    i = after;
-                    continue;
+            if let Some((after, is_begin, name)) = verbatim_environment_token(text, i, command)
+                && !is_begin
+                && envs.last() == Some(&name)
+            {
+                envs.pop();
+                if envs.is_empty() {
+                    mode = Mode::Default;
                 }
+                i = after;
+                continue;
             }
             i += 1;
             continue;

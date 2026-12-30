@@ -119,7 +119,7 @@ pub fn save(path: &Path, data: &Data) -> Result<(), String> {
         }
     }
     let json = serde_json::to_string_pretty(&stored).map_err(|e| e.to_string())?;
-    std::fs::write(path, json).map_err(|e| e.to_string())
+    crate::write_atomic(path, json.as_bytes()).map_err(|e| e.to_string())
 }
 
 fn dialog(title: &str) -> rfd::AsyncFileDialog {

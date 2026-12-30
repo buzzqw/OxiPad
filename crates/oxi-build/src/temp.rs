@@ -83,6 +83,26 @@ pub fn write_private(path: &Path, contents: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
+/// Sincronizza sul disco la directory che contiene `path` (dopo un rename
+/// atomico), così il nome del file sopravvive a un'interruzione di corrente.
+/// Su Unix un errore non viene propagato: il file è già al suo posto e il
+/// chiamante non deve riportare un salvataggio fallito per un `fsync` della
+/// directory non supportato dal filesystem.
+pub fn sync_parent_dir(path: &Path) {
+    #[cfg(unix)]
+    if let Some(parent) = path.parent()
+        && let Ok(dir) = File::open(if parent.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            parent
+        })
+    {
+        let _ = dir.sync_all();
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+}
+
 /// Apre un file privato in creazione esclusiva (0600).
 pub fn create_private(path: &Path) -> io::Result<File> {
     let mut options = OpenOptions::new();

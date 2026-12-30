@@ -1320,6 +1320,20 @@ pub fn origin_url(root: &Path) -> Option<String> {
         .filter(|url| !url.is_empty())
 }
 
+/// Percent-encoding di un percorso URL, lasciando `/` tra i segmenti.
+fn encode_path(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~' | b'/') {
+            out.push(char::from(byte));
+        } else {
+            use std::fmt::Write as _;
+            let _ = write!(out, "%{byte:02X}");
+        }
+    }
+    out
+}
+
 /// Pagina web del file sul remoto GitHub/GitLab (come l'upstream: SSH
 /// `git@host:path` diventa `https://host/path`, poi `/blob/<branch>/<file>`).
 pub fn web_url(remote: &str, branch: &str, file: &str) -> Option<String> {
@@ -1344,13 +1358,13 @@ pub fn web_url(remote: &str, branch: &str, file: &str) -> Option<String> {
     // GitLab restano sui rispettivi percorsi storici.
     let segment =
         if host.contains("codeberg.org") || host.contains("gitea") || host.contains("forgejo") {
-            format!("src/branch/{branch}")
+            format!("src/branch/{}", encode_path(branch))
         } else if host.contains("gitlab") {
-            format!("-/blob/{branch}")
+            format!("-/blob/{}", encode_path(branch))
         } else {
-            format!("blob/{branch}")
+            format!("blob/{}", encode_path(branch))
         };
-    Some(format!("{base}/{segment}/{file}"))
+    Some(format!("{base}/{segment}/{}", encode_path(file)))
 }
 
 /// Link web al commit (GitHub/Gitea/Forgejo `/commit/`, GitLab `/-/commit/`).
@@ -2033,6 +2047,15 @@ mod action_tests {
         assert_eq!(
             web_url("git@github.com:ada/repo.git", "main", "a.rs").as_deref(),
             Some("https://github.com/ada/repo/blob/main/a.rs")
+        );
+        assert_eq!(
+            web_url(
+                "https://github.com/ada/repo.git",
+                "feature/à b",
+                "docs/nota #1.md"
+            )
+            .as_deref(),
+            Some("https://github.com/ada/repo/blob/feature/%C3%A0%20b/docs/nota%20%231.md")
         );
         assert_eq!(
             commit_url("git@github.com:ada/repo.git", "0123456789abcdef").as_deref(),

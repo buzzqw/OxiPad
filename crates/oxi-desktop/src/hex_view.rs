@@ -599,7 +599,9 @@ fn save(state: &mut State) {
             .into_inner()
             .map_err(std::io::IntoInnerError::into_error)?;
         file.sync_all()?;
-        fs::rename(&temp, &target)
+        fs::rename(&temp, &target)?;
+        oxi_build::temp::sync_parent_dir(&target);
+        Ok(())
     })();
     if let Err(error) = result {
         let _ = fs::remove_file(&temp);

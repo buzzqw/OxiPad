@@ -117,7 +117,9 @@ fn lang_cache() -> &'static Mutex<MapCache> {
 }
 
 fn lang_map(lang: &str) -> Option<Arc<StringMap>> {
-    let mut cache = lang_cache().lock().unwrap();
+    let mut cache = lang_cache()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some(map) = cache.get(lang) {
         return Some(map.clone());
     }
@@ -139,7 +141,9 @@ fn label_cache() -> &'static Mutex<MapCache> {
 }
 
 fn label_map(lang: &str) -> Option<Arc<StringMap>> {
-    let mut cache = label_cache().lock().unwrap();
+    let mut cache = label_cache()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some(map) = cache.get(lang) {
         return Some(map.clone());
     }
@@ -617,7 +621,7 @@ pub fn set_language(lang: &str) {
         let tables = supported(lang).then(|| {
             ui_cache()
                 .lock()
-                .unwrap()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .entry(lang.to_string())
                 .or_insert_with(|| Arc::new(UiLang::build(lang)))
                 .clone()

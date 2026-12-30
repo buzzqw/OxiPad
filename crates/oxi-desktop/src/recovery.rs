@@ -154,7 +154,9 @@ fn write_atomic(target: &Path, json: &str) -> std::io::Result<()> {
         file.write_all(json.as_bytes())?;
         file.sync_all()?;
         drop(file);
-        fs::rename(&temporary, target)
+        fs::rename(&temporary, target)?;
+        oxi_build::temp::sync_parent_dir(target);
+        Ok(())
     })();
     if result.is_err() {
         let _ = fs::remove_file(&temporary);

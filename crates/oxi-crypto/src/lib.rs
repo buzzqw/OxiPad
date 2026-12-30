@@ -28,6 +28,7 @@ use chacha20poly1305::{ChaCha20Poly1305, Nonce as ChaChaNonce};
 use hmac::{Hmac, Mac};
 use pbkdf2::pbkdf2_hmac;
 use sha2::{Sha256, Sha512};
+use zeroize::Zeroizing;
 
 pub const ENVELOPE_PREFIX: &str = "NPQ1";
 /// Iterations for the authenticated envelopes.
@@ -108,8 +109,16 @@ impl fmt::Display for CryptoError {
 impl std::error::Error for CryptoError {}
 
 /// PBKDF2-HMAC-SHA256, like `hashlib.pbkdf2_hmac`.
-pub fn derive_key(password: &str, salt: &[u8], key_len: usize, iterations: u32) -> Vec<u8> {
-    let mut key = vec![0u8; key_len];
+///
+/// La chiave derivata vive in [`Zeroizing`]: quando l'ultimo riferimento
+/// viene rilasciato la memoria viene azzerata invece di restare in heap.
+pub fn derive_key(
+    password: &str,
+    salt: &[u8],
+    key_len: usize,
+    iterations: u32,
+) -> Zeroizing<Vec<u8>> {
+    let mut key = Zeroizing::new(vec![0u8; key_len]);
     pbkdf2_hmac::<Sha256>(password.as_bytes(), salt, iterations, &mut key);
     key
 }
@@ -131,9 +140,11 @@ pub fn random_key() -> String {
 /// lives in the 0600 secrets file). `OXK1:` + base64(nonce || ciphertext),
 /// ChaCha20-Poly1305.
 pub fn seal(key: &str, plaintext: &str) -> Result<String, CryptoError> {
-    let key = BASE64
-        .decode(key.trim())
-        .map_err(|_| CryptoError::InvalidEncoding)?;
+    let key = Zeroizing::new(
+        BASE64
+            .decode(key.trim())
+            .map_err(|_| CryptoError::InvalidEncoding)?,
+    );
     let nonce = random_bytes(NONCE_LEN);
     let ciphertext = aead_encrypt(Algorithm::ChaCha20, &key, &nonce, plaintext.as_bytes())?;
     let mut blob = nonce;
@@ -143,9 +154,11 @@ pub fn seal(key: &str, plaintext: &str) -> Result<String, CryptoError> {
 
 /// Inverse of [`seal`].
 pub fn open(key: &str, envelope: &str) -> Result<String, CryptoError> {
-    let key = BASE64
-        .decode(key.trim())
-        .map_err(|_| CryptoError::InvalidEncoding)?;
+    let key = Zeroizing::new(
+        BASE64
+            .decode(key.trim())
+            .map_err(|_| CryptoError::InvalidEncoding)?,
+    );
     let encoded = envelope
         .trim()
         .strip_prefix("OXK1:")
@@ -249,9 +262,12 @@ fn aead_decrypt(
     .map_err(|_| CryptoError::AuthenticationFailed)
 }
 
-fn derive_cbc_hmac_keys(password: &str, salt: &[u8]) -> (Vec<u8>, Vec<u8>) {
+fn derive_cbc_hmac_keys(password: &str, salt: &[u8]) -> (Zeroizing<Vec<u8>>, Zeroizing<Vec<u8>>) {
     let key = derive_key(password, salt, 64, MODERN_KDF_ITERATIONS);
-    (key[..32].to_vec(), key[32..].to_vec())
+    (
+        Zeroizing::new(key[..32].to_vec()),
+        Zeroizing::new(key[32..].to_vec()),
+    )
 }
 
 fn cbc_hmac_tag(

@@ -114,7 +114,7 @@ pub(crate) fn create_template(state: &mut State) {
         })
         .find(|path| !path.exists())
         .expect("numerazione infinita");
-    if let Err(error) = fs::write(&path, TEMPLATE) {
+    if let Err(error) = crate::write_atomic(&path, TEMPLATE.as_bytes()) {
         state.status = format!("Impossibile scrivere {}: {error}", path.display());
         return;
     }

@@ -167,7 +167,9 @@ fn write_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
     fs::rename(&temporary, path).map_err(|error| {
         let _ = fs::remove_file(&temporary);
         error.to_string()
-    })
+    })?;
+    oxi_build::temp::sync_parent_dir(path);
+    Ok(())
 }
 
 /// Indici delle voci che passano il filtro (senza maiuscole).

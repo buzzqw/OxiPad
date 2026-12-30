@@ -161,7 +161,7 @@ fn themes() -> &'static Mutex<Vec<Arc<ThemeDef>>> {
 pub fn theme_names() -> Vec<String> {
     themes()
         .lock()
-        .unwrap()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .iter()
         .map(|theme| theme.name.clone())
         .collect()
@@ -254,7 +254,7 @@ pub fn first_theme_with_dark(dark: bool) -> Option<String> {
     // temi (e il file utente) a ogni frame quando «segui sistema» era attivo.
     themes()
         .lock()
-        .unwrap()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .iter()
         .find(|def| def.dark == dark)
         .map(|def| def.name.clone())
@@ -265,7 +265,7 @@ pub fn theme_named(name: &str) -> Option<Arc<ThemeDef>> {
     // un tema reimportato con lo stesso nome restava vecchio in cache.
     themes()
         .lock()
-        .unwrap()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .iter()
         .find(|theme| theme.name == name)
         .cloned()
@@ -277,7 +277,7 @@ pub fn is_dark_name(name: &str) -> Option<bool> {
     // Senza clone: lettura diretta sotto lock.
     themes()
         .lock()
-        .unwrap()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .iter()
         .find(|theme| theme.name == name)
         .map(|theme| theme.dark)
@@ -412,7 +412,9 @@ pub fn import_theme_json(text: &str) -> Result<String, String> {
         .to_string();
     let def = parse_def(&name, &value).ok_or_else(|| "tema incompleto".to_string())?;
     {
-        let mut all = themes().lock().unwrap();
+        let mut all = themes()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(existing) = all.iter_mut().find(|theme| theme.name == def.name) {
             *existing = Arc::new(def);
         } else {
@@ -449,7 +451,7 @@ fn persist_custom() -> Result<(), String> {
         .unwrap_or_default();
     let custom: Vec<Value> = themes()
         .lock()
-        .unwrap()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .iter()
         .filter(|theme| {
             !builtin_names.contains(&theme.name) || builtin_raw.get(&theme.name) != Some(&theme.raw)
@@ -461,7 +463,7 @@ fn persist_custom() -> Result<(), String> {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
     let text = serde_json::to_string_pretty(&Value::Array(custom)).map_err(|e| e.to_string())?;
-    std::fs::write(&path, text).map_err(|e| e.to_string())
+    crate::write_atomic(&path, text.as_bytes()).map_err(|e| e.to_string())
 }
 
 /// `#rrggbb` (o `#rgb`) -> `(r, g, b)`.
