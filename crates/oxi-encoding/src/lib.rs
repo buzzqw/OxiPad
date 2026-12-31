@@ -52,7 +52,7 @@ fn is_printable(c: char) -> bool {
 
 fn decode_utf32(data: &[u8], big_endian: bool) -> Option<String> {
     let mut out = String::with_capacity(data.len() / 4);
-    for chunk in data.chunks_exact(4) {
+    for chunk in data.as_chunks::<4>().0 {
         let value = if big_endian {
             u32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]])
         } else {
@@ -96,7 +96,7 @@ impl Printability {
 }
 
 fn decode_utf16_verified(data: &[u8], big_endian: bool) -> Option<String> {
-    let units = data.chunks_exact(2).map(|c| {
+    let units = data.as_chunks::<2>().0.iter().map(|c| {
         if big_endian {
             u16::from_be_bytes([c[0], c[1]])
         } else {
@@ -118,7 +118,7 @@ fn decode_utf16_verified(data: &[u8], big_endian: bool) -> Option<String> {
 fn decode_utf32_verified(data: &[u8], big_endian: bool) -> Option<String> {
     let mut out = String::with_capacity(data.len() / 4);
     let mut check = Printability::new();
-    for chunk in data.chunks_exact(4) {
+    for chunk in data.as_chunks::<4>().0 {
         let value = if big_endian {
             u32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]])
         } else {
@@ -187,7 +187,7 @@ pub(crate) fn detect_bomless_unicode_text(raw: &[u8]) -> Option<(&'static str, S
 
     for candidate in candidates {
         let width = if candidate.contains("32") { 4 } else { 2 };
-        if raw.len() % width != 0 {
+        if !raw.len().is_multiple_of(width) {
             continue;
         }
         let text = match candidate {

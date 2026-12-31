@@ -86,15 +86,15 @@ pub fn search_text(
             continue;
         }
         count += line_count;
-        if hits.len() < max_entries {
-            if let Some((start, end)) = first {
-                hits.push(Hit {
-                    line_index,
-                    line: line.to_string(),
-                    start,
-                    end,
-                });
-            }
+        if hits.len() < max_entries
+            && let Some((start, end)) = first
+        {
+            hits.push(Hit {
+                line_index,
+                line: line.to_string(),
+                start,
+                end,
+            });
         }
     }
 
@@ -407,13 +407,13 @@ fn fnmatch_chars(pattern: &[char], name: &[char], case_insensitive: bool) -> boo
             }
         }
         // Mismatch: let the last `*` consume one more character.
-        if let Some((star_pattern, star_name)) = star {
-            if star_name < name.len() {
-                star = Some((star_pattern, star_name + 1));
-                name_index = star_name + 1;
-                pattern_index = star_pattern;
-                continue;
-            }
+        if let Some((star_pattern, star_name)) = star
+            && star_name < name.len()
+        {
+            star = Some((star_pattern, star_name + 1));
+            name_index = star_name + 1;
+            pattern_index = star_pattern;
+            continue;
         }
         return false;
     }

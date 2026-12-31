@@ -743,10 +743,10 @@ fn strip_zero_width(pattern: &str) -> Option<&str> {
 }
 
 fn fancy_guard(pattern: &str, flags: Flags) -> Option<Regex> {
-    if let Some(rest) = strip_zero_width(pattern) {
-        if let Some(guard) = fancy_guard(rest, flags) {
-            return Some(guard);
-        }
+    if let Some(rest) = strip_zero_width(pattern)
+        && let Some(guard) = fancy_guard(rest, flags)
+    {
+        return Some(guard);
     }
     fancy_guard_inner(pattern, flags)
 }

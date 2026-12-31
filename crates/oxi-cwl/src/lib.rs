@@ -850,10 +850,10 @@ pub fn parse_cwl(text: &str, package: &str, source: Option<&str>) -> CwlPackage 
                 closing: group.chars().last().unwrap_or('}'),
             })
             .collect();
-        if let Some(number) = number {
-            if arguments.is_empty() {
-                arguments = (0..number).map(|_| CwlArgument::default()).collect();
-            }
+        if let Some(number) = number
+            && arguments.is_empty()
+        {
+            arguments = (0..number).map(|_| CwlArgument::default()).collect();
         }
 
         if name == "\\begin" && !groups.is_empty() {
@@ -1119,12 +1119,12 @@ fn split_lines(text: &str) -> Vec<&str> {
         );
         if boundary {
             lines.push(&text[start..index]);
-            if c == '\r' {
-                if let Some((next_index, '\n')) = chars.peek().copied() {
-                    chars.next();
-                    start = next_index + 1;
-                    continue;
-                }
+            if c == '\r'
+                && let Some((next_index, '\n')) = chars.peek().copied()
+            {
+                chars.next();
+                start = next_index + 1;
+                continue;
             }
             start = index + c.len_utf8();
         }
