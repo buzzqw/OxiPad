@@ -12,8 +12,8 @@
 #     (crates keep a fixed version; see tools/bump_version.py).
 #   * Scheme 1.0.xxx: the patch grows by 1 at every commit (git hook)
 #     and at every release, with no rollover to minor/major.
-#   * The release commit subject is "chore: release X.Y.Z", which the
-#     pre-commit hook recognises and does not bump again.
+#   * The release commit subject is "chore: release X.Y.Z"; it is made
+#     with OXIPAD_SKIP_VERSION_BUMP=1 so the hook does not bump again.
 #   * After publishing, ./install.sh refreshes ~/.local/bin/oxipad
 #     (skip with --no-install).
 #
@@ -356,9 +356,9 @@ for f in ${EXTRA_UPDATE_FILES[@]+"${EXTRA_UPDATE_FILES[@]}"}; do
     fi
 done
 
-# The pre-commit hook skips its patch bump for "chore: release" subjects
+# OXIPAD_SKIP_VERSION_BUMP: the pre-commit hook must not bump the release version
 # (see tools/git-hooks/pre-commit), so VERSION stays exactly as set here.
-git commit -m "chore: release ${VERSION}"
+OXIPAD_SKIP_VERSION_BUMP=1 git commit -m "chore: release ${VERSION}"
 ok "Release commit created."
 
 git tag -a "$TAG_VERSION" -m "${PROJECT_NAME} ${VERSION}" -m "$CHANGELOG"
