@@ -541,7 +541,10 @@ pub fn file_source(path: &Path) -> Result<Source, String> {
             path.display()
         ));
     }
-    let bytes = fs::read(path).map_err(|error| format!("Errore lettura file: {error}"))?;
+    // Stessa decodifica dell'apertura: BOM e codifiche non UTF-8 non devono
+    // comparire come differenze né finire nel testo unito.
+    let (editor, _, _) = app::state_documents::open_file_editor(path)
+        .map_err(|error| format!("Errore lettura file: {error}"))?;
     Ok(Source {
         name: format!(
             "[File] {}",
@@ -550,7 +553,7 @@ pub fn file_source(path: &Path) -> Result<Source, String> {
                 |n| n.to_string_lossy().into_owned()
             )
         ),
-        text: String::from_utf8_lossy(&bytes).into_owned(),
+        text: editor.text().to_string(),
         origin: Origin::File(path.to_path_buf()),
     })
 }
@@ -588,6 +591,8 @@ pub fn update(state: &mut State, edit: Edit) -> Task<Msg> {
     if matches!(edit, Edit::Close) {
         state.compare = None;
         state.set_editor_keyboard(true);
+        // Modifiche esterne arrivate durante il confronto.
+        follow_file_tick(state);
         return Task::none();
     }
     if let Edit::ApplyToEditors = edit {
@@ -772,6 +777,11 @@ fn apply_to_editors(state: &mut State) -> Task<Msg> {
                 head: oxi_editor::ByteOffset(length),
             });
             editor.insert(&text);
+            let modified = editor.is_modified();
+            state
+                .doc_stats
+                .insert(tab, (editor.line_count(), editor.buffer().len_bytes()));
+            state.model.apply(Command::SetModified { tab, modified });
             applied += 1;
         }
     }

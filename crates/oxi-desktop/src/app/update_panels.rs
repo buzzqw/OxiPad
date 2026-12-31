@@ -1038,6 +1038,11 @@ pub(crate) fn update_panels(state: &mut State, msg: Msg) -> Task<Msg> {
         Msg::StartResizeArea(area) => {
             state.resizing = Some(ResizeKind::Area(area));
         }
+        Msg::ExternalChange(ExternalEdit::Keep) => {
+            keep_external_change(state);
+            // Altri file cambiati nel frattempo chiedono subito.
+            follow_file_tick(state);
+        }
         Msg::ExternalChange(edit) => {
             let Some((tab, stamp, len)) = state.external_change.take() else {
                 return Task::none();
@@ -1049,46 +1054,36 @@ pub(crate) fn update_panels(state: &mut State, msg: Msg) -> Task<Msg> {
                 .iter()
                 .find(|entry| entry.id == tab)
                 .and_then(|entry| entry.path.clone());
-            let seen = |state: &mut State| {
+            state.set_editor_keyboard(true);
+            if edit == ExternalEdit::DiscardTab {
+                state.close(Command::CloseTab {
+                    tab,
+                    unsaved: UnsavedPolicy::Discard,
+                });
+            } else {
+                // Prima della ricarica, che registra lo stamp appena letto.
                 state.follow_mtimes.insert(tab, (stamp, len));
                 state.external_notices.remove(&tab);
-            };
-            match edit {
-                ExternalEdit::Reload => {
-                    if let Some(path) = &path {
-                        state.reload_tab(tab, path);
-                    }
-                    seen(state);
-                    state.set_editor_keyboard(true);
-                }
-                ExternalEdit::Differences => {
-                    seen(state);
-                    state.set_editor_keyboard(true);
-                    if let Some(path) = &path {
-                        return match compare_view::file_source(path) {
-                            Ok(source) => compare_view::open(state, Some(source)),
+                if let Some(path) = &path {
+                    if edit == ExternalEdit::Reload {
+                        state.reload_tab_preserving(tab, path);
+                    } else {
+                        // Il confronto mette in A la scheda attiva.
+                        let activate = update(state, Msg::Tab(tab));
+                        match compare_view::file_source(path) {
+                            Ok(source) => {
+                                let open = compare_view::open(state, Some(source));
+                                return Task::batch([activate, open]);
+                            }
                             Err(error) => {
                                 state.status = error;
-                                Task::none()
+                                return activate;
                             }
-                        };
+                        }
                     }
                 }
-                ExternalEdit::Keep => {
-                    seen(state);
-                    state.set_editor_keyboard(true);
-                    state.status =
-                        "Versione in memoria mantenuta: al salvataggio sovrascriverà il file esterno"
-                            .to_string();
-                }
-                ExternalEdit::DiscardTab => {
-                    state.set_editor_keyboard(true);
-                    state.close(Command::CloseTab {
-                        tab,
-                        unsaved: UnsavedPolicy::Discard,
-                    });
-                }
             }
+            follow_file_tick(state);
         }
         Msg::BottomTab(index) => {
             // Terminale unificato (upstream 2.3.1): la shell prende il

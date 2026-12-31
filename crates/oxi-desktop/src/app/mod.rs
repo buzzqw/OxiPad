@@ -13,7 +13,7 @@ mod panels;
 mod preview;
 mod settings_dialog;
 mod state_completion;
-mod state_documents;
+pub(crate) mod state_documents;
 mod state_init;
 pub(crate) mod state_latex;
 pub(crate) mod state_plugins;

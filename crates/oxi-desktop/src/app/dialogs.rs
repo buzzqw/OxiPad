@@ -429,44 +429,46 @@ pub(crate) fn completion_overlay(state: &State) -> Element<'_, Msg> {
     .into()
 }
 
-/// Overlay di conflitto: il file è stato modificato fuori da OxiPad
-/// mentre il buffer ha modifiche non salvate. Scelte: ricarica dal
-/// disco, mostra le differenze, mantieni questa versione, chiudi la
-/// scheda senza salvare. Esc equivale a «mantieni».
+/// Il file è stato modificato fuori da OxiPad. Scelte: ricarica dal
+/// disco, mostra le differenze (solo testo), mantieni questa versione e,
+/// con modifiche non salvate, chiudi la scheda senza salvare. Esc
+/// equivale a «mantieni».
 pub(crate) fn external_change_overlay(state: &State) -> Element<'static, Msg> {
     let c = chrome(state);
     let dark = state.settings.is_dark();
     let Some((tab, _, _)) = state.external_change else {
         return Space::new().into();
     };
-    let path = state
-        .model
-        .snapshot()
-        .tabs
-        .iter()
-        .find(|entry| entry.id == tab)
+    let snapshot = state.model.snapshot();
+    let entry = snapshot.tabs.iter().find(|entry| entry.id == tab);
+    let modified = entry.is_some_and(|entry| entry.modified);
+    let path = entry
         .and_then(|entry| entry.path.clone())
         .map_or_else(|| "il file".to_string(), |path| path.display().to_string());
     let button = |label: &'static str, edit: ExternalEdit| {
         settings_button(c, label, Msg::ExternalChange(edit))
     };
+    let message = if modified {
+        format!(
+            "{path} è stato modificato fuori da OxiPad e questo documento ha modifiche non salvate. Scegli come procedere:"
+        )
+    } else {
+        format!("{path} è stato modificato fuori da OxiPad. Scegli come procedere:")
+    };
+    let mut buttons = row![button("Ricarica dal disco", ExternalEdit::Reload)].spacing(8);
+    if state.documents.contains_key(&tab) && !state.sheet_tabs.contains_key(&tab) {
+        buttons = buttons.push(button("Mostra differenze", ExternalEdit::Differences));
+    }
+    buttons = buttons.push(button("Mantieni la mia versione", ExternalEdit::Keep));
+    if modified {
+        buttons = buttons.push(button("Chiudi senza salvare", ExternalEdit::DiscardTab));
+    }
     let panel = container(
         column![
             text("File modificato esternamente").size(16).color(c.text),
             settings_divider(c),
-            text(format!(
-                "{path} è stato modificato fuori da OxiPad e questo \
-                 documento ha modifiche non salvate. Scegli come procedere:"
-            ))
-            .size(12)
-            .color(c.text),
-            row![
-                button("Ricarica dal disco", ExternalEdit::Reload),
-                button("Mostra differenze", ExternalEdit::Differences),
-                button("Mantieni la mia versione", ExternalEdit::Keep),
-                button("Chiudi senza salvare", ExternalEdit::DiscardTab),
-            ]
-            .spacing(8),
+            text(message).size(12).color(c.text),
+            buttons,
         ]
         .spacing(12),
     )

@@ -2192,6 +2192,12 @@ impl Editor {
         self.buffer.mark_saved();
     }
 
+    /// Il file su disco non è più quello del buffer (cambiato da un altro
+    /// programma): resta modificato fino al prossimo salvataggio.
+    pub fn mark_unsaved(&mut self) {
+        self.saved_depth = None;
+    }
+
     /// Vero se il contenuto differisce dallo stato salvato: tenere
     /// conto del punto di salvataggio nella pila undo, così annullare
     /// fino allo stato salvato (o rifare fino a lì) toglie il

@@ -207,9 +207,16 @@ Drag one or more files directly onto the window or editor to open them.
 ### External Change Detection
 OxiPad watches open files with a lightweight metadata poller (under one second) and also checks immediately whenever the window gains focus.
 
-**Clean document modified by another program:** OxiPad shows an immediate toast and status notice pointing to **Document → Reload from disk**, without replacing the buffer. If **Reload files changed on disk** (`file/autoreload_on_change`, off by default) is enabled in Preferences → File, the buffer reloads automatically and the status bar confirms the reload.
+When another program modifies an open file, a dialog asks what to do:
 
-**Document with unsaved changes modified by another program:** a conflict dialog appears with **Reload from disk**, **Show differences**, **Keep my version** and **Close without saving**.
+- **Reload from disk** replaces the buffer with the file, keeping the cursor position.
+- **Show differences** opens [Compare & Merge](#compare--merge) with your document as **A** and the file on disk as **B**: step through the differences, take them one at a time with **Copy B ➔ A**, then **✅ Apply changes to editors**. The document is then marked as modified, ready to be saved.
+- **Keep my version** (or `Esc`) leaves the buffer as it is and marks it as modified: saving overwrites the external version.
+- **Close without saving** appears only when the document has unsaved changes.
+
+Files in background tabs without unsaved changes show a notice, and the dialog appears when you switch to that tab. If several files need an answer, the dialogs appear one after another. If the file was rewritten with the same text, nothing is asked. PDF and database tabs only show the notice.
+
+If **Reload files changed on disk** (`file/autoreload_on_change`, off by default) is enabled in Preferences → File, documents without unsaved changes reload automatically and the status bar confirms it; documents with unsaved changes always ask.
 
 Saving from OxiPad refreshes the tracked file stamp, so OxiPad's own writes are not reported as external changes.
 

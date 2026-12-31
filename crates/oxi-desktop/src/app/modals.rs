@@ -310,11 +310,8 @@ impl State {
             Modal::ExternalChange => {
                 // Esc = mantieni la versione in memoria (come il pulsante
                 // omonimo): il prompt non si ripresenta per lo stesso stamp.
-                if let Some((tab, stamp, len)) = self.external_change.take() {
-                    self.follow_mtimes.insert(tab, (stamp, len));
-                    self.external_notices.remove(&tab);
-                }
-                self.set_editor_keyboard(true);
+                keep_external_change(self);
+                follow_file_tick(self);
             }
             Modal::NumberConverter => {
                 self.number_converter = None;

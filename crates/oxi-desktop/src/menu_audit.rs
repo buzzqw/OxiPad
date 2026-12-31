@@ -7873,6 +7873,63 @@ fn follow_file_keeps_unsaved_changes() {
     let _ = fs::remove_dir_all(&env.root);
 }
 
+/// Modifica esterna a buffer pulito: la scheda attiva chiede; unire una
+/// differenza segna la scheda modificata; «Mantieni» pure; una scheda in
+/// secondo piano chiede quando diventa attiva; stesso testo = silenzio.
+#[test]
+fn external_change_on_clean_buffers_asks() {
+    isolate_network();
+    let env = Env::new("esterno-pulito");
+    let (mut state, _rt) = fresh(&env, 1520, Doc::Tex);
+    let tex = state.active().expect("scheda attiva");
+    let md = tab_of(&state, &env.file("note.md")).expect("note.md aperto");
+    fs::write(env.file("doc.tex"), "uno\ndue\n").unwrap();
+    let _ = update(&mut state, Msg::ExternalFilesChanged);
+    assert!(state.external_change.is_some(), "dialogo atteso");
+    let _ = update(&mut state, Msg::ExternalChange(ExternalEdit::Reload));
+    assert!(state.external_change.is_none());
+    assert_eq!(text(&state), "uno\ndue\n");
+    assert!(!modified(&state, tex));
+
+    // Riscrittura dello stesso testo: nessuna domanda.
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
+    fs::File::options()
+        .write(true)
+        .open(env.file("doc.tex"))
+        .unwrap()
+        .set_modified(later)
+        .unwrap();
+    let _ = update(&mut state, Msg::ExternalFilesChanged);
+    assert!(state.external_change.is_none(), "testo identico");
+
+    // Differenze: si applica una sola delle due.
+    fs::write(env.file("doc.tex"), "UNO\ndue\nTRE\n").unwrap();
+    let _ = update(&mut state, Msg::ExternalFilesChanged);
+    let _ = update(&mut state, Msg::ExternalChange(ExternalEdit::Differences));
+    assert_eq!(state.compare.as_ref().expect("confronto").hunks.len(), 2);
+    let _ = update(&mut state, Msg::Compare(compare_view::Edit::CopyToA));
+    let _ = update(&mut state, Msg::Compare(compare_view::Edit::ApplyToEditors));
+    let _ = update(&mut state, Msg::Compare(compare_view::Edit::Close));
+    assert_eq!(text(&state), "UNO\ndue\n");
+    assert!(modified(&state, tex), "l'unione va salvata");
+    assert!(state.external_change.is_none(), "già risposto");
+
+    // In secondo piano e pulita: avviso, poi dialogo all'attivazione.
+    fs::write(env.file("note.md"), "nota esterna\n").unwrap();
+    let _ = update(&mut state, Msg::ExternalFilesChanged);
+    assert!(state.external_change.is_none());
+    assert!(state.external_notices.contains_key(&md));
+    let _ = update(&mut state, Msg::Tab(md));
+    assert_eq!(state.external_change.map(|change| change.0), Some(md));
+    let before = text(&state);
+    let _ = update(&mut state, Msg::ExternalChange(ExternalEdit::Keep));
+    assert_eq!(text(&state), before);
+    assert!(modified(&state, md), "la versione tenuta va salvata");
+    let _ = update(&mut state, Msg::ExternalFilesChanged);
+    assert!(state.external_change.is_none(), "già risposto");
+    let _ = fs::remove_dir_all(&env.root);
+}
+
 /// Modifica esterna a buffer modificato (follow spento): si apre il
 /// dialogo di conflitto; «Ricarica» sostituisce il buffer, «Mostra
 /// differenze» apre il confronto disco/buffer, «Chiudi senza salvare»

@@ -1092,7 +1092,7 @@ pub(crate) enum MarkdownPdfSource {
 }
 
 /// Scelte del dialogo di conflitto da modifica esterna del file.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ExternalEdit {
     /// Ricarica dal disco, scartando le modifiche locali.
     Reload,
@@ -4398,6 +4398,15 @@ fn update_wrapped(state: &mut State, msg: Msg) -> Task<Msg> {
         }
         state.set_editor_keyboard(true);
     }
+    // Scheda appena attivata con una modifica esterna in sospeso: chiede ora.
+    if let Some(tab) = state.active()
+        && state.external_notices.contains_key(&tab)
+        && state.external_change.is_none()
+        && state.compare.is_none()
+        && asks_on_external_change(state, tab)
+    {
+        follow_file_tick(state);
+    }
     state.sync_modals();
     state.sync_info_editor();
     let panel_task = update_panels::reconcile_panel_layout(state);
@@ -6789,21 +6798,68 @@ fn autobackup_tick(state: &mut State) {
     }
 }
 
+/// Vero se per questa scheda senza modifiche locali si apre il dialogo.
+/// PDF e database no: li riscrivono la compilazione e `OxiPad` stesso.
+fn asks_on_external_change(state: &State, tab: TabId) -> bool {
+    !state.pdf_tabs.contains_key(&tab)
+        && !state.db_tabs.contains_key(&tab)
+        && (state.documents.contains_key(&tab) || state.sheet_tabs.contains_key(&tab))
+}
+
+/// Vero se il file su disco contiene già il testo della scheda.
+fn same_text_on_disk(state: &State, tab: TabId, path: &Path, len: u64) -> bool {
+    const MAX_CHECK_BYTES: u64 = 16 * 1024 * 1024;
+    len <= MAX_CHECK_BYTES
+        && asks_on_external_change(state, tab)
+        && !state.sheet_tabs.contains_key(&tab)
+        && state.documents.get(&tab).is_some_and(|editor| {
+            !editor.is_piecewise()
+                && app::state_documents::open_file_editor(path)
+                    .is_ok_and(|(disk, _, _)| disk.text() == editor.text())
+        })
+}
+
+/// «Mantieni la mia versione»: non lo richiede per lo stesso stamp, ma il
+/// buffer non è più quello su disco e la chiusura deve proporre di salvarlo.
+fn keep_external_change(state: &mut State) {
+    let Some((tab, stamp, len)) = state.external_change.take() else {
+        return;
+    };
+    state.follow_mtimes.insert(tab, (stamp, len));
+    state.external_notices.remove(&tab);
+    if !state.readonly.contains(&tab)
+        && let Some(editor) = state.documents.get_mut(&tab)
+    {
+        editor.mark_unsaved();
+        state.model.apply(Command::SetModified {
+            tab,
+            modified: true,
+        });
+    }
+    state.set_editor_keyboard(true);
+    state.status =
+        "Versione in memoria mantenuta: al salvataggio sovrascriverà il file esterno".to_string();
+}
+
 fn follow_file_tick(state: &mut State) {
     // Rilevamento modifiche esterne su TUTTE le schede con percorso.
     // `file/follow_file` e `file/autoreload_on_change` condividono la
-    // ricarica automatica solo se il buffer non è modificato; con
-    // modifiche locali si apre sempre il dialogo di conflitto (una
-    // volta per stamp esterno), qualunque sia l'impostazione.
+    // ricarica automatica solo se il buffer non è modificato; altrimenti
+    // si apre il dialogo «ricarica / differenze / mantieni» (una volta
+    // per stamp esterno). Con modifiche locali si chiede sempre.
     let follow = state.settings.follow_file() || state.settings.autoreload_on_change();
+    let active = state.active();
     let snapshot = state.model.snapshot();
-    let tabs: Vec<(TabId, PathBuf)> = snapshot
+    let mut tabs: Vec<(TabId, PathBuf, bool)> = snapshot
         .tabs
         .iter()
-        .filter_map(|entry| entry.path.clone().map(|path| (entry.id, path)))
+        .filter_map(|entry| Some((entry.id, entry.path.clone()?, entry.modified)))
         .collect();
-    for (tab, path) in tabs {
+    // La scheda che si sta guardando chiede per prima.
+    tabs.sort_by_key(|(tab, _, _)| Some(*tab) != active);
+    for (tab, path, modified) in tabs {
         let Ok(meta) = fs::metadata(&path) else {
+            state.external_notices.remove(&tab);
             continue;
         };
         let stamp = (
@@ -6811,39 +6867,49 @@ fn follow_file_tick(state: &mut State) {
             meta.len(),
         );
         match state.follow_mtimes.get(&tab) {
-            Some(previous) if *previous == stamp => continue,
+            Some(previous) if *previous == stamp => {
+                state.external_notices.remove(&tab);
+                continue;
+            }
             None => {
                 state.follow_mtimes.insert(tab, stamp);
                 continue;
             }
             Some(_) => {}
         }
-        let modified = snapshot
-            .tabs
-            .iter()
-            .find(|entry| entry.id == tab)
-            .is_some_and(|entry| entry.modified);
-        if modified {
-            if state.external_change.is_none() {
-                let already =
-                    state
-                        .external_change
-                        .is_some_and(|(seen_tab, seen_stamp, seen_len)| {
-                            seen_tab == tab && (seen_stamp, seen_len) == stamp
-                        });
-                if !already {
+        // Scheda differita: il testo si legge dal disco all'attivazione.
+        if state.deferred_tabs.contains_key(&tab) {
+            state.follow_mtimes.insert(tab, stamp);
+            continue;
+        }
+        // Dialogo già aperto per questa scheda: vale l'ultima versione.
+        if let Some(pending) = &mut state.external_change
+            && pending.0 == tab
+        {
+            *pending = (tab, stamp.0, stamp.1);
+            continue;
+        }
+        if modified || !follow {
+            // Solo la data è cambiata (o il testo è tornato uguale).
+            if !modified && same_text_on_disk(state, tab, &path, meta.len()) {
+                state.follow_mtimes.insert(tab, stamp);
+                state.external_notices.remove(&tab);
+                continue;
+            }
+            // Le schede pulite in secondo piano avvisano e chiedono quando
+            // diventano attive: un checkout Git non apre venti dialoghi.
+            if modified || (active == Some(tab) && asks_on_external_change(state, tab)) {
+                // Un dialogo per volta, e mai sopra il confronto.
+                if state.external_change.is_none() && state.compare.is_none() {
                     state.external_change = Some((tab, stamp.0, stamp.1));
+                    state.external_notices.remove(&tab);
                     state.set_editor_keyboard(false);
                     state.status = format!(
                         "{} modificato esternamente: scegli come procedere",
                         path.display()
                     );
                 }
-            }
-            continue;
-        }
-        if !follow {
-            if state.external_notices.get(&tab) != Some(&stamp) {
+            } else if state.external_notices.get(&tab) != Some(&stamp) {
                 state.external_notices.insert(tab, stamp);
                 let message = format!(
                     "{} modificato esternamente: Documento › Ricarica dal disco per ricaricare",
@@ -11580,7 +11646,7 @@ mod goal_completion_tests {
     }
 
     #[test]
-    fn external_change_notifies_clean_buffer_and_optional_reload_keeps_baseline() {
+    fn external_change_asks_on_clean_buffer_and_optional_reload_keeps_baseline() {
         use crate::menu_audit::{Doc, Env, fresh};
         let env = Env::new("external-reload");
         let (mut state, _) = fresh(&env, 1, Doc::Tex);
@@ -11592,14 +11658,10 @@ mod goal_completion_tests {
         assert_eq!(
             state.active_editor().unwrap().text(),
             original,
-            "di default avvisa senza sostituire il buffer"
+            "di default chiede senza sostituire il buffer"
         );
-        assert!(
-            state
-                .external_notices
-                .contains_key(&state.active().unwrap())
-        );
-        assert!(state.toast.is_some(), "avviso non visibile");
+        assert!(state.external_change.is_some(), "dialogo non aperto");
+        state.external_change = None;
         // Con la ricarica automatica attivata, l'evento successivo ricarica.
         assert!(state.settings.toggle_autoreload_on_change());
         let _ = update(&mut state, Msg::ExternalFilesChanged);
