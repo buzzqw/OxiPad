@@ -463,7 +463,11 @@ impl CompareUi {
         let position = self.current.map_or(String::new(), |index| {
             format!("  [{}/{}]", index + 1, self.hunks.len())
         });
-        format!("Differenze: {}{position}", self.hunks.len())
+        format!(
+            "{}: {}{position}",
+            crate::i18n::tr("Differenze"),
+            self.hunks.len()
+        )
     }
 }
 

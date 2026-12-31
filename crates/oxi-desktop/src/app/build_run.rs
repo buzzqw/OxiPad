@@ -357,6 +357,8 @@ pub(crate) fn finish_build(
                     .status
                     .map_or_else(|| "terminata".to_string(), |code| format!("uscita {code}"))
             };
+            // Tradotto qui: dentro «✓ … in 0,9 s — profilo» non è più una voce.
+            let verdict = crate::i18n::tr(verdict);
             let synctex_hint = if text.contains(SYNCTEX_REMOVED_HINT) {
                 format!(" ({SYNCTEX_REMOVED_HINT})")
             } else {

@@ -794,7 +794,10 @@ pub(crate) fn preview_view<'a>(state: &'a State) -> Element<'a, Msg> {
             let c = chrome(state);
             let lang = i18n::effective_language(&state.settings);
             let tip = |key: &str| Some(i18n::translate_key(&lang, key));
-            let on_off = |on: bool, label: &str| format!("{} {label}", if on { "●" } else { "○" });
+            // Si traduce qui: col pallino davanti l'etichetta non è più una voce.
+            let on_off = |on: bool, label: &str| {
+                format!("{} {}", if on { "●" } else { "○" }, crate::i18n::tr(label))
+            };
             let mut controls = column![
                 row![
                     preview_button(

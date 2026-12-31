@@ -2202,14 +2202,18 @@ pub fn view<'a>(state: &'a State, tab: TabId, sheet: &'a SheetTab) -> Element<'a
         let current = chars
             .iter()
             .position(|&d| d == sheet.delimiter)
-            .map(|i| names[i]);
+            .map(|i| crate::i18n::Tr(names[i]));
         csv_row = csv_row
             .push(text("Separatore:").size(12).color(c.text_dim))
             .push(
-                iced::widget::pick_list(names, current, move |name| {
-                    let i = names.iter().position(|n| *n == name).unwrap_or(0);
-                    Msg::Sheet(tab, Edit::Delimiter(chars[i]))
-                })
+                iced::widget::pick_list(
+                    names.map(crate::i18n::Tr),
+                    current,
+                    move |crate::i18n::Tr(name)| {
+                        let i = names.iter().position(|n| *n == name).unwrap_or(0);
+                        Msg::Sheet(tab, Edit::Delimiter(chars[i]))
+                    },
+                )
                 .text_size(12),
             )
             .push(
@@ -2428,7 +2432,7 @@ pub fn view<'a>(state: &'a State, tab: TabId, sheet: &'a SheetTab) -> Element<'a
         let mut kinds = row![text("Tipo:").size(12).color(c.text)].spacing(10);
         for k in chart::Kind::ALL {
             kinds = kinds.push(
-                iced::widget::radio(k.label(), k, Some(kind), move |k| {
+                iced::widget::radio(crate::i18n::tr(k.label()), k, Some(kind), move |k| {
                     Msg::Sheet(tab, Edit::ChartKind(k))
                 })
                 .size(14)

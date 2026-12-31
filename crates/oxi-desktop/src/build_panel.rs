@@ -650,9 +650,11 @@ pub fn view(state: &State) -> Element<'_, Msg> {
         text("Profilo:").size(11).color(c.text_dim),
         badge,
         text("Override:").size(11).color(c.text_dim),
-        iced::widget::pick_list(choices, Some(current), |name| {
-            Msg::BuildPanel(Edit::Override(name))
-        })
+        iced::widget::pick_list(
+            choices.into_iter().map(crate::i18n::Tr).collect::<Vec<_>>(),
+            Some(crate::i18n::Tr(current)),
+            |crate::i18n::Tr(name)| { Msg::BuildPanel(Edit::Override(name)) }
+        )
         .text_size(11)
         .padding(Padding::from([2.0, 6.0])),
         small_button(c, "Compila", enabled(has_compile, Msg::BuildStart), c.text),
