@@ -243,7 +243,7 @@ ${commits}"
             max_tokens: 2048,
             messages: [{"role": "user", "content": $txt}]
         }')
-        result=$(curl -sf --max-time 30 -X POST "https://api.ttaipc.com/v1/messages" \
+        result=$(curl -sf --max-time 30 -X POST "https://api.anthropic.com/v1/messages" \
             -H "x-api-key: $ANTHROPIC_API_KEY" \
             -H "anthropic-version: 2023-06-01" \
             -H "content-type: application/json" \
